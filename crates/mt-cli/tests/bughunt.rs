@@ -911,7 +911,18 @@ fn bughunt_mt_04_cli_count_mismatch_refusal() {
         );
         assert_eq!(
             err.lines().next(),
-            Some(format!("mt {verb}: REFUSED — §1.1, the set does not verify").as_str()),
+            Some(
+                format!(
+                    "mt {verb}: REFUSED — §1.1, {}",
+                    // `repair` was not asked to verify (review M9).
+                    if verb == "repair" {
+                        "the strings do not form a set mt can repair"
+                    } else {
+                        "the set does not verify"
+                    }
+                )
+                .as_str()
+            ),
             "{verb}: {err}"
         );
         assert!(

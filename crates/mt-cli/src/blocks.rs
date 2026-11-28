@@ -315,6 +315,17 @@ pub fn malleability_caveat() -> String {
         .to_string()
 }
 
+/// Which verb wrote the strings: it decides what the bearer warning says to do
+/// with the file (`redirected_output_warning`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writer {
+    /// `mt encode`: destroy the file once the plates are cut and verified.
+    Encode,
+    /// `mt repair`: keep it with the damaged plates until the transaction has
+    /// confirmed; never "verified" (decision 1f).
+    Repair,
+}
+
 /// The output file is BEARER too, and nothing said so.
 ///
 /// `mt` warns in detail that the INPUT file is world-readable (§8.2g) — and
@@ -326,9 +337,17 @@ pub fn malleability_caveat() -> String {
 /// Printed only when stdout is REDIRECTED. On a terminal the strings scroll
 /// past and the advice would be noise; redirected, there is a file sitting on
 /// disk that outlives the session.
+///
+/// The last paragraph depends on the verb ([`Writer`]). `encode`'s output can
+/// be destroyed once the plates are cut and verified. `repair`'s cannot be
+/// "verified" (a re-cut checked against these strings proves only that it
+/// matches them, `SPEC_mt_v0_1.md` decision 1f), and the file is the record of
+/// what BCH changed, so it is kept with the damaged plates until the
+/// transaction has confirmed.
 pub fn redirected_output_warning(
     form: Form,
     out: Option<&std::path::Path>,
+    writer: Writer,
 ) -> crate::refusal::Warning {
     // The NOUN is the artifact that actually left. Same hazard either way; a
     // warning about "the strings" after emitting one record makes an operator
@@ -370,14 +389,21 @@ pub fn redirected_output_warning(
             ),
         ),
     };
+    let when = match writer {
+        Writer::Encode => "If it landed in a FILE, destroy it once the plates are cut and verified",
+        Writer::Repair => {
+            "If it landed in a FILE, keep it with the damaged plates: it is the \
+             record of what mt corrected. Destroy it only once the plates are \
+             re-cut and this transaction has confirmed"
+        }
+    };
     crate::refusal::Warning::new(
         headline,
         format!(
             "{where_it_went} Wherever that is, anyone who reads it can broadcast \
          this transaction: it is the engraving, in a form that copies itself.\n\
          \n\
-         If it landed in a FILE, destroy it once the plates are cut and \
-         verified: `shred -u <file>` on Linux, `rm -P <file>` on macOS. Plain \
+         {when}: `shred -u <file>` on Linux, `rm -P <file>` on macOS. Plain \
          `rm` unlinks the name and leaves the bytes. And check it is not already \
          in a backup, a sync folder, or your editor's undo history."
         ),

@@ -1067,7 +1067,7 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
 
     match (destination, args.out.as_deref()) {
         (mnemonic_io_lib::Destination::File, Some(path)) => {
-            write_out_file(path, &body, form);
+            write_out_file(path, &body, form, blocks::Writer::Encode);
         }
         // `destination` returns File exactly when `--out` was given, so the
         // (File, None) pair cannot be constructed. It is folded in here rather
@@ -1077,7 +1077,11 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
             // §8.2g's other half: mt warns about the INPUT file's permissions
             // and then writes the strings to an output file it never mentions
             // again.
-            let _ = writeln!(stderr, "{}", blocks::redirected_output_warning(form, None));
+            let _ = writeln!(
+                stderr,
+                "{}",
+                blocks::redirected_output_warning(form, None, blocks::Writer::Encode)
+            );
 
             // §8.2h. The refusal is ADDITIVE to the warning above, not a
             // replacement: that one is about how long the file LASTS (a 0600
@@ -1102,7 +1106,7 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
 ///
 /// W3: the path is looked at BEFORE the write, and again after a failure, so
 /// the line says what is on disk only when that is true.
-fn write_out_file(path: &std::path::Path, body: &str, form: blocks::Form) {
+fn write_out_file(path: &std::path::Path, body: &str, form: blocks::Form, writer: blocks::Writer) {
     let before = TargetState::look(path);
     match mnemonic_io_lib::write::write_private(path, body.as_bytes()) {
         // W2: the warning names the file, so it is printed only now that the
@@ -1111,7 +1115,7 @@ fn write_out_file(path: &std::path::Path, body: &str, form: blocks::Form) {
             let _ = writeln!(
                 std::io::stderr(),
                 "{}",
-                blocks::redirected_output_warning(form, Some(path))
+                blocks::redirected_output_warning(form, Some(path), writer)
             );
         }
         Err(e) => {
@@ -2186,11 +2190,19 @@ fn repair(args: RepairArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
         out::note(Exit::REPAIRED);
     }
 
+    // Buffered, so the bearer warning that follows can be set off by a blank
+    // line whichever notice came last (a clean partial set ends on
+    // `No correction applied.` with none).
+    let mut notices: Vec<u8> = Vec::new();
+    let _ = write!(notices, "{}", repair_notice(&set, &read));
+    transliteration_notices(&read, &mut notices);
+    set_notices(&set.duplicates, &set.unreadable, VERB, &mut notices);
+    margin_report(&set.chunks, &read, &mut notices);
+    if !notices.is_empty() && !notices.ends_with(b"\n\n") {
+        notices.push(b'\n');
+    }
     let mut stderr = std::io::stderr();
-    let _ = write!(stderr, "{}", repair_notice(&set, &read));
-    transliteration_notices(&read, &mut stderr);
-    set_notices(&set.duplicates, &set.unreadable, VERB, &mut stderr);
-    margin_report(&set.chunks, &read, &mut stderr);
+    let _ = stderr.write_all(&notices);
 
     // The canonical strings (each one `is_canonical`, by `padding_guard`), in
     // chunk order, in `encode`'s layout; elided by chunk number.
@@ -2207,13 +2219,17 @@ fn repair(args: RepairArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
     }
     match (destination, args.out.as_deref()) {
         (mnemonic_io_lib::Destination::File, Some(path)) => {
-            write_out_file(path, &body, blocks::Form::Strings);
+            write_out_file(path, &body, blocks::Form::Strings, blocks::Writer::Repair);
         }
         (mnemonic_io_lib::Destination::Stream, _) | (mnemonic_io_lib::Destination::File, None) => {
             let _ = writeln!(
                 stderr,
                 "{}",
-                blocks::redirected_output_warning(blocks::Form::Strings, None)
+                blocks::redirected_output_warning(
+                    blocks::Form::Strings,
+                    None,
+                    blocks::Writer::Repair
+                )
             );
             emit(&body);
         }
@@ -2881,11 +2897,18 @@ fn explain_failure(strings: &[String], verb: &str, e: &mt_codec::Error) -> Refus
              pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.",
         );
     }
+    // `repair` was not asked to verify anything: its verdict says what it
+    // could not do (a partial set's lengths, mixed sets, differing copies).
+    let verdict = if verb == "repair" {
+        "the strings do not form a set mt can repair"
+    } else {
+        "the set does not verify"
+    };
     Refusal::new(
         Exit::INVALID,
         verb,
         "§1.1",
-        "the set does not verify",
+        verdict,
         format!("{e}{stack_hint}"),
     )
 }

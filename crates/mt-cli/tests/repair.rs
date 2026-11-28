@@ -170,18 +170,26 @@ fn repair_r0_output_onto_its_own_input_is_refused() {
         lines(&strings("even")),
         "the typed record of the plates must survive"
     );
+    // Before reading: a file that is no set is still 8, not 2.
+    let g = tmp("garbage\n");
+    let p = g.path().to_str().unwrap();
+    let (code, out, err) = repair(&["--in", p, "--out", p], "");
+    assert_eq!(code, Some(REFUSED), "8 before reading, not 2: {err}");
+    assert!(out.is_empty());
+    assert_eq!(std::fs::read_to_string(g.path()).unwrap(), "garbage\n");
 }
 
 #[test]
 fn repair_r0_a_separator_mt_cannot_read_back_is_usage() {
-    for sep in ["-", "\n"] {
-        let (code, out, err) = repair(
-            &["--group-size", "4", "--separator", sep],
-            &lines(&strings("even")),
-        );
-        assert_eq!(code, Some(USAGE), "{sep:?}: {err}");
-        assert!(out.is_empty());
-        assert!(err.starts_with("mt repair: REFUSED — §1.1e"), "{err}");
+    // A valid set, and input that is no set at all: 64 either way, because
+    // the separator is judged before a byte is read (R8's 2 never arrives).
+    for input in [lines(&strings("even")), "garbage\n".to_string()] {
+        for sep in ["-", "\n"] {
+            let (code, out, err) = repair(&["--group-size", "4", "--separator", sep], &input);
+            assert_eq!(code, Some(USAGE), "{sep:?}: {err}");
+            assert!(out.is_empty());
+            assert!(err.starts_with("mt repair: REFUSED — §1.1e"), "{err}");
+        }
     }
 }
 
@@ -212,6 +220,23 @@ fn repair_r0_world_readable_stdout_is_refused_naming_repair() {
     assert_eq!(o.status.code(), Some(REFUSED), "8 alone, not 24: {err}");
     assert!(err.starts_with("mt repair: REFUSED — §8.2h"), "{err}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+
+    // Judged before reading: input that is no set is 8, not 2 (or 10).
+    let g = tmp("garbage\n");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .unwrap();
+    let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
+        .env("PATH", "/nonexistent")
+        .args(["repair", "--in"])
+        .arg(g.path())
+        .stdout(file)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(REFUSED), "8 before reading: {err}");
+    assert!(err.starts_with("mt repair: REFUSED — §8.2h"), "{err}");
 
     // ...and `--allow-world-readable` waives it.
     let file = std::fs::OpenOptions::new()
@@ -537,6 +562,29 @@ fn repair_r4_duplicates_in_a_partial_set() {
     assert!(out.is_empty());
 }
 
+/// §1.1's duplicate rule in a COMPLETE set: valid copies of one chunk that
+/// differ are 2, nothing printed, even though every chunk is present.
+#[test]
+fn repair_r5_differing_copies_in_a_complete_set_are_2() {
+    let clean = strings("even");
+    let txid = "2dcf200000000000000000000000000000000000000000000000000000000000";
+    let raw = common::hex_to_bytes(vector("even")["raw_hex"].as_str().unwrap());
+    let mut other = raw.clone();
+    other[40] ^= 0xff;
+    let alt = mt_codec::encode(&other, txid).unwrap();
+    assert_ne!(alt[1], clean[1]);
+    let mut s = clean.clone();
+    s.push(alt[1].clone());
+    let (code, out, err) = repair(&[], &lines(&s));
+    assert_eq!(code, Some(INVALID), "{err}");
+    assert!(out.is_empty(), "nothing printed on a refusal");
+    // ...and with a correction elsewhere: 2, never 18.
+    s[3] = damage_at(&s[3], &[30]);
+    let (code, out, err) = repair(&[], &lines(&s));
+    assert_eq!(code, Some(INVALID), "{err}");
+    assert!(out.is_empty());
+}
+
 // ── R5: malformed: 2, nothing printed ───────────────────────────────────────
 
 #[test]
@@ -570,7 +618,9 @@ fn repair_r5_partial_lengths_no_encoder_writes_are_2() {
         assert_eq!(code, Some(INVALID), "{err}");
         assert!(out.is_empty());
         assert!(
-            err.starts_with("mt repair: REFUSED — §1.1, the set does not verify"),
+            err.starts_with(
+                "mt repair: REFUSED — §1.1, the strings do not form a set mt can repair"
+            ),
             "{err}"
         );
     }
@@ -948,4 +998,89 @@ fn repair_help_says_corrected_not_verified() {
     }
     let root = mt().arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&root.stdout).contains("repair"));
+}
+
+// ── the bearer warning under repair (review I1) ─────────────────────────────
+
+/// Decision 1f: `repair` never tells the operator to verify the re-cut, and the
+/// output file is kept with the damaged plates until the transaction has
+/// confirmed. `encode`'s bearer warning says to destroy the file "once the
+/// plates are cut and verified"; repair's must not, on any channel or shape.
+#[test]
+fn repair_bearer_warning_never_says_cut_and_verified() {
+    let clean = strings("even");
+    let mut corrected = clean.clone();
+    corrected[2] = damage_at(&corrected[2], &[33]);
+    let partial = vec![clean[1].clone(), clean[2].clone()];
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("repaired.txt");
+    let flat = |e: &str| e.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, input) in [
+        ("clean", lines(&clean)),
+        ("corrected", lines(&corrected)),
+        ("partial", lines(&partial)),
+    ] {
+        for out_flag in [false, true] {
+            let args: Vec<&str> = if out_flag {
+                vec!["--out", target.to_str().unwrap()]
+            } else {
+                vec![]
+            };
+            let (code, _, err) = repair(&args, &input);
+            assert!(
+                code == Some(OK) || code == Some(REPAIRED),
+                "{name} {out_flag}: {err}"
+            );
+            let e = flat(&err);
+            assert!(
+                e.contains("WARNING:"),
+                "{name} {out_flag}: the bearer warning: {err}"
+            );
+            assert!(!e.contains("cut and verified"), "{name} {out_flag}: {err}");
+            assert!(!e.contains("verified:"), "{name} {out_flag}: {err}");
+            assert!(
+                e.contains("keep it with the damaged plates"),
+                "{name} {out_flag}: {err}"
+            );
+            assert!(
+                e.contains("re-cut and this transaction has confirmed"),
+                "{name} {out_flag}: {err}"
+            );
+        }
+    }
+}
+
+/// `encode`'s bearer warning is unchanged by the fold: it still says to
+/// destroy the file once the plates are cut and verified.
+#[test]
+fn encode_bearer_warning_still_says_cut_and_verified() {
+    let f = tmp(vector("even")["raw_hex"].as_str().unwrap());
+    let o = mt()
+        .args(["encode", "--offline", "--quiet", "--in"])
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    let e = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(e.contains("once the plates are cut and verified"), "{err}");
+}
+
+/// Review M9(c): the notice is set off from the bearer warning by a blank
+/// line, whichever notice came last (a clean partial set ends on
+/// `No correction applied.`).
+#[test]
+fn repair_notice_and_bearer_warning_are_separated_by_a_blank_line() {
+    let clean = strings("even");
+    let mut corrected = clean.clone();
+    corrected[2] = damage_at(&corrected[2], &[33]);
+    for input in [
+        lines(&clean),
+        lines(&corrected),
+        lines(&[clean[1].clone(), clean[2].clone()]),
+    ] {
+        let (_, _, err) = repair(&[], &input);
+        let at = err.find("WARNING:").expect("the bearer warning");
+        assert!(err[..at].ends_with("\n\n"), "{err}");
+        assert!(!err[..at].ends_with("\n\n\n"), "one blank line: {err}");
+    }
 }

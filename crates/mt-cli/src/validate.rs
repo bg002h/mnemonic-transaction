@@ -818,6 +818,12 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
     )
 }
 
+/// `mt`'s verbs: the allowlist the pre-clap guards name a refusal after, and
+/// the only words a purge recipe may carry besides `mt`. ONE list for both
+/// guards, so a new verb cannot reach one and miss the other (`repair` was
+/// added 2026-11-28, `SPEC_mt_v0_1.md` decision 1f).
+pub const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
+
 /// §10.10, T22 (I24): the command line is read as text, so every argument must
 /// be valid UTF-8.
 ///
@@ -831,12 +837,6 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
 /// 1.. are converted with `OsString::into_string`; only the FIRST failure is
 /// reported. The refusal never prints the argument, lossy or otherwise, so a
 /// bearer value next to a bad argument is not echoed.
-/// `mt`'s verbs: the allowlist the pre-clap guards name a refusal after, and
-/// the only words a purge recipe may carry besides `mt`. ONE list for both
-/// guards, so a new verb cannot reach one and miss the other (`repair` was
-/// added 2026-11-28, `SPEC_mt_v0_1.md` decision 1f).
-pub const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
-
 pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Refusal> {
     let mut out: Vec<String> = Vec::with_capacity(args.len());
     for (n, a) in args.into_iter().enumerate() {

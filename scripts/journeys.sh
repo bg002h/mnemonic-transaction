@@ -244,7 +244,9 @@ have "$WORK/c4.err" "mt repair: CORRECTED"            "the notice leads stderr"
 have "$WORK/c4.err" "CORRECTED, not verified"         "...and says what the strings are NOT"
 have "$WORK/c4.err" "KEEP the damaged plates"         "...and tells the operator to keep the plates"
 have "$WORK/c4.err" "string 1 of the input"           "names the plate by its place in the input"
-if diff -q <(tr -d ' ' <"$WORK/c4.out") <(cat "$WORK/typed.txt"; echo) >/dev/null; then
+# Byte for byte: typed.txt is the vector's strings joined by newlines, with
+# no final newline; repair ends every line with one.
+if cmp -s "$WORK/c4.out" <(cat "$WORK/typed.txt"; echo); then
   printf '    ok   %s\n' "stdout is the set as encode wrote it"
 else
   printf '    FAIL %s\n' "stdout is the set as encode wrote it"; FAILED=1
