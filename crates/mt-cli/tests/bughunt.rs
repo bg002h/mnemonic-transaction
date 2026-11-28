@@ -900,7 +900,7 @@ fn bughunt_mt_04_cli_count_mismatch_refusal() {
     let b = mt_codec::encode(&[0x22u8; 100], txid).unwrap();
     assert_eq!((a.len(), b.len()), (2, 3), "need count 2 vs 3");
     let input = format!("{}\n{}\n", a[0], b[1]);
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let out = run_in(verb, &[], &input);
         let err = s(&out.stderr);
         assert_eq!(out.status.code(), Some(INVALID), "{verb}: {err}");

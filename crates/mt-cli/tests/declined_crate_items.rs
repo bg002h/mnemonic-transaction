@@ -141,7 +141,7 @@ fn every_reading_verb_still_refuses_empty_input_in_mts_own_words() {
     let empty = dir.path().join("empty.txt");
     std::fs::write(&empty, b"").unwrap();
 
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let out = Command::new(assert_cmd::cargo::cargo_bin("mt"))
             .arg(verb)
             .env("PATH", NO_NODE_PATH)

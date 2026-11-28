@@ -441,7 +441,7 @@ fn no_spelling_of_a_bearer_argument_reaches_stderr() {
     let raw = corpus["vectors"][0]["raw_hex"].as_str().unwrap();
 
     let mut rows = 0;
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         for (class, carrier) in [("an mt1 string", mt1), ("a raw transaction", raw)] {
             for (spelling, arg) in [
                 ("canonical", carrier.to_string()),
@@ -482,8 +482,8 @@ fn no_spelling_of_a_bearer_argument_reaches_stderr() {
         }
     }
     assert_eq!(
-        rows, 32,
-        "the cross-product is 4 verbs x 2 classes x 4 spellings"
+        rows, 40,
+        "the cross-product is 5 verbs x 2 classes x 4 spellings"
     );
 }
 
@@ -683,7 +683,7 @@ fn material_on_argv_beside_an_in_file_is_warned_about_not_dropped() {
 /// reviewer can find it; `--help` is where the operator finds it.
 #[test]
 fn the_argv_override_is_documented_on_every_verb() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let out = mt().args([verb, "--help"]).output().unwrap();
         let help = String::from_utf8_lossy(&out.stdout);
         assert!(
@@ -924,7 +924,7 @@ const MS1: &str = "ms12wxvvw3vc7g9pm7f6h20pjm9pjm9pjm9pjm9pjm9pjm9p6hmun7";
 
 #[test]
 fn refuses_ms1_without_echoing_any_of_it() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let f = tmp(MS1);
         let out = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -1593,7 +1593,7 @@ fn a_pasted_txid_is_named_on_every_verb() {
     let v = base();
     let tx: bitcoin::Transaction = deserialize(&hex_to_bytes(&s(&v, "raw_hex"))).unwrap();
     let txid = tx.compute_txid().to_string();
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let f = tmp(&txid);
         let out = mt()
             .env("PATH", "/nonexistent")

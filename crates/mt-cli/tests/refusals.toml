@@ -736,3 +736,49 @@ spec  = "§8.2i"
 test  = "bh1119_mt_i4_refused_before_the_input_is_read"
 check = "src/validate.rs::same_file_guard"
 class = "REFUSED"
+
+# `mt repair` (SPEC_mt_v0_1.md decision 1f, Brian's ruling 2026-11-28). The
+# verb's output is bearer strings to engrave, so it carries encode's channel
+# refusals, judged before input; and it refuses after a correction at 2, never
+# 18, because it prints nothing (exit-code spec R1). Tests: tests/repair.rs.
+[[refusal]]
+spec  = "§8.2f"
+test  = "repair_r0_argv_material_is_refused_naming_mt_repair"
+check = "src/validate.rs::command_line_guard"
+class = "REFUSED"
+
+[[refusal]]
+spec  = "§8.2i"
+test  = "repair_r0_output_onto_its_own_input_is_refused"
+check = "src/validate.rs::same_file_guard"
+class = "REFUSED"
+
+[[refusal]]
+spec  = "§8.2h"
+test  = "repair_r0_world_readable_stdout_is_refused_naming_repair"
+check = "src/validate.rs::world_readable_stdout_guard"
+class = "REFUSED"
+
+[[refusal]]
+spec  = "§1.1e"
+test  = "repair_r0_a_separator_mt_cannot_read_back_is_usage"
+check = "src/main.rs::separator_guard"
+class = "USAGE"
+
+[[refusal]]
+spec  = "§1.1"
+test  = "repair_r3_content_id_failure_after_correction_is_2_not_18"
+check = "src/main.rs::content_id_guard"
+class = "INVALID"
+
+[[refusal]]
+spec  = "§1.1"
+test  = "repair_r7_an_unreadable_string_in_a_partial_set_is_2"
+check = "src/main.rs::partial_unreadable_guard"
+class = "INVALID"
+
+[[refusal]]
+spec  = "§1.1"
+test  = "refuses_a_string_whose_padding_does_not_round_trip"
+check = "src/main.rs::padding_guard"
+class = "INVALID"

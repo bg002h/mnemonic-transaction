@@ -192,7 +192,7 @@ output); 16 a correction was applied; 32 a file, device or helper failed.";
 
 #[test]
 fn an_invalid_or_empty_input_is_invalid_on_every_verb() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         for input in ["garbage\n", ""] {
             let (code, out, err) = run(&[verb], input);
             assert_eq!(code, Some(INVALID), "{verb} on {input:?}: {err}");
@@ -217,7 +217,7 @@ fn an_uncorrectable_set_is_invalid() {
 
 #[test]
 fn an_unreadable_input_file_is_io() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let (code, _, err) = run(&[verb, "--in", "/nonexistent/x"], "");
         assert_eq!(code, Some(IO), "{verb}: {err}");
     }
@@ -436,6 +436,12 @@ fn each_verb_help_states_its_bits() {
              16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
              device or helper failed.",
         ),
+        (
+            "repair",
+            "Exit status: 0, 64 or 101, or the sum of: 2 the input is invalid; 8 refused; \
+             16 a correction was applied or a damaged copy needs re-cutting; 32 a file or \
+             device failed.",
+        ),
     ] {
         let (code, out, _) = run(&[verb, "--help"], "");
         assert_eq!(code, Some(OK));
@@ -490,7 +496,7 @@ fn a_named_node_giving_real_null_answers_is_ok() {
 #[test]
 fn bearer_material_on_argv_is_refused() {
     let s = strings("even");
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let (code, _, err) = run(&[verb, &s[0]], "");
         assert_eq!(code, Some(REFUSED), "{verb}: {err}");
     }
@@ -520,7 +526,7 @@ fn a_verify_mismatch_is_no() {
 #[test]
 fn a_correction_sets_repaired_on_every_reading_verb() {
     let set = one_error_set();
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let (code, out, err) = run(&[verb], &set);
         assert_eq!(code, Some(REPAIRED), "{verb}: {err}");
         if verb == "decode" {
@@ -541,7 +547,7 @@ fn a_correction_sets_repaired_on_every_reading_verb() {
 #[test]
 fn a_clean_set_stays_ok() {
     let set = strings("even").join("\n");
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let (code, _, err) = run(&[verb], &set);
         assert_eq!(code, Some(OK), "{verb}: {err}");
     }
@@ -741,7 +747,7 @@ fn a_clean_duplicate_stays_ok() {
     let mut lines = s.clone();
     lines.push(s[2].clone());
     let set = lines.join("\n");
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let (code, _, err) = run(&[verb], &set);
         assert_eq!(code, Some(OK), "{verb}: {err}");
     }

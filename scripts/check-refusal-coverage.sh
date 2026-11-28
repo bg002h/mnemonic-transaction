@@ -130,6 +130,12 @@ EXEMPT = {
         "like CountMismatch -- there is no CLI guard fn for mutate-refusals.sh "
         "to neuter; the codec check is held by the codec rows r1-r8 of "
         "crates/mt-codec/tests/bh1119_mt_decode_strictness.rs",
+    "repair_r5_partial_lengths_no_encoder_writes_are_2":
+        "mt-codec's partial-set length rule (Error::PartialChunkLength, "
+        "SPEC_mt_v0_1.md decision 1f), reached through explain_failure's "
+        "generic §1.1 fallback like ChunkLengthMismatch -- there is no CLI "
+        "guard fn for mutate-refusals.sh to neuter; the codec check is held "
+        "by crates/mt-codec/tests/partial.rs",
     "c4_inspect_refuses_recut_set":
         "mt-codec's §3b balanced-split check (Error::ChunkLengthMismatch, "
         "bh-mt-I18), reached through explain_failure's generic §1.1 fallback "
