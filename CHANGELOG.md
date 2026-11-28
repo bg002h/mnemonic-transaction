@@ -14,6 +14,16 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [Unreleased]
 
+### Added
+- **Static musl Linux binaries.** The release workflow builds
+  `x86_64-unknown-linux-musl` (natively, with `musl-gcc`) and
+  `aarch64-unknown-linux-musl` (with `cross`) and ships them as
+  `mt-<version>-x86_64-linux-musl.tar.gz` and
+  `mt-<version>-aarch64-linux-musl.tar.gz`, covered by the same signed
+  `SHA256SUMS.portable`. A new `musl test` job runs the suite on both musl
+  targets (native x86_64 and arm64 runners) and gates the release, and the
+  x86_64 build is refused if it is not static. The gnu archives are unchanged.
+
 ### Changed
 - **FIX-J: printed remedies (bh-mt-I22, I25).** The §8.1 and
   §10.10 remedies tell the operator to pass the `hex` field of `finalizepsbt`'s
