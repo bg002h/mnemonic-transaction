@@ -275,6 +275,17 @@ test  = "no_spelling_of_a_bearer_argument_reaches_stderr"
 check = "src/validate.rs::command_line_guard"
 class = "REFUSED"
 
+# C2, added 2026-11-28 (repair-move review-plan-r1-opus.md C2; FOLLOWUPS
+# mt-argv-grouped-elided-leak). F-274 normalised by ONE outer trim, so a
+# GROUPED string (`encode --group-size`) and an ELIDED chunk (`--elide-prefix`,
+# no `mt1`) were unrecognised, reached clap, and were echoed at exit 64 on every
+# verb. The grid is 5 verbs x 11 spellings; neuter the guard and all 55 leak.
+[[refusal]]
+spec  = "§8.2f"
+test  = "grouped_and_elided_mt1_on_argv_is_refused_and_never_echoed"
+check = "src/validate.rs::command_line_guard"
+class = "REFUSED"
+
 # §8.2c's ACTUAL per-input requirement -- `require_psbt_input_values`, which is
 # called on every PSBT and had NO test and NO entry. An entry I added earlier
 # claimed to cover it and named `parse_input_values`, a DIFFERENT guard with a

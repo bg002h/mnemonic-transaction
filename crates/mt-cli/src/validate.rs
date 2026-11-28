@@ -1925,3 +1925,51 @@ mod mode_wording_tests {
         assert!(!grants_read(0o600) && !grants_write(0o600));
     }
 }
+
+#[cfg(test)]
+mod argv_carrier_tests {
+    use super::{Carrier, argv_carrier};
+
+    /// C2: the elided arm's threshold is 37 squashed symbols, its exclusions
+    /// are a `1`/`b`/`i`/`o` anywhere and an all-hex run, and the grouped forms
+    /// are read through the same squash the reader uses.
+    #[test]
+    fn c2_the_elided_arm_starts_at_37_bech32_symbols() {
+        assert_eq!(argv_carrier(&"q".repeat(36)), None);
+        assert_eq!(argv_carrier(&"q".repeat(37)), Some(Carrier::ElidedMt1));
+        // Grouped: 37 symbols across groups is the same run.
+        let g = "qqqq ".repeat(9) + "q";
+        assert_eq!(argv_carrier(&g), Some(Carrier::ElidedMt1));
+        // One symbol outside the charset anywhere and it is not a chunk.
+        for bad in ['1', 'b', 'i', 'o', '.', '/', '_'] {
+            let s = format!("{}{bad}{}", "q".repeat(20), "q".repeat(20));
+            assert_eq!(argv_carrier(&s), None, "{bad:?}");
+        }
+        // All hex (a txid, a fingerprint run): never a chunk.
+        assert_eq!(argv_carrier(&"ca5e".repeat(16)), None);
+        // An HRP'd bech32 string of another format carries a `1`.
+        assert_eq!(argv_carrier(&format!("md1{}", "q".repeat(60))), None);
+    }
+
+    #[test]
+    fn c2_grouped_prefixed_and_flag_joined_forms_are_mt1() {
+        let body = "q".repeat(40);
+        for s in [
+            format!("mt1{body}"),
+            format!("MT1 {}", "QQQQ ".repeat(10)),
+            format!("mt1-{}", "qqqq-".repeat(10)),
+            format!("mtl{body}"),
+            format!("  mt1 {body}\n"),
+            format!("--in=mt1 {body}"),
+        ] {
+            assert_eq!(argv_carrier(&s), Some(Carrier::Mt1), "{s:?}");
+        }
+        // The filename control: `.` and `1`s in the body keep it out.
+        assert_eq!(
+            argv_carrier("mt1-2026-08-23-cold-storage-transfer.txt"),
+            None
+        );
+        // A short flag value is never a carrier.
+        assert_eq!(argv_carrier("--separator= "), None);
+    }
+}

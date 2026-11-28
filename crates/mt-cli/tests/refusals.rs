@@ -2283,3 +2283,218 @@ fn the_input_warning_says_what_the_mode_grants_not_what_the_rule_is_called() {
         "an owner-only input says nothing: {err}"
     );
 }
+
+// ── §8.2f, C2 (2026-11-28): GROUPED and ELIDED mt1 strings on argv ──────────
+//
+// The recogniser required `mt1` followed by 37+ bech32 symbols after ONE outer
+// trim. `mt encode --group-size` prints strings with internal separators, and
+// `--elide-prefix` prints strings 2..n with no `mt1` at all, so neither shape
+// matched: each fell through to clap, whose "invalid value '<the whole string>'
+// for '[-]'" echoed the bearer material at exit 64, and `--allow-argv-secret`
+// could not admit it. Review: repair-move review-plan-r1-opus.md C2.
+
+/// `s` grouped every `n` characters with `sep`, as `encode --group-size` does.
+fn grouped(s: &str, n: usize, sep: &str) -> String {
+    s.chars()
+        .collect::<Vec<_>>()
+        .chunks(n)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// Lowercase with every whitespace character and `-` removed: the form a leak
+/// is measured in, so a regrouped or reflowed echo is still caught.
+fn squash(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// Does any 16-symbol window of `material` appear in `stderr`? Both squashed,
+/// so neither a regrouped echo nor a partial one passes.
+fn leaks(material: &str, stderr: &str) -> bool {
+    let m: Vec<char> = squash(material).chars().collect();
+    let e = squash(stderr);
+    m.windows(16)
+        .any(|w| e.contains(&w.iter().collect::<String>()))
+}
+
+/// **Every grouped and elided spelling of an mt1 string, on every verb, is the
+/// §8.2f refusal, and none of it reaches stderr.**
+///
+/// A GENERATED CROSS-PRODUCT like F-274's: 5 verbs x 11 spellings. The
+/// spellings are the ones `mt encode` itself prints (`--group-size` with the
+/// default space, a tab, `--elide-prefix` with and without grouping), the ones
+/// an operator copying a plate types (dashes, UPPERCASE, the `1` misread as
+/// `l`), the whole set in one quoted token, and the material as a flag value
+/// (`--in <x>`, `--in=<x>`), whose "cannot read" refusal would echo it too.
+#[test]
+fn grouped_and_elided_mt1_on_argv_is_refused_and_never_echoed() {
+    let v = corpus_vector();
+    let full = v["strings"][0].as_str().unwrap().to_string();
+    let elided = v["strings_elided"][1].as_str().unwrap().to_string();
+    assert!(!elided.starts_with("mt1"), "the corpus elides strings 2..n");
+    let all: Vec<String> = v["strings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| grouped(s.as_str().unwrap(), 4, " "))
+        .collect();
+
+    let spellings: Vec<(&str, Vec<String>)> = vec![
+        ("grouped 4, space", vec![grouped(&full, 4, " ")]),
+        ("grouped 5, tab", vec![grouped(&full, 5, "\t")]),
+        ("grouped 4, dash", vec![grouped(&full, 4, "-")]),
+        (
+            "grouped, UPPERCASE",
+            vec![grouped(&full, 4, " ").to_uppercase()],
+        ),
+        (
+            "grouped, `1` read as `l`",
+            vec![grouped(&full.replacen("mt1", "mtl", 1), 4, " ")],
+        ),
+        ("elided", vec![elided.clone()]),
+        ("elided, grouped 4", vec![grouped(&elided, 4, " ")]),
+        (
+            "elided, grouped, UPPERCASE",
+            vec![grouped(&elided, 6, " ").to_uppercase()],
+        ),
+        ("the whole set, one token", vec![all.join(" ")]),
+        (
+            "--in <grouped>",
+            vec!["--in".into(), grouped(&full, 4, " ")],
+        ),
+        (
+            "--in=<grouped>",
+            vec![format!("--in={}", grouped(&full, 4, " "))],
+        ),
+    ];
+
+    let mut rows = 0;
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
+        for (spelling, args) in &spellings {
+            rows += 1;
+            let out = mt().arg(verb).args(args).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            let where_ = format!("{verb} / {spelling}");
+            let material = args.last().unwrap();
+            assert!(
+                !leaks(material, &err),
+                "{where_}: the bearer material reached stderr\n{err}"
+            );
+            assert_eq!(
+                out.status.code(),
+                Some(REFUSED),
+                "{where_}: §8.2f is REFUSED (8), not usage (64)\n{err}"
+            );
+            assert!(
+                err.starts_with(&format!("mt {verb}: REFUSED — §8.2f")),
+                "{where_}: the refusal must name `mt {verb}`\n{err}"
+            );
+            assert!(
+                err.contains("shell history") && err.contains(&format!("mt {verb}")),
+                "{where_}: the purge remedy is missing\n{err}"
+            );
+            assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+        }
+    }
+    assert_eq!(rows, 55, "the cross-product is 5 verbs x 11 spellings");
+}
+
+/// **`--allow-argv-secret` admits the grouped and elided spellings exactly as
+/// it admits a plain mt1 string**: the same bytes `--in` would read, so stdout
+/// equals the `--in` control's, byte for byte, and nothing is echoed.
+///
+/// The set as `mt encode --group-size 4 --elide-prefix` prints it: string 1
+/// grouped, strings 2..n elided and grouped, one argv token per string.
+#[test]
+fn the_argv_override_admits_grouped_and_elided_strings() {
+    let v = corpus_vector();
+    let tokens: Vec<String> = v["strings_elided"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| grouped(s.as_str().unwrap(), 4, " "))
+        .collect();
+    for verb in ["decode", "verify", "inspect", "repair"] {
+        let f = tmp(&tokens.join("\n"));
+        let via_in = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
+        assert!(
+            via_in.status.success(),
+            "{verb}: the --in control must succeed\n{}",
+            String::from_utf8_lossy(&via_in.stderr)
+        );
+        let via_argv = mt()
+            .args([verb, "--allow-argv-secret"])
+            .args(&tokens)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&via_argv.stderr).into_owned();
+        assert_eq!(
+            via_argv.status.code(),
+            via_in.status.code(),
+            "`mt {verb} --allow-argv-secret <grouped/elided>` must proceed\n{err}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&via_argv.stdout),
+            String::from_utf8_lossy(&via_in.stdout),
+            "{verb}: the admitted material did not take the --in path"
+        );
+        for t in &tokens {
+            assert!(!leaks(t, &err), "{verb}: admitted material echoed\n{err}");
+        }
+    }
+    // A clap error AFTER the material must not echo it either.
+    let out = mt()
+        .args(["decode", "--allow-argv-secret"])
+        .args(&tokens)
+        .arg("--nosuchflag")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("--nosuchflag"), "{err}");
+    for t in &tokens {
+        assert!(!leaks(t, &err), "clap echoed admitted material\n{err}");
+    }
+}
+
+/// **The control for the elided arm: flag values that are not a chunk.**
+///
+/// The elided rule refuses a bare run of bech32 symbols, so it is checked
+/// against the values mt's flags really take: a whitespace `--separator`, a
+/// 64-hex txid with no `1` or `b` (all-hex, so §10.10's business and not
+/// §8.2f's), a hyphenated filename, prose in `--to-label`, and a 36-symbol run
+/// one short of the threshold. None may be called a bearer string.
+#[test]
+fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
+    let txid = "ca5e".repeat(16);
+    assert_eq!(txid.len(), 64);
+    let short = "qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr";
+    assert_eq!(short.len(), 36);
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["encode", "--group-size", "4", "--separator", "   "],
+        vec!["inspect", &txid],
+        vec![
+            "verify",
+            "--in",
+            "plate-set-seventeen-copy-for-the-safe-deposit-box",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "the rest goes to the cold wallet at the bank",
+        ],
+        vec!["verify", short],
+        vec!["verify", "--in", short],
+    ];
+    for args in cases {
+        let out = mt().args(&args).write_stdin("").output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("§8.2f"),
+            "{args:?} was refused as a bearer string:\n{err}"
+        );
+    }
+}
