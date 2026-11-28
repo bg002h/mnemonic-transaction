@@ -61,6 +61,14 @@ enum Command {
     /// Report what is IN a set. Queries a local node AUTOMATICALLY if one is reachable.
     #[command(after_help = HELP_BITS_INSPECT)]
     Inspect(ReadArgs),
+    /// Print the corrected `mt1` strings: CORRECTED, not verified. Keep the damaged plates.
+    ///
+    /// Reads the strings typed back from the steel, as `verify` does, and prints
+    /// one string per chunk present, in chunk order, in `mt encode`'s layout.
+    /// A complete set must re-derive its id first; a partial set is printed
+    /// UNCHECKED. Never asks a node.
+    #[command(after_help = HELP_BITS_REPAIR)]
+    Repair(RepairArgs),
 }
 
 // R11: each verb's help states only the bits that verb can set. The root help
@@ -77,6 +85,9 @@ damaged copy needs re-cutting; 32 a file or device failed.";
 const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
 invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
 device or helper failed.";
+const HELP_BITS_REPAIR: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
+invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file or \
+device failed.";
 
 /// Arguments shared by the two reading verbs.
 #[derive(clap::Args)]
@@ -189,9 +200,11 @@ struct EncodeArgs {
     /// an unstated behaviour is one a later reader "fixes": running the same
     /// command twice destroys the first artifact.
     ///
-    /// **On `encode` alone.** §6b's reasoning is entirely about the refusal mt
-    /// prints, and that refusal fires from encode; giving `decode` the channel
-    /// would half-close a hazard while reading as a whole fix.
+    /// **On `encode` and `repair` alone** (`repair`: SPEC_mt decision 1f).
+    /// §6b's reasoning is entirely about the refusal mt prints, and that
+    /// refusal fires from the verbs whose output is bearer strings to engrave;
+    /// giving `decode` the channel would half-close a hazard while reading as
+    /// a whole fix.
     #[arg(long, value_name = "PATH")]
     out: Option<std::path::PathBuf>,
 
@@ -336,6 +349,63 @@ struct EncodeArgs {
     offline: bool,
 }
 
+/// `mt repair`'s arguments (`SPEC_mt_v0_1.md` decision 1f).
+///
+/// **Its own struct, and no node flags.** `repair` never asks a node, so it has
+/// no `--bitcoin-cli` or `--offline`; and its stdout is the strings
+/// themselves, as `encode`'s is, so it has no `--json` and no `--quiet`. Each
+/// is refused by clap as usage (64). The input flags are `verify`'s; the
+/// output flags are `encode`'s, because the output is what gets engraved.
+#[derive(clap::Args)]
+struct RepairArgs {
+    /// Read the strings from a file. Defaults to stdin.
+    #[arg(long, value_name = "PATH")]
+    r#in: Option<std::path::PathBuf>,
+
+    /// Accepted alone; refused together with `--in`: `-` means stdin, which is
+    /// already the default. Admits the literal `-` and nothing else.
+    #[arg(value_name = "-", value_parser = ["-"], hide = true)]
+    stdin_dash: Option<String>,
+
+    /// Write the corrected strings to a FILE, **created owner-only (0600)**,
+    /// instead of stdout. It OVERWRITES, as `encode --out` does.
+    ///
+    /// Never the input file: the typed record of the damaged plates is the
+    /// evidence if a correction was wrong, and mt refuses to write over it.
+    #[arg(long, value_name = "PATH")]
+    out: Option<std::path::PathBuf>,
+
+    /// Group the output every N characters, as `mt encode --group-size` does.
+    #[arg(long, value_name = "N")]
+    group_size: Option<usize>,
+
+    /// Separator to use with `--group-size`. **Whitespace only, never a
+    /// newline**, as for `mt encode`: mt reads nothing else back.
+    #[arg(long, value_name = "S", default_value = " ")]
+    separator: String,
+
+    /// Drop `mt1` and the set's invariant 8 characters from every chunk but
+    /// chunk 1, as `mt encode --elide-prefix` does for strings 2..n.
+    ///
+    /// By CHUNK NUMBER, not by output line: a partial set without chunk 1
+    /// prints every line elided, matching the plates in the drawer.
+    #[arg(long)]
+    elide_prefix: bool,
+
+    /// Proceed even though stdout is a world-readable file (§8.2h).
+    ///
+    /// mt refuses by default, as for `encode`: the corrected strings ARE what
+    /// gets engraved, and `>` creates a file at 0644 under the usual umask.
+    #[arg(long)]
+    allow_world_readable: bool,
+
+    /// Proceed even though bearer material was passed on the command line
+    /// (§8.2f). Honoured before clap runs, as on every verb; say it only where
+    /// argv is not a public channel.
+    #[arg(long)]
+    allow_argv_secret: bool,
+}
+
 fn main() -> std::process::ExitCode {
     // T22 (I24): argv is read as OsString and refused by position if any
     // argument is not UTF-8 (exit 64), before anything else looks at it.
@@ -412,7 +482,14 @@ fn main() -> std::process::ExitCode {
     // R9: a `--bitcoin-cli` the operator NAMED is a helper they asked for, so
     // its failure, absence included, is IO (32). The default is not: its
     // absence is the offline path.
-    if let Some((_, m)) = matches.subcommand() {
+    //
+    // GATED ON THE VERB: clap panics (exit 101) on `value_source` or
+    // `get_flag` for an id a subcommand does not define, and `repair` defines
+    // neither -- it never asks a node, and has no flag to spoof that.
+    if let Some((_, m)) = matches
+        .subcommand()
+        .filter(|(name, _)| matches!(*name, "encode" | "decode" | "verify" | "inspect"))
+    {
         if m.value_source("bitcoin_cli") == Some(clap::parser::ValueSource::CommandLine) {
             if let Some(p) = m.get_one::<std::path::PathBuf>("bitcoin_cli") {
                 node::helper_named(p);
@@ -429,6 +506,7 @@ fn main() -> std::process::ExitCode {
         Command::Decode(args) => run(decode(args, intake.material)),
         Command::Verify(args) => run(verify(args, intake.material)),
         Command::Inspect(args) => run(inspect(args, intake.material)),
+        Command::Repair(args) => run(repair(args, intake.material)),
     }
 }
 
@@ -479,7 +557,7 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "encode")?;
     // A setting, judged from the command line alone, so before any input is
     // read (exit-code spec R2).
-    separator_guard(&args.separator)?;
+    separator_guard(&args.separator, "encode")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "encode")?;
     // §8.2i: the output is never one of the inputs (Q1c: before any read).
     // After every command-line check: it stats files (R2).
@@ -955,7 +1033,11 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
     let rendered = if args.qr {
         vec![encode_tx_record(&tx_bytes)]
     } else {
-        render(&strings, &args)
+        // encode prints the whole set in chunk order: line i is chunk i.
+        let elide: Vec<bool> = (0..strings.len())
+            .map(|i| args.elide_prefix && i > 0)
+            .collect();
+        render(&strings, &elide, args.group_size, &args.separator)
     };
     let mut body = String::new();
     for line in &rendered {
@@ -985,38 +1067,7 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
 
     match (destination, args.out.as_deref()) {
         (mnemonic_io_lib::Destination::File, Some(path)) => {
-            // §6b: `write_private`, never `std::fs::write` (F-244). It writes a
-            // temp file beside the target at 0600 and renames it over the name
-            // (io-lib 0.1.3), so a failed write leaves an existing file's bytes
-            // as they were and creates nothing at a new name.
-            //
-            // W3: the path is looked at BEFORE the write, and again after a
-            // failure, so the line says what is on disk only when that is true.
-            let before = TargetState::look(path);
-            match mnemonic_io_lib::write::write_private(path, body.as_bytes()) {
-                // W2: the warning names the file, so it is printed only now
-                // that the write has returned Ok.
-                Ok(()) => {
-                    let _ = writeln!(
-                        stderr,
-                        "{}",
-                        blocks::redirected_output_warning(form, Some(path))
-                    );
-                }
-                Err(e) => {
-                    let p = path.display();
-                    let state = match (&before, TargetState::look(path)) {
-                        (TargetState::Regular(a), TargetState::Regular(b)) if *a == b => {
-                            format!(". {p} is unchanged.")
-                        }
-                        (TargetState::Absent, TargetState::Absent) => {
-                            ". Nothing was written.".to_string()
-                        }
-                        _ => String::new(),
-                    };
-                    out::failed_text(format!("{p}: {e}{state}"));
-                }
-            }
+            write_out_file(path, &body, form);
         }
         // `destination` returns File exactly when `--out` was given, so the
         // (File, None) pair cannot be constructed. It is folded in here rather
@@ -1033,12 +1084,48 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
             // file still outlives the session), this one is about who can READ
             // it. Placed before a single byte of stdout is written, because a
             // refusal must leave no artifact.
-            validate::world_readable_stdout_guard(args.allow_world_readable, form)?;
+            validate::world_readable_stdout_guard(args.allow_world_readable, form, "encode")?;
             emit(&body);
         }
         (mnemonic_io_lib::Destination::Terminal, _) => emit(&body),
     }
     Ok(())
+}
+
+/// `--out`: the artifact into a file mt creates itself (`encode` and
+/// `repair`, §6b).
+///
+/// `write_private`, never `std::fs::write` (F-244). It writes a temp file
+/// beside the target at 0600 and renames it over the name (io-lib 0.1.3), so a
+/// failed write leaves an existing file's bytes as they were and creates
+/// nothing at a new name. It OVERWRITES (operator ruling 2026-08-26).
+///
+/// W3: the path is looked at BEFORE the write, and again after a failure, so
+/// the line says what is on disk only when that is true.
+fn write_out_file(path: &std::path::Path, body: &str, form: blocks::Form) {
+    let before = TargetState::look(path);
+    match mnemonic_io_lib::write::write_private(path, body.as_bytes()) {
+        // W2: the warning names the file, so it is printed only now that the
+        // write has returned Ok.
+        Ok(()) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "{}",
+                blocks::redirected_output_warning(form, Some(path))
+            );
+        }
+        Err(e) => {
+            let p = path.display();
+            let state = match (&before, TargetState::look(path)) {
+                (TargetState::Regular(a), TargetState::Regular(b)) if *a == b => {
+                    format!(". {p} is unchanged.")
+                }
+                (TargetState::Absent, TargetState::Absent) => ". Nothing was written.".to_string(),
+                _ => String::new(),
+            };
+            out::failed_text(format!("{p}: {e}{state}"));
+        }
+    }
 }
 
 /// What `--out` named before (and again after) a write (W3). A regular file
@@ -1115,26 +1202,34 @@ fn encode_tx_record(tx_bytes: &[u8]) -> String {
 /// invariant prefix. One definition, shared by `render` and the printed counts.
 const ELIDED_DROP: usize = "mt1".len() + mt_codec::consts::INVARIANT_PREFIX_SYMBOLS;
 
-/// Apply `--elide-prefix` and `--group-size` to what goes on stdout.
-fn render(strings: &[String], args: &EncodeArgs) -> Vec<String> {
+/// Apply `--elide-prefix` and `--group-size` to what goes on stdout. ONE
+/// renderer for `encode` and `repair`, so a re-cut plate matches the drawer.
+/// `elide[i]` says whether line `i` drops its prefix: `encode` elides every
+/// line after the first, `repair` every chunk but chunk 1 (decision 1f).
+fn render(
+    strings: &[String],
+    elide: &[bool],
+    group_size: Option<usize>,
+    separator: &str,
+) -> Vec<String> {
     let drop = ELIDED_DROP;
     strings
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let base = if args.elide_prefix && i > 0 {
+            let base = if elide.get(i).copied().unwrap_or(false) {
                 s[drop..].to_string()
             } else {
                 s.clone()
             };
-            match args.group_size {
+            match group_size {
                 Some(n) if n > 0 => base
                     .chars()
                     .collect::<Vec<_>>()
                     .chunks(n)
                     .map(|c| c.iter().collect::<String>())
                     .collect::<Vec<_>>()
-                    .join(&args.separator),
+                    .join(separator),
                 _ => base,
             }
         })
@@ -1653,9 +1748,17 @@ fn transliteration_notices(read: &read_strings::ReadStrings, out: &mut impl Writ
     let _ = writeln!(out);
 }
 
-fn set_notices(set: &mt_codec::string_layer::pipeline::DecodedSet, out: &mut impl Write) {
+/// `verb` chooses one sentence: under `repair` nothing was verified, so an
+/// unreadable plate is re-cut from the string `repair` printed for its chunk,
+/// never "from the strings mt has just verified" (decision 1f, M6).
+fn set_notices(
+    duplicates: &[mt_codec::string_layer::pipeline::Duplicate],
+    unreadable: &[mt_codec::string_layer::pipeline::Unreadable],
+    verb: &str,
+    out: &mut impl Write,
+) {
     const T: usize = 4;
-    for d in &set.duplicates {
+    for d in duplicates {
         let _ = writeln!(
             out,
             "\nDUPLICATE RESOLVED. chunk {} was present twice.",
@@ -1692,7 +1795,7 @@ fn set_notices(set: &mt_codec::string_layer::pipeline::DecodedSet, out: &mut imp
             );
         }
     }
-    for u in &set.unreadable {
+    for u in unreadable {
         let _ = writeln!(
             out,
             "\nUNREADABLE STRING. string {} of the input could not be read:",
@@ -1707,18 +1810,30 @@ fn set_notices(set: &mt_codec::string_layer::pipeline::DecodedSet, out: &mut imp
         // verified", which DIRECTS A PHYSICAL ACTION ON STEEL mt never
         // identified: acting on it discards a plate that may be the only copy
         // of something else.
+        let last: &[&str] = if verb == "repair" {
+            &[
+                "first, and if it is one of THESE, re-cut it from the string mt",
+                "printed for its chunk.",
+            ]
+        } else {
+            &[
+                "first, and if it is one of THESE, re-cut it from the strings mt has",
+                "just verified.",
+            ]
+        };
         for line in [
             "This set is complete WITHOUT it, so nothing here is missing. mt",
             "cannot tell you which chunk that string was, or whether it belongs",
             "to this set at all — it could not read it. Do not discard the plate",
             "on this message alone: check whether it is from another engraving",
-            "first, and if it is one of THESE, re-cut it from the strings mt has",
-            "just verified.",
-        ] {
+        ]
+        .iter()
+        .chain(last)
+        {
             let _ = writeln!(out, "  {line}");
         }
     }
-    if !set.duplicates.is_empty() || !set.unreadable.is_empty() {
+    if !duplicates.is_empty() || !unreadable.is_empty() {
         let _ = writeln!(out);
     }
 }
@@ -1837,7 +1952,7 @@ fn decode(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set, &mut stderr);
+        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
         margin_report(&set.chunks, &read, &mut stderr);
     } else {
         let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
@@ -1858,7 +1973,7 @@ fn decode(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set, &mut stderr);
+        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
         margin_report(&set.chunks, &read, &mut stderr);
     }
     let bytes = set.bytes;
@@ -1992,7 +2107,7 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
     match compared {
         Err(e) => {
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set, &mut stderr);
+            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
             margin_report(&set.chunks, &read, &mut stderr);
             return Err(e);
         }
@@ -2003,7 +2118,7 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
                 set.chunks.len()
             );
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set, &mut stderr);
+            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
             margin_report(&set.chunks, &read, &mut stderr);
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
@@ -2011,6 +2126,326 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
         }
     }
     Ok(())
+}
+
+/// `mt repair` (`SPEC_mt_v0_1.md` decision 1f; Brian's ruling 2026-11-28):
+/// print the corrected strings, and say they are CORRECTED, not verified.
+///
+/// **REPAIRED (16) is noted only after every check has passed.** A refusal
+/// after a correction is 2 alone, never 18: `repair` prints nothing then, and
+/// exit-code spec R1 exempts it from "16 survives a later failure". `verify`
+/// notes 16 before its content-id check; this verb must not.
+///
+/// Everything about the OUTPUT channel is judged before a byte of input is
+/// read: the separator (64), the same file as input and output (8), and a
+/// world-readable stdout file (8). The output is bearer strings to engrave, so
+/// these are `encode`'s rules, not `decode`'s warnings.
+fn repair(args: RepairArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
+    const VERB: &str = "repair";
+    separator_guard(&args.separator, VERB)?;
+    in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), VERB)?;
+    // §8.2i: writing over the typed strings would destroy the record of the
+    // damaged plates, which is the evidence if a correction was wrong.
+    validate::same_file_guard(
+        VERB,
+        match args.out.as_deref() {
+            Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
+            None => mnemonic_io_lib::write::Endpoint::Stdout,
+        },
+        input_endpoint(args.r#in.as_deref(), argv_material.is_some()),
+    )?;
+    // §8.2h where `encode` judges it (stdout redirected), but BEFORE reading,
+    // so it is 8 alone.
+    let destination = mnemonic_io_lib::channel::destination(
+        args.out.is_some(),
+        std::io::IsTerminal::is_terminal(&std::io::stdout()),
+    );
+    if destination == mnemonic_io_lib::Destination::Stream {
+        validate::world_readable_stdout_guard(
+            args.allow_world_readable,
+            blocks::Form::Strings,
+            VERB,
+        )?;
+    }
+
+    let text = read_input(&args.r#in, argv_material, VERB)?;
+    let read = read_strings::read(&text, VERB)?;
+    let strings = read.strings.clone();
+    let set =
+        pipeline::decode_partial(&strings).map_err(|e| explain_failure(&strings, VERB, &e))?;
+    partial_unreadable_guard(&set, &strings, VERB)?;
+    padding_guard(&set.chunks, VERB)?;
+    if let Some(bytes) = set.bytes() {
+        content_id_guard(&bytes, &set.chunks, VERB)?;
+    }
+
+    // Every check passed: only now is the bit noted.
+    if set.chunks.iter().any(|c| c.corrected > 0)
+        || set.duplicates.iter().any(|d| d.discarded_corrections > 0)
+    {
+        out::note(Exit::REPAIRED);
+    }
+
+    let mut stderr = std::io::stderr();
+    let _ = write!(stderr, "{}", repair_notice(&set, &read));
+    transliteration_notices(&read, &mut stderr);
+    set_notices(&set.duplicates, &set.unreadable, VERB, &mut stderr);
+    margin_report(&set.chunks, &read, &mut stderr);
+
+    // The canonical strings (each one `is_canonical`, by `padding_guard`), in
+    // chunk order, in `encode`'s layout; elided by chunk number.
+    let canonical: Vec<String> = set.chunks.iter().map(|c| c.canonical_string()).collect();
+    let elide: Vec<bool> = set
+        .chunks
+        .iter()
+        .map(|c| args.elide_prefix && c.header.index > 0)
+        .collect();
+    let mut body = String::new();
+    for line in render(&canonical, &elide, args.group_size, &args.separator) {
+        body.push_str(&line);
+        body.push('\n');
+    }
+    match (destination, args.out.as_deref()) {
+        (mnemonic_io_lib::Destination::File, Some(path)) => {
+            write_out_file(path, &body, blocks::Form::Strings);
+        }
+        (mnemonic_io_lib::Destination::Stream, _) | (mnemonic_io_lib::Destination::File, None) => {
+            let _ = writeln!(
+                stderr,
+                "{}",
+                blocks::redirected_output_warning(blocks::Form::Strings, None)
+            );
+            emit(&body);
+        }
+        (mnemonic_io_lib::Destination::Terminal, _) => emit(&body),
+    }
+    Ok(())
+}
+
+/// R7 of decision 1f: a string `mt` could not read, where the strings that
+/// did read are a PARTIAL set. The unreadable string may be one of the
+/// missing chunks, so nothing is printed: 2, in `explain_failure`'s words.
+fn partial_unreadable_guard(
+    set: &mt_codec::string_layer::pipeline::PartialSet,
+    strings: &[String],
+    verb: &str,
+) -> Result<(), Refusal> {
+    if set.is_complete() || set.unreadable.is_empty() {
+        return Ok(());
+    }
+    let missing = set.missing().first().map_or(1, |i| i + 1);
+    Err(explain_failure(
+        strings,
+        verb,
+        &mt_codec::Error::MissingChunk {
+            missing,
+            count: set.count,
+        },
+    ))
+}
+
+/// Decision 1f's padding rule: `repair` prints only strings that re-encode to
+/// themselves. A BCH-valid string whose padding bits are not zero is one no
+/// conforming encoder writes; `verify` accepts it (0), `repair` refuses it
+/// (2), because its output is what gets engraved. After a correction it is
+/// the likeliest sign the correction is wrong.
+fn padding_guard(chunks: &[mt_codec::DecodedChunk], verb: &str) -> Result<(), Refusal> {
+    let Some(c) = chunks.iter().find(|c| !c.is_canonical()) else {
+        return Ok(());
+    };
+    let n = c.input_position;
+    let (tail, why) = if c.corrected > 0 {
+        (
+            " — this correction may be wrong",
+            "BCH corrected this string into one whose padding bits (the bits after \
+             its last payload byte) are not zero. No conforming encoder writes such \
+             a string, so the likeliest cause is that it took more than 4 damaged \
+             symbols and BCH \"repaired\" it into a different valid string.",
+        )
+    } else {
+        (
+            "",
+            "Its checksum holds, but the bits after its last payload byte are not \
+             zero, and no conforming encoder writes such a string. mt repair prints \
+             only strings that re-encode to themselves, because its output is what \
+             gets engraved.",
+        )
+    };
+    Err(Refusal::new(
+        Exit::INVALID,
+        verb,
+        "§1.1",
+        format!("string {n} of the input has padding bits that are not zero{tail}"),
+        why,
+    )
+    .with_remedy(
+        "Re-read that plate from the steel, character by character, and compare \
+         it with what was typed. Keep the plate.",
+    ))
+}
+
+/// `chunk 7` / `chunks 2, 7`, 1-based.
+fn chunk_list(indices: &[usize]) -> String {
+    let nums: Vec<String> = indices.iter().map(|i| (i + 1).to_string()).collect();
+    format!(
+        "chunk{} {}",
+        if nums.len() == 1 { "" } else { "s" },
+        nums.join(", ")
+    )
+}
+
+/// Decision 1f's notice, NORMATIVE wording. It leads stderr.
+fn repair_notice(
+    set: &mt_codec::string_layer::pipeline::PartialSet,
+    read: &read_strings::ReadStrings,
+) -> String {
+    use core::fmt::Write as _;
+    let n = set.count;
+    let id = set.chunk_set_id;
+    let corrected: Vec<&mt_codec::DecodedChunk> =
+        set.chunks.iter().filter(|c| c.corrected > 0).collect();
+    let damaged_dups: Vec<usize> = set
+        .duplicates
+        .iter()
+        .filter(|d| d.discarded_corrections > 0)
+        .map(|d| d.index)
+        .collect();
+    let symbols = |k: usize| format!("{k} symbol{}", if k == 1 { "" } else { "s" });
+    let dup_lines = |out: &mut String| {
+        if damaged_dups.len() == 1 {
+            let _ = writeln!(
+                out,
+                "  No printed string needed correction. mt discarded a damaged copy of\n  \
+                 {} and printed the copy that needed none: re-cut the discarded plate.",
+                chunk_list(&damaged_dups)
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  No printed string needed correction. mt discarded damaged copies of\n  \
+                 {} and printed the copies that needed none: re-cut the discarded plates.",
+                chunk_list(&damaged_dups)
+            );
+        }
+    };
+    let handled = |out: &mut String| {
+        if !read.notes.is_empty() {
+            let _ = writeln!(
+                out,
+                "  mt read some characters differently (below); the printed strings carry \
+                 what mt read."
+            );
+        }
+        if !set.duplicates.is_empty() {
+            let _ = writeln!(out, "  A duplicate copy was set aside (below).");
+        }
+        if !set.unreadable.is_empty() {
+            let _ = writeln!(
+                out,
+                "  A string mt could not read was set aside (below); the set is complete \
+                 without it."
+            );
+        }
+    };
+    let mut out = String::new();
+
+    if !set.is_complete() {
+        let present: Vec<usize> = set.chunks.iter().map(|c| c.header.index).collect();
+        let _ = writeln!(
+            out,
+            "mt repair: PARTIAL — {} of {n}, set {id:#07x}. These strings are UNCHECKED.",
+            chunk_list(&present)
+        );
+        let _ = writeln!(
+            out,
+            "  The transaction cannot be checked until every chunk is present. KEEP the\n  \
+             damaged plates. When every plate is found, run mt verify on the whole set."
+        );
+        for c in &set.chunks {
+            let _ = write!(
+                out,
+                "  string {} of the input → chunk {} of {n}",
+                c.input_position,
+                c.header.index + 1
+            );
+            if c.corrected > 0 {
+                let _ = write!(out, "   ({} corrected)", symbols(c.corrected));
+            }
+            out.push('\n');
+        }
+        // I-A: EVERY corrected string, wherever the correction landed: a
+        // miscorrection can keep a damaged header while repairing elsewhere.
+        for c in &corrected {
+            let p = c.input_position;
+            let _ = writeln!(
+                out,
+                "  String {p} was corrected: its chunk number, count and set id are unconfirmed\n  \
+                 until the set is complete."
+            );
+            if c.corrected_positions
+                .iter()
+                .any(|&q| q < mt_codec::consts::HEADER_SYMBOLS)
+            {
+                let _ = writeln!(out, "  A correction in string {p} landed in its header.");
+            }
+        }
+        if corrected.is_empty() {
+            if damaged_dups.is_empty() {
+                let _ = writeln!(out, "  No correction applied.");
+                handled(&mut out);
+            } else {
+                dup_lines(&mut out);
+            }
+        }
+        return out;
+    }
+
+    if corrected.is_empty() && damaged_dups.is_empty() {
+        let _ = writeln!(
+            out,
+            "mt repair: no correction applied — {n} chunks, set {id:#07x}, transaction \
+             re-derives its id."
+        );
+        handled(&mut out);
+        return out;
+    }
+
+    let _ = writeln!(
+        out,
+        "mt repair: CORRECTED — {n} chunks, set {id:#07x}, transaction re-derives its id."
+    );
+    if corrected.is_empty() {
+        dup_lines(&mut out);
+    } else {
+        let k = corrected.len();
+        let _ = writeln!(
+            out,
+            "  These strings are CORRECTED, not verified. BCH repaired {k} chunk{}. A string\n  \
+             damaged in more than 4 places can be \"repaired\" into a different valid string,\n  \
+             and the id check does not cover the witness (the signatures).",
+            if k == 1 { "" } else { "s" }
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  KEEP the damaged plates. Do not discard or re-use them until this transaction\n  \
+         has confirmed: they are the only evidence if a correction was wrong.\n  \
+         Running mt verify on plates re-cut from these strings proves only that the\n  \
+         re-cut matches these strings."
+    );
+    if !corrected.is_empty() {
+        out.push('\n');
+        for c in &corrected {
+            let _ = writeln!(
+                out,
+                "  string {} of the input → chunk {} of {n}   ({} corrected)",
+                c.input_position,
+                c.header.index + 1,
+                symbols(c.corrected)
+            );
+        }
+    }
+    out
 }
 
 /// Is this text an `mt1` set `inspect` should hand to the strings reader?
@@ -2296,7 +2731,12 @@ fn inspect(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal
         );
     }
     transliteration_notices(&read, &mut std::io::stderr());
-    set_notices(&set, &mut std::io::stderr());
+    set_notices(
+        &set.duplicates,
+        &set.unreadable,
+        "inspect",
+        &mut std::io::stderr(),
+    );
     margin_report(&set.chunks, &read, &mut std::io::stderr());
     Ok(())
 }
@@ -2941,7 +3381,10 @@ fn parse_input_values(raw: &[String]) -> Result<Vec<(u32, u64)>, Refusal> {
 /// choose `-`, cut nine plates over several hours, type them back, and find
 /// that mt cannot read what mt produced — having been told, by mt, to "verify
 /// the ENGRAVING, not this output".
-fn separator_guard(sep: &str) -> Result<(), Refusal> {
+///
+/// `encode` and `repair` both print strings to engrave, so both run it, before
+/// any input is read.
+fn separator_guard(sep: &str, verb: &str) -> Result<(), Refusal> {
     if sep.chars().all(read_strings::is_grouping_whitespace) {
         return Ok(());
     }
@@ -2950,7 +3393,7 @@ fn separator_guard(sep: &str) -> Result<(), Refusal> {
     if sep.chars().all(char::is_whitespace) {
         return Err(Refusal::new(
             Exit::USAGE,
-            "encode",
+            verb,
             "§1.1e",
             format!("--separator {sep:?} contains a newline"),
             "mt reads strings back one per line: a newline ends a string. A \
@@ -2963,7 +3406,7 @@ fn separator_guard(sep: &str) -> Result<(), Refusal> {
     }
     Err(Refusal::new(
         Exit::USAGE,
-        "encode",
+        verb,
         "§1.1e",
         format!("--separator {sep:?} is not whitespace"),
         "mt strips WHITESPACE when it reads strings back, and nothing else. A \

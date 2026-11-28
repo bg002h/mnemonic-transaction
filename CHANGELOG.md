@@ -15,6 +15,24 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 ## mt-cli [Unreleased]
 
 ### Added
+- **`mt repair`** (Brian's ruling 2026-11-28; SPEC_mt decision 1f). Reads
+  typed `mt1` strings as `verify` does and prints the corrected strings, in
+  chunk order and in `encode`'s layout (`--group-size`, `--separator`,
+  `--elide-prefix`, elided by chunk number), so damaged plates can be re-cut.
+  stderr leads with the normative notice: the strings are CORRECTED, not
+  verified, and the damaged plates are KEPT until the transaction has
+  confirmed. A partial set prints its strings as PARTIAL and UNCHECKED. Exit:
+  0 clean; 16 only after every check has passed, when a correction was applied
+  or a damaged copy was set aside; 2 for a set that does not re-derive its
+  content id, mixed sets, partial-set lengths no encoder writes, a string
+  whose padding does not round-trip, or an unreadable string in a partial set
+  (a refusal after a correction is 2, never 18: nothing is printed); 8 for
+  argv material, `--out` onto the input, or a world-readable stdout file
+  (judged before reading; `--allow-world-readable`); 64 for a separator mt
+  cannot read back and for `--json`, `--quiet`, `--transaction`,
+  `--bitcoin-cli` and `--offline`, which repair does not take. `--out FILE` is
+  created 0600 and overwrites, as for `encode`. Seven new rows in
+  `tests/refusals.toml`.
 - **`--offline`** on `encode`, `decode` and `inspect` (Brian's ruling
   2026-11-26, exit-code spec §2b item 1): mt runs no `bitcoin-cli`, not even
   one on `PATH`, says no node was asked (`--offline: no node was asked` heads
@@ -87,6 +105,27 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ### Fixed
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
+
+## mt-codec [Unreleased]
+
+### Changed — BREAKING (the 0.X axis: the next release is 0.3.0)
+- **`DecodedChunk` is `#[non_exhaustive]`** and carries its corrected symbols
+  in a private field, read through `symbols()`, `corrected_string()`,
+  `canonical_string()` (the string a conforming encoder writes for its header
+  and payload) and `is_canonical()` (false when its padding bits are not
+  zero). Constructing a `DecodedChunk` with a struct literal outside the crate
+  no longer compiles.
+- **`Error::PartialChunkLength { index, count, found }` is a new variant of the
+  public `Error` enum,** returned by `decode_partial` for a partial set's chunk
+  lengths that no encoder writes.
+
+### Added
+- **`pipeline::decode_partial` and `PartialSet`** (re-exported from
+  `string_layer`): `decode`'s reading and grouping without requiring a
+  complete set, for `mt repair`. `decode`'s own refusals and their order are
+  unchanged.
+
+me-cli pins mt-codec at `eec7910` and is unaffected until it moves its pin.
 
 ## mt-cli [0.2.0] — 2026-11-04
 

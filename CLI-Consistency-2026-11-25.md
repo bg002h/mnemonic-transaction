@@ -95,7 +95,9 @@ write gate (§6e), the exit-code table and the D26 repair semantics (§6f), and 
 verb rulings in §5b/§5c (the four verbs `encode`/`decode`/`verify`/`inspect` in
 every format binary; `split`, `combine`, `compile`, `derive` and `address`
 decided to move to the toolkit, "decided, not scheduled"; `repair` stays). Where
-this report touches one of those, it says so and only reports drift.
+this report touches one of those, it says so and only reports drift. (Since
+2026-11-28 `mt` carries a fifth verb, `repair`, SPEC_mt decision 1f; this report
+predates it and does not cover it.)
 
 What that spec deliberately left out is what this report covers: **flag names,
 value vocabularies, defaults, verb naming beyond the four, help text and usage

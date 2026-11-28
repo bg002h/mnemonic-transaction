@@ -181,6 +181,22 @@ pub enum Error {
         last_chunk_bytes: usize,
     },
 
+    /// A PARTIAL set whose chunk lengths no conforming encoder writes for a
+    /// set of `count` (`SPEC_mt_v0_1.md` decision 1f): non-final chunks of
+    /// different lengths, or a length no total splitting into `count` chunks
+    /// gives. Only [`crate::pipeline::decode_partial`] returns it.
+    #[error(
+        "chunk {index} of {count} has payload length {found}, which no balanced split of a {count}-chunk set gives beside the other chunks present"
+    )]
+    PartialChunkLength {
+        /// 1-based number of the chunk that cannot fit.
+        index: usize,
+        /// The set size from the headers.
+        count: usize,
+        /// That chunk's payload length in bytes.
+        found: usize,
+    },
+
     /// Mixed case. Normalisation is free, so `mt` lowercases input before
     /// anything else — but a *string* mixing cases is not a string this codec
     /// will silently reinterpret.

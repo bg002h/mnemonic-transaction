@@ -81,7 +81,12 @@ fn to_symbols(s: &str) -> Result<Vec<u8>> {
 }
 
 /// One decoded chunk, before reassembly.
+///
+/// `#[non_exhaustive]` since 0.3.0: it carries the corrected symbols in a
+/// private field (read with [`Self::symbols`]), so it cannot be built as a
+/// struct literal outside this crate.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DecodedChunk {
     /// Its header.
     pub header: ChunkHeader,
@@ -123,6 +128,41 @@ pub struct DecodedChunk {
     /// number `Unreadable.input_position` prints). `decode_chunk` leaves it 0;
     /// `decode` sets it, and a duplicate keeps the position of the copy kept.
     pub input_position: usize,
+    /// The data-part symbols AFTER correction, checksum included: what
+    /// [`Self::corrected_string`] spells.
+    symbols: Vec<u8>,
+}
+
+impl DecodedChunk {
+    /// The data-part symbols after BCH correction, header to checksum.
+    pub fn symbols(&self) -> &[u8] {
+        &self.symbols
+    }
+
+    /// The string BCH corrected the input to: `mt1` and the corrected
+    /// symbols, lowercase, ungrouped.
+    pub fn corrected_string(&self) -> String {
+        let mut s = String::with_capacity(HRP.len() + 1 + self.symbols.len());
+        s.push_str(HRP);
+        s.push('1');
+        for &v in &self.symbols {
+            s.push(ALPHABET[usize::from(v)] as char);
+        }
+        s
+    }
+
+    /// The string a conforming encoder writes for this chunk's header and
+    /// payload. It equals [`Self::corrected_string`] unless the string's
+    /// padding bits are not zero, which no conforming encoder writes.
+    pub fn canonical_string(&self) -> String {
+        encode_chunk(self.header, &self.payload)
+    }
+
+    /// Does re-encoding give back the corrected string? `mt repair` prints
+    /// only chunks that do (`SPEC_mt_v0_1.md` decision 1f).
+    pub fn is_canonical(&self) -> bool {
+        self.corrected_string() == self.canonical_string()
+    }
 }
 
 /// A chunk the set carried **twice**, and what `mt` did about it.
@@ -238,27 +278,18 @@ pub fn decode_chunk(s: &str, plan: Option<Chunking>) -> Result<DecodedChunk> {
         corrected_to,
         invariant_prefix,
         input_position: 0,
+        symbols,
     })
 }
 
-/// Reassemble a full set into the original bytes.
+/// Read every string, keeping the failures rather than propagating the first.
 ///
-/// Ordering comes from each chunk's **header index**, never from the order the
-/// strings arrived in — §1.1a takes them "in any order", and sorting them
-/// lexicographically almost works, which is the worst kind of nearly-right.
-///
-/// A complete set whose chunk sizes are not §3b's balanced split is refused
-/// with [`Error::ChunkLengthMismatch`], so the result never depends on the
-/// order the strings arrived in.
-pub fn decode(strings: &[String]) -> Result<DecodedSet> {
-    // Read EVERY string first, keeping the failures rather than propagating the
-    // first one.
-    //
-    // **A miscut plate must not kill a set that has a good copy of that chunk.**
-    // §1.8's advice is to cut a second copy, and journey C is precisely the
-    // drawer that followed it: one string damaged past t = 4, one clean, both
-    // typed back. Failing on the first unreadable string would refuse a set that
-    // is completely recoverable — and would do it while holding the good copy.
+/// **A miscut plate must not kill a set that has a good copy of that chunk.**
+/// §1.8's advice is to cut a second copy, and journey C is precisely the
+/// drawer that followed it: one string damaged past t = 4, one clean, both
+/// typed back. Failing on the first unreadable string would refuse a set that
+/// is completely recoverable — and would do it while holding the good copy.
+fn read_all(strings: &[String]) -> (Vec<DecodedChunk>, Vec<Unreadable>, Option<Error>) {
     let mut read: Vec<DecodedChunk> = Vec::new();
     let mut unreadable: Vec<Unreadable> = Vec::new();
     let mut first_error: Option<Error> = None;
@@ -279,27 +310,18 @@ pub fn decode(strings: &[String]) -> Result<DecodedSet> {
             }
         }
     }
+    (read, unreadable, first_error)
+}
 
-    // Nothing readable at all: the FIRST error is the honest answer. Reporting
-    // "missing chunk 1 of 0" for a file of garbage would send the operator
-    // looking for a plate rather than at what they typed.
-    let Some(first) = read.first() else {
-        return Err(first_error.unwrap_or(Error::MissingChunk {
-            missing: 1,
-            count: 0,
-        }));
-    };
-    let count = first.header.count;
-    let set_id = first.header.chunk_set_id;
-
-    // No chunk size is taken from any one chunk: sizes are judged against §3b's
-    // plan once the set is complete (below), so the result cannot depend on the
-    // order the strings arrived in. A set with no non-final chunk read is still
-    // a missing chunk, not a size question.
-    if count > 1 && !read.iter().any(|c| c.header.index < count - 1) {
-        return Err(Error::MissingChunk { missing: 1, count });
-    }
-
+/// Group the readable chunks into one slot per index, under §1.1's duplicate
+/// rule. The set id and count are the first readable chunk's; any chunk that
+/// disagrees refuses the set. Shared by [`decode`] and [`decode_partial`], so
+/// the two refuse a malformed set in the same words.
+fn group(
+    read: Vec<DecodedChunk>,
+    count: usize,
+    set_id: u32,
+) -> Result<(Vec<Option<DecodedChunk>>, Vec<Duplicate>)> {
     let mut slots: Vec<Option<DecodedChunk>> = vec![None; count];
     let mut duplicates: Vec<Duplicate> = Vec::new();
     for c in read {
@@ -356,19 +378,15 @@ pub fn decode(strings: &[String]) -> Result<DecodedSet> {
             }
         }
     }
+    duplicates.sort_by_key(|d| d.index);
+    Ok((slots, duplicates))
+}
 
-    let mut chunks = Vec::with_capacity(count);
-    for (i, slot) in slots.into_iter().enumerate() {
-        let c = slot.ok_or(Error::MissingChunk {
-            missing: i + 1,
-            count,
-        })?;
-        chunks.push(c);
-    }
-
-    // §3b's size rule, applied to the complete set: every chunk must be the
-    // balanced split's range for the set's total length, so a set no conforming
-    // encoder wrote is refused rather than reassembled order-dependently.
+/// §3b's size rule, applied to a complete set: every chunk must be the
+/// balanced split's range for the set's total length, so a set no conforming
+/// encoder wrote is refused rather than reassembled order-dependently.
+fn complete_length_check(chunks: &[DecodedChunk]) -> Result<()> {
+    let count = chunks.len();
     let total: usize = chunks.iter().map(|c| c.payload.len()).sum();
     let plan = chunk::plan(total)?;
     for (i, c) in chunks.iter().enumerate() {
@@ -384,13 +402,203 @@ pub fn decode(strings: &[String]) -> Result<DecodedSet> {
             });
         }
     }
-    let mut bytes = Vec::with_capacity(total);
-    for c in &chunks {
-        bytes.extend_from_slice(&c.payload);
+    Ok(())
+}
+
+/// The chunk lengths of a PARTIAL set, checked as far as a partial set allows
+/// (`SPEC_mt_v0_1.md` decision 1f). Every non-final chunk present must share
+/// one length `b`, and some total `L` must exist that a conforming encoder
+/// splits into `count` chunks consistent with what is present: (a) with the
+/// final chunk's length `last` too, `plan(L) == (count, b, last)`; (b) with
+/// non-final chunks only, `plan(L).count == count` and `bytes_per_chunk == b`;
+/// (c) with the final chunk only, `plan(L).count == count` and
+/// `last_chunk_bytes == last`.
+fn partial_length_check(count: usize, present: &[&DecodedChunk]) -> Result<()> {
+    let refuse = |c: &DecodedChunk| Error::PartialChunkLength {
+        index: c.header.index + 1,
+        count,
+        found: c.payload.len(),
+    };
+    let mut b: Option<usize> = None;
+    let mut last: Option<&DecodedChunk> = None;
+    let mut first_non_final: Option<&DecodedChunk> = None;
+    for &c in present {
+        if c.header.index == count - 1 {
+            last = Some(c);
+            continue;
+        }
+        match b {
+            None => {
+                b = Some(c.payload.len());
+                first_non_final = Some(c);
+            }
+            Some(len) if len != c.payload.len() => return Err(refuse(c)),
+            Some(_) => {}
+        }
     }
-    duplicates.sort_by_key(|d| d.index);
+    // `count = ceil(L / ceiling)`, so only these totals can plan to `count`.
+    let ceiling = crate::consts::PAYLOAD_CEILING_BYTES;
+    let lo = (count - 1) * ceiling + 1;
+    let hi = count * ceiling;
+    let fits = |want_b: Option<usize>, want_last: Option<usize>| {
+        (lo..=hi).any(|total| match chunk::plan(total) {
+            Ok(p) => {
+                p.count == count
+                    && want_b.is_none_or(|b| p.bytes_per_chunk == b)
+                    && want_last.is_none_or(|l| p.last_chunk_bytes == l)
+            }
+            Err(_) => false,
+        })
+    };
+    if fits(b, last.map(|c| c.payload.len())) {
+        return Ok(());
+    }
+    // Name the chunk the plan cannot hold: the final one when it is the only
+    // length given, or when the non-final length plans on its own.
+    let culprit = match (first_non_final, last) {
+        (Some(nf), Some(l)) => {
+            if fits(b, None) {
+                l
+            } else {
+                nf
+            }
+        }
+        (Some(nf), None) => nf,
+        (None, Some(l)) => l,
+        (None, None) => return Ok(()),
+    };
+    Err(refuse(culprit))
+}
+
+/// Reassemble a full set into the original bytes.
+///
+/// Ordering comes from each chunk's **header index**, never from the order the
+/// strings arrived in — §1.1a takes them "in any order", and sorting them
+/// lexicographically almost works, which is the worst kind of nearly-right.
+///
+/// A complete set whose chunk sizes are not §3b's balanced split is refused
+/// with [`Error::ChunkLengthMismatch`], so the result never depends on the
+/// order the strings arrived in.
+pub fn decode(strings: &[String]) -> Result<DecodedSet> {
+    let (read, unreadable, first_error) = read_all(strings);
+
+    // Nothing readable at all: the FIRST error is the honest answer. Reporting
+    // "missing chunk 1 of 0" for a file of garbage would send the operator
+    // looking for a plate rather than at what they typed.
+    let Some(first) = read.first() else {
+        return Err(first_error.unwrap_or(Error::MissingChunk {
+            missing: 1,
+            count: 0,
+        }));
+    };
+    let count = first.header.count;
+    let set_id = first.header.chunk_set_id;
+
+    // No chunk size is taken from any one chunk: sizes are judged against §3b's
+    // plan once the set is complete (below), so the result cannot depend on the
+    // order the strings arrived in. A set with no non-final chunk read is still
+    // a missing chunk, not a size question. This runs BEFORE the shared
+    // grouping, so its place in decode's refusal order does not move.
+    if count > 1 && !read.iter().any(|c| c.header.index < count - 1) {
+        return Err(Error::MissingChunk { missing: 1, count });
+    }
+
+    let (slots, duplicates) = group(read, count, set_id)?;
+    let mut chunks = Vec::with_capacity(count);
+    for (i, slot) in slots.into_iter().enumerate() {
+        let c = slot.ok_or(Error::MissingChunk {
+            missing: i + 1,
+            count,
+        })?;
+        chunks.push(c);
+    }
+    complete_length_check(&chunks)?;
+    let bytes = reassemble(&chunks);
     Ok(DecodedSet {
         bytes,
+        chunks,
+        duplicates,
+        unreadable,
+    })
+}
+
+fn reassemble(chunks: &[DecodedChunk]) -> Vec<u8> {
+    let total: usize = chunks.iter().map(|c| c.payload.len()).sum();
+    let mut bytes = Vec::with_capacity(total);
+    for c in chunks {
+        bytes.extend_from_slice(&c.payload);
+    }
+    bytes
+}
+
+/// What [`decode_partial`] learnt: the chunks present, which may be all of
+/// them.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct PartialSet {
+    /// The set's chunk count, from its headers.
+    pub count: usize,
+    /// The set's id, from its headers.
+    pub chunk_set_id: u32,
+    /// The chunk `mt` used for each index PRESENT, in index order.
+    pub chunks: Vec<DecodedChunk>,
+    /// Duplicates resolved, in index order.
+    pub duplicates: Vec<Duplicate>,
+    /// Strings that could not be read. In a complete set they are spares; in
+    /// a partial one the caller decides (`mt repair` refuses).
+    pub unreadable: Vec<Unreadable>,
+}
+
+impl PartialSet {
+    /// Is every chunk `0..count` present?
+    pub fn is_complete(&self) -> bool {
+        self.chunks.len() == self.count
+    }
+
+    /// The 0-based indices not present, ascending.
+    pub fn missing(&self) -> Vec<usize> {
+        let have: Vec<usize> = self.chunks.iter().map(|c| c.header.index).collect();
+        (0..self.count).filter(|i| !have.contains(i)).collect()
+    }
+
+    /// The reassembled bytes of a complete set; `None` for a partial one.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        self.is_complete().then(|| reassemble(&self.chunks))
+    }
+}
+
+/// Read a set that may be INCOMPLETE (`SPEC_mt_v0_1.md` decision 1f, for
+/// `mt repair`).
+///
+/// It reads and groups exactly as [`decode`] does, so a malformed set is
+/// refused in `decode`'s words: chunks that disagree on the set id or the
+/// count, and valid copies of one index that differ. It does not require
+/// completeness, and it does not inherit `decode`'s early refusal of a set
+/// with no non-final chunk: the final chunk alone is a valid partial set. A
+/// complete set's lengths are checked by `decode`'s rule
+/// ([`Error::ChunkLengthMismatch`]); a partial set's by the partial rule
+/// ([`Error::PartialChunkLength`]). Unreadable strings are returned, not
+/// refused.
+pub fn decode_partial(strings: &[String]) -> Result<PartialSet> {
+    let (read, unreadable, first_error) = read_all(strings);
+    let Some(first) = read.first() else {
+        return Err(first_error.unwrap_or(Error::MissingChunk {
+            missing: 1,
+            count: 0,
+        }));
+    };
+    let count = first.header.count;
+    let set_id = first.header.chunk_set_id;
+    let (slots, duplicates) = group(read, count, set_id)?;
+    let chunks: Vec<DecodedChunk> = slots.into_iter().flatten().collect();
+    if chunks.len() == count {
+        complete_length_check(&chunks)?;
+    } else {
+        partial_length_check(count, &chunks.iter().collect::<Vec<_>>())?;
+    }
+    Ok(PartialSet {
+        count,
+        chunk_set_id: set_id,
         chunks,
         duplicates,
         unreadable,

@@ -753,7 +753,7 @@ pub struct ArgvIntake {
 /// Compute the intake from raw argv. **Runs before `command_line_guard` and
 /// before clap**, and does not parse.
 ///
-/// **Declared on all four verbs, so there is no surface to spoof.** `me` has to
+/// **Declared on all five verbs, so there is no surface to spoof.** `me` has to
 /// check WHICH surface the override was typed on, because it declares the flag
 /// on 2 of its 6 and a flag value was found impersonating a subcommand word
 /// (pre-publish review, Minor 1). Every `mt` verb reads bearer material and
@@ -831,6 +831,12 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
 /// 1.. are converted with `OsString::into_string`; only the FIRST failure is
 /// reported. The refusal never prints the argument, lossy or otherwise, so a
 /// bearer value next to a bad argument is not echoed.
+/// `mt`'s verbs: the allowlist the pre-clap guards name a refusal after, and
+/// the only words a purge recipe may carry besides `mt`. ONE list for both
+/// guards, so a new verb cannot reach one and miss the other (`repair` was
+/// added 2026-11-28, `SPEC_mt_v0_1.md` decision 1f).
+pub const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
+
 pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Refusal> {
     let mut out: Vec<String> = Vec::with_capacity(args.len());
     for (n, a) in args.into_iter().enumerate() {
@@ -842,10 +848,10 @@ pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Ref
             Ok(s) => out.push(s),
             Err(_) => {
                 // The verb as `command_line_guard` chooses it: argv[1] if it is
-                // valid UTF-8 and one of the four verbs, otherwise `encode`.
+                // valid UTF-8 and one of the verbs, otherwise `encode`.
                 let verb = out
                     .get(1)
-                    .filter(|v| matches!(v.as_str(), "encode" | "decode" | "verify" | "inspect"))
+                    .filter(|v| VERBS.contains(&v.as_str()))
                     .cloned()
                     .unwrap_or_else(|| "encode".to_string());
                 return Err(Refusal::new(
@@ -873,10 +879,7 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // The verb, read from argv — this guard runs BEFORE clap, so nothing has
     // parsed one yet, and a refusal that says `mt mt:` tells the operator less
     // than one that names what they typed.
-    let typed_verb = args
-        .get(1)
-        .filter(|a| matches!(a.as_str(), "encode" | "decode" | "verify" | "inspect"))
-        .cloned();
+    let typed_verb = args.get(1).filter(|a| VERBS.contains(&a.as_str())).cloned();
     let verb = typed_verb.clone().unwrap_or_else(|| "encode".to_string());
 
     // THE PURGE SURFACE: `mt`, plus the verb ONLY IF ONE WAS TYPED.
@@ -887,7 +890,7 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // history a second time -- so the pattern has to match the line that
     // actually leaked, and it must be incapable of carrying material itself.
     //
-    // The words come from a four-item ALLOWLIST, which is the whole safety
+    // The words come from a five-item ALLOWLIST (`VERBS`), which is the whole safety
     // argument: deriving them instead ("the leading token, whatever it is")
     // would put a TRUNCATED or misspelt transaction straight into the pattern.
     //
@@ -1246,7 +1249,15 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
 /// `mt encode … > /dev/null`. A terminal and `/dev/null` persist nothing, so
 /// neither can leak. There are tests for the FIFO, for `/dev/null`, and for the
 /// anonymous pipe.
-pub fn world_readable_stdout_guard(allow: bool, form: crate::blocks::Form) -> Result<(), Refusal> {
+///
+/// `verb` names the refusal: `encode`'s strings or record, or `repair`'s
+/// corrected strings (`SPEC_mt_v0_1.md` decision 1f), which are as much the
+/// engraving as `encode`'s.
+pub fn world_readable_stdout_guard(
+    allow: bool,
+    form: crate::blocks::Form,
+    verb: &str,
+) -> Result<(), Refusal> {
     if allow {
         return Ok(());
     }
@@ -1291,7 +1302,7 @@ pub fn world_readable_stdout_guard(allow: bool, form: crate::blocks::Form) -> Re
         };
         return Err(Refusal::new(
             Exit::REFUSED,
-            "encode",
+            verb,
             "§8.2h",
             format!(
                 "stdout is a file of mode {mode:04o} — its permissions {}.",
@@ -1815,8 +1826,8 @@ fn thousands(n: u64) -> String {
 }
 
 /// §8.2i — the output is never one of the inputs (FIX_bh1119_mt_output_writes
-/// Q1). `output` is `encode`'s `--out` (else standard output) or the standard
-/// output of `decode` and `inspect`; `input` is `--in`, else standard input, or
+/// Q1). `output` is `encode`'s or `repair`'s `--out` (else standard output) or
+/// the standard output of `decode` and `inspect`; `input` is `--in`, else standard input, or
 /// `None` when argv material was admitted and there is no input to compare.
 /// Identity is `mnemonic_io_lib::write::same_file`'s (dev and ino, symlinks
 /// followed, hard links equal).

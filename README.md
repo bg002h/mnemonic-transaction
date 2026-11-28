@@ -9,13 +9,14 @@ nothing, signs nothing, and broadcasts nothing.
 > refuses, where it will and will not print things, and why it never takes a
 > transaction as a command-line argument.
 
-## The four verbs
+## The five verbs
 
 ```
 mt encode  < tx.psbt      # signed transaction  -> mt1 strings on stdout
 mt decode  < typed.txt    # mt1 strings         -> broadcastable hex on stdout
 mt verify  < typed.txt    # structural check, offline, never asks a node
 mt inspect < typed.txt    # what is IN a set, consulting a node if one is there
+mt repair  < typed.txt    # mt1 strings         -> CORRECTED mt1 strings, not verified
 ```
 
 **stdout is the artifact; stderr is everything a human must see.** That is a
@@ -45,7 +46,7 @@ Input comes from a **file or stdin, never an argument**: an argument lands in
 shell history and in `ps` for every user on the machine, and this material is
 bearer.
 
-`mt` keeps `encode` and `decode`. It has no `repair` verb: `decode`, `verify` and `inspect` correct substituted characters themselves, and the toolkit's `mnemonic repair` does not accept `mt1` yet (planned). `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
+`mt` keeps `encode` and `decode`. `mt repair` (Brian's ruling 2026-11-28) prints the corrected strings of a set, or of a partial set, so damaged plates can be re-cut: they are CORRECTED, not verified, and the damaged plates are kept until the transaction has confirmed. It exits 16 when it applied a correction or set aside a damaged copy, and it stays here until the toolkit's `mnemonic repair` accepts `mt1` (planned). `decode`, `verify` and `inspect` still correct substituted characters themselves. `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
 
 ## Try it
 

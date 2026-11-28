@@ -25,4 +25,6 @@ pub mod pipeline;
 
 pub use chunk::{Chunking, plan, range};
 pub use header::ChunkHeader;
-pub use pipeline::{DecodedChunk, decode, decode_chunk, encode, invariant_prefix};
+pub use pipeline::{
+    DecodedChunk, PartialSet, decode, decode_chunk, decode_partial, encode, invariant_prefix,
+};
