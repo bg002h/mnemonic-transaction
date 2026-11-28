@@ -2740,6 +2740,38 @@ exactly as permanent, as a machine-engraved one.
    > transaction is bearer, where it costs the money. Same shape, different
    > hazard class.
 
+   **What the refusal recognises, in every spelling `mt` prints or an operator
+   types** (C2, 2026-11-28). The `mt1` strings a transaction becomes are bearer
+   too, so an argument is refused when it reads as a PSBT, a raw transaction,
+   an `mt1` string or an elided `mt1` chunk. Each argument is classified on
+   its own, after the reader's normalisation: every whitespace character and
+   `-` removed and the result lowercased, as `read_strings` reads a line (§1.1e),
+   with the value of a `--flag=value` argument read on its own. So:
+
+   - a **grouped** string, as `encode --group-size` prints it, quoted as one
+     argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
+     in any case, with the prefix's `1` misread as `l` or `i`, and several strings in
+     one argument, is refused as an `mt1` string: `mt1` followed by at least
+     37 bech32 symbols, each piece between `mt1` prefixes bech32 as well;
+   - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
+     `mt1`, is refused when its normalised form is **at least 37 symbols, all
+     in the bech32 alphabet, and not all hexadecimal**. `mt` takes no material
+     positionally, so a shape rule is enough. Every chunk but a set's last is
+     at least 50 symbols elided (§3b's balanced split gives it 21 or more
+     payload bytes); a last chunk under 37 symbols holds at most 12 bytes,
+     which is not a transaction on its own, and any other chunk on the same
+     command line still refuses it. The alphabet excludes `1`, `b`, `i`, `o`
+     and every character a path, number or sentence is made of, so a filename,
+     an `INDEX:AMOUNT`, a txid (all hex: §10.10) and any HRP'd string (md1,
+     mk1, ms1, bc1) are not taken for a chunk.
+
+   The guard runs on raw argv **before** the argument parser, so no spelling it
+   recognises reaches a parser error that would echo it, and the refusal
+   (exit 8) names the verb, prints the length only, and carries the purge
+   recipe. `--allow-argv-secret` admits exactly the arguments this refuses,
+   grouped and elided ones included, and hands them to the verb as `--in`
+   content, never back to the parser.
+
 2g. **The source file is readable by anyone but its owner** → **warn loudly.**
    Operator ruling 2026-08-23. `mt` checks `mode & 0o077 == 0` — no group bits,
    no other bits — accepting `600`, `400`, `700` and warning on `644`, `640`,

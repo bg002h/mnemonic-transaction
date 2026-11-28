@@ -780,16 +780,22 @@ pub fn argv_intake(args: &[String]) -> ArgvIntake {
             continue;
         }
         // EXACTLY the tokens the guard would have refused, by construction:
-        // one recogniser, consulted the same way, on the same normalised
-        // candidate. A second predicate here would drift, and the drift would
-        // be silent in the dangerous direction -- a token the guard refuses
-        // that this does not strip is a token clap gets to echo.
-        let material = a.trim();
-        if looks_like_a_transaction(material) {
-            admitted.push(material.to_string());
+        // one recogniser, `argv_carrier`, consulted on the same raw token. A
+        // second predicate here would drift, and the drift would be silent in
+        // the dangerous direction -- a token the guard refuses that this does
+        // not strip is a token clap gets to echo.
+        let Some(carrier) = argv_carrier(a) else {
+            kept.push(a.clone());
             continue;
+        };
+        let (flag, value) = split_flag_value(a);
+        // `--in=<material>`: the material is admitted and the FLAG stays, so
+        // clap sees exactly what `--in <material>` leaves it (a flag with no
+        // value, which it refuses without echoing anything).
+        if let Some(flag) = flag {
+            kept.push(flag.to_string());
         }
-        kept.push(a.clone());
+        admitted.push(admitted_form(carrier, value));
     }
     ArgvIntake {
         argv: kept,
@@ -921,18 +927,25 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
         // This is not a hypothetical spelling. Copying a string off a terminal,
         // out of a note, or from a chat window brings the whitespace with it,
         // and the operator who does that is the operator §8.2f exists for.
-        let material = a.trim();
-        if !looks_like_a_transaction(material) {
+        //
+        // C2 (2026-11-28) widened "normalise" from one outer trim to the
+        // reader's own: EVERY whitespace character and `-` removed, the value
+        // of a `--flag=value` token read on its own, and an ELIDED chunk (no
+        // `mt1`) recognised -- see `argv_carrier`. A grouped string, as
+        // `encode --group-size` prints it, and strings 2..n of an
+        // `--elide-prefix` set were both unrecognised and echoed by clap.
+        let Some(carrier) = argv_carrier(a) else {
             continue;
-        }
+        };
         // NEVER echo the argument. Printing it back into the refusal would put
         // the bearer material in a SECOND place -- the same defect the refusal
         // exists to name.
-        let what = if material.to_ascii_lowercase().starts_with("mt1") {
-            "an mt1 set"
-        } else {
-            "a transaction"
+        let what = match carrier {
+            Carrier::Mt1 => "an mt1 set",
+            Carrier::ElidedMt1 => "what reads as an mt1 string with its prefix elided",
+            Carrier::Transaction => "a transaction",
         };
+        let material = squash(split_flag_value(a).1);
         return Err(Refusal::new(
             Exit::REFUSED,
             verb,
@@ -974,7 +987,55 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Recognise the shapes §8.2f is about, and nothing else.
+/// What a raw argv token carries, as §8.2f classifies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carrier {
+    /// A PSBT (base64) or a raw transaction (hex).
+    Transaction,
+    /// An mt1 string, by its prefix (`mt1`, or the `1` misread as `l`/`i`).
+    Mt1,
+    /// A bare run of bech32 symbols long enough to be an elided mt1 chunk.
+    ElidedMt1,
+}
+
+/// `--flag=value` splits into (`Some("--flag")`, `value`); anything else is
+/// (`None`, the whole token). The value is where the material would be, so it
+/// is what is classified: `--in=<an mt1 string>` was not recognised before C2.
+fn split_flag_value(a: &str) -> (Option<&str>, &str) {
+    if a.starts_with("--") {
+        if let Some(i) = a.find('=') {
+            return (Some(&a[..i]), &a[i + 1..]);
+        }
+    }
+    (None, a)
+}
+
+/// The candidate as the READER would see it: every whitespace character and
+/// `-` removed. `read_strings` strips the whitespace within a line (the
+/// `--group-size` separators) and splits on newlines; `-` is not a separator
+/// mt prints or reads, but it is the one an operator copying a grouped plate
+/// reaches for, and a guard has to catch what an operator types, not only
+/// what mt prints. Case is kept: the PSBT stem is case-sensitive, and the mt1
+/// arms lowercase for themselves.
+fn squash(v: &str) -> String {
+    v.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
+/// What `--allow-argv-secret` hands the verb for an admitted token: the bytes
+/// `--in` would have read. A transaction is squashed (whitespace and `-` mean
+/// nothing in hex or base64). An mt1 string keeps its line structure, with a
+/// `-` read as the grouping space it stands for, so `read_strings` splits and
+/// strips it exactly as it does a file.
+fn admitted_form(carrier: Carrier, value: &str) -> String {
+    match carrier {
+        Carrier::Transaction => squash(value),
+        Carrier::Mt1 | Carrier::ElidedMt1 => value.replace('-', " ").trim().to_string(),
+    }
+}
+
+/// Recognise the shapes §8.2f is about, and nothing else, in a RAW argv token.
 ///
 /// Deliberately narrow: a false positive here refuses a legitimate flag value.
 ///
@@ -984,16 +1045,18 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
 /// where a leak costs privacy, while an `mt1` set is the engraved transaction
 /// itself, where it costs the money. Same shape, different hazard class, and an
 /// operator carrying the habit across reaches for it first.
-fn looks_like_a_transaction(a: &str) -> bool {
-    // **The candidate arrives NORMALISED, and this asserts it rather than
-    // trusting it** -- F-274. Trimming in two places is how the two copies
-    // drift apart; trimming in neither is the defect this replaced. So there is
-    // exactly one `trim()`, in `command_line_guard`, and a second caller that
-    // forgets it fails loudly in every test and dev build rather than silently
-    // re-opening the leak.
-    debug_assert_eq!(a, a.trim(), "the candidate must be normalised first");
-    if a.starts_with(crate::input::PSBT_BASE64_STEM) {
-        return true;
+///
+/// **ONE normalisation, here, for both callers** (F-274, widened by C2): the
+/// value of a `--flag=value` token, squashed of every whitespace character and
+/// `-`. F-274's single outer `trim()` left a GROUPED string (internal spaces)
+/// unrecognised; `argv_intake` and `command_line_guard` both call this on the
+/// raw token, so they cannot disagree about what a candidate is.
+pub(crate) fn argv_carrier(a: &str) -> Option<Carrier> {
+    const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let bech32 = |s: &str| s.chars().all(|c| ALPHABET.contains(c));
+    let s = squash(split_flag_value(a).1);
+    if s.starts_with(crate::input::PSBT_BASE64_STEM) {
+        return Some(Carrier::Transaction);
     }
     // An mt1 string: the bearer artifact in the form an operator has typed off
     // steel. The shortest real one measured is 83 characters.
@@ -1008,20 +1071,68 @@ fn looks_like_a_transaction(a: &str) -> bool {
     // everything right, at the moment they are trying to recover money.
     //
     // A real mt1 string is `mt1` followed by bech32 symbols and NOTHING else.
-    // `-`, `.`, `/` and `_` — every character a filename is made of — are
-    // outside that alphabet, and `1`, `b`, `i` and `o` are absent from it too,
-    // because they are confusable when engraved.
-    let lower = a.to_ascii_lowercase();
-    if let Some(body) = lower.strip_prefix("mt1") {
-        const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-        if body.len() >= 37 && body.chars().all(|c| ALPHABET.contains(c)) {
-            return true;
+    // `.`, `/` and `_` are outside that alphabet (and `-` is squashed out above,
+    // which that filename survives: its `.`, `o` and `1`s are still there), and
+    // `1`, `b`, `i` and `o` are absent from it too, because they are
+    // confusable when engraved. `mtl`/`mti` are the `1` misread, which
+    // `read_strings` repairs, so the guard reads them as the prefix as well.
+    //
+    // A token may hold SEVERAL strings -- the whole set quoted as one argument,
+    // or lines pasted with their newlines -- so it is split at each `mt1`, as
+    // `read_strings` splits a line, and every piece must be bech32.
+    let mut lower = s.to_ascii_lowercase();
+    if lower.starts_with("mtl") || lower.starts_with("mti") {
+        lower.replace_range(2..3, "1");
+    }
+    let mut pieces = lower.split("mt1");
+    let head = pieces.next().unwrap_or("");
+    let bodies: Vec<&str> = pieces.collect();
+    if bech32(head) && bodies.iter().all(|b| bech32(b)) {
+        if bodies.iter().any(|b| b.len() >= 37) {
+            return Some(Carrier::Mt1);
+        }
+        // AN ELIDED CHUNK (C2): `--elide-prefix` prints strings 2..n without
+        // `mt1` and the 8 invariant header symbols, so what is left is the
+        // 3-symbol index, the payload and the 13-symbol checksum, 76 symbols
+        // for a full 40-byte chunk -- and no prefix to recognise. mt takes NO
+        // material positionally, so the rule can be a shape rule:
+        //
+        //   37 or more symbols, ALL bech32, and NOT all hex.
+        //
+        // - 37 is the mt1 arm's body threshold. Every chunk but a set's last
+        //   carries at least 21 payload bytes (§3b's balanced split), so its
+        //   elided form is at least 3 + 34 + 13 = 50 symbols and always
+        //   caught. A LAST chunk can be shorter (down to 18 symbols for a
+        //   1-byte remainder); below 37 it holds at most 12 bytes of a
+        //   transaction, which is not a bearer artifact on its own, and any
+        //   other chunk on the same command line still refuses the whole
+        //   invocation.
+        // - "All bech32" is the false-positive filter, and a strong one: `1`,
+        //   `b`, `i`, `o`, `.`, `/`, `_`, `:` and every other character a
+        //   path, a number, an `INDEX:AMOUNT` or a sentence is made of are
+        //   outside it. Any HRP'd bech32 string (md1, mk1, ms1, bc1) carries a
+        //   `1`, so another format's string is never taken for an elided mt1
+        //   chunk.
+        // - "Not all hex" keeps a txid or a fingerprint out (§10.10's
+        //   business, not §8.2f's). A 37+ symbol chunk that happens to be all
+        //   hex has probability (15/32)^37, below 1e-12.
+        //
+        // The residual false positive is a 37+ character run of prose or a
+        // bare filename with no `b`, `i`, `o`, digit `1`, `.` or `/` in it;
+        // English text of that length almost always carries an `i` or an `o`.
+        if head.len() >= 37 && !head.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(if bodies.is_empty() {
+                Carrier::ElidedMt1
+            } else {
+                Carrier::Mt1
+            });
         }
     }
-    let body = a.strip_prefix("0x").unwrap_or(a);
+    let body = s.strip_prefix("0x").unwrap_or(&s);
     // A raw transaction is at least a version, a counted input, an output and a
     // locktime; nothing legitimate on mt's command line is 100+ hex characters.
-    body.len() >= 100 && body.len() % 2 == 0 && body.chars().all(|c| c.is_ascii_hexdigit())
+    (body.len() >= 100 && body.len() % 2 == 0 && body.chars().all(|c| c.is_ascii_hexdigit()))
+        .then_some(Carrier::Transaction)
 }
 
 // ── F-260 — WORDS DERIVED FROM THE MODE, not from the rule's name ────────────
