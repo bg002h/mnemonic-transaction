@@ -1244,7 +1244,13 @@ overturned an earlier assumption and are marked.
 
    **stderr** carries the notice below, then the transliteration notices, the
    duplicate and unreadable-string notices, and the margin report, in the
-   plate coordinates the operator typed (§1.1).
+   plate coordinates the operator typed (§1.1). When the strings went to a
+   file or a pipe (`--out`, or stdout redirected), the bearer warning follows
+   them, after the write. Under `repair` that warning's last paragraph says
+   to keep the file with the damaged plates until the plates are re-cut and
+   the transaction has confirmed, and only then to destroy it; it never says
+   "cut and verified", as `encode`'s does, because verifying a re-cut is
+   circular (below).
 
    **Shapes and exit codes.** An `mt1` set is always chunked, so every input
    is a set, and a set of `count = 1` is complete. REPAIRED (16) is set only
@@ -1263,7 +1269,7 @@ overturned an earlier assumption and are marked.
    | R3 | complete set that fails reassembly (chunk lengths), does not parse as a transaction, has bytes after it, or fails the content id | 2 | nothing; stderr gets `verify`'s ranked suspect list |
    | R4 | partial set: one set id, one count, chunk lengths some conforming encoder writes, fewer distinct chunks than the count, every string readable | 16 if corrected or a damaged duplicate discarded, else 0 | each chunk present, in chunk order |
    | R5 | malformed: set ids or counts that disagree, valid copies of one chunk that differ, chunk lengths no conforming encoder writes (a partial set), or a string whose padding bits do not round-trip (either shape) | 2 | nothing |
-   | R6 | a string `mt` cannot read (uncorrectable, or a chunk number beyond the count, which the header rejects) in a set complete without it | as R1 or R2 (an unreadable spare keeps 0, Brian 2026-11-26) | the set |
+   | R6 | a string `mt` cannot read (uncorrectable, or a malformed chunk header — an unknown version or a chunk number beyond the count — which the header rejects, clean or corrected) in a set complete without it | as R1 or R2 (an unreadable spare keeps 0, Brian 2026-11-26) | the set |
    | R7 | a string `mt` cannot read, where the rest is partial | 2 | nothing |
    | R8 | empty input, non-UTF-8 input, a pasted txid, `ms1` material, every line elided | 2 | nothing |
    | R9 | a failed stdout or `--out` write after a printed repair | 48 if corrected (R1 rule 2), 32 if clean | — |
@@ -1316,7 +1322,9 @@ overturned an earlier assumption and are marked.
          string 9 of the input → chunk 7 of 14   (4 symbols corrected)
 
    When the only repair was a damaged duplicate discarded (no printed string
-   corrected), the second and third lines instead read:
+   corrected), the second to fourth lines (the "CORRECTED, not verified …
+   witness" sentence, which is about a printed string corrected) are replaced
+   by:
 
          No printed string needed correction. mt discarded a damaged copy of
          chunk 7 and printed the copy that needed none: re-cut the discarded plate.
