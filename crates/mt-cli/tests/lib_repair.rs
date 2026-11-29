@@ -12,9 +12,10 @@ use assert_cmd::Command;
 use std::io::Write;
 
 mod common;
+use common::argv_spellings;
 use common::exit::{INVALID, IO, OK, REFUSED, REPAIRED, USAGE};
 
-use mt_cli::repair::{RepairIo, RepairOutcome, RepairRequest, run};
+use mt_cli::repair::{RepairIo, RepairOutcome, RepairRequest, StdoutFacts, run};
 use mt_codec::string_layer::bch::ALPHABET;
 
 fn mt() -> Command {
@@ -92,17 +93,26 @@ struct Ran {
     stderr: String,
 }
 
-fn run_with(req: &RepairRequest, stdin: &[u8], stdout: &mut dyn Write) -> (RepairOutcome, String) {
+/// A writable stdout that is not a terminal: what each caller must state.
+fn writable() -> StdoutFacts {
+    StdoutFacts {
+        is_terminal: false,
+        closed_at_start: false,
+        read_only: false,
+    }
+}
+
+fn run_with(req: RepairRequest, stdin: &[u8], stdout: &mut dyn Write) -> (RepairOutcome, String) {
     let mut input: &[u8] = stdin;
     let mut err: Vec<u8> = Vec::new();
     let outcome = {
-        let mut io = RepairIo::new(&mut input, stdout, &mut err);
+        let mut io = RepairIo::new(&mut input, stdout, &mut err, writable());
         run(req, &mut io)
     };
     (outcome, String::from_utf8(err).unwrap())
 }
 
-fn ran(req: &RepairRequest, stdin: &[u8]) -> Ran {
+fn ran(req: RepairRequest, stdin: &[u8]) -> Ran {
     let mut out: Vec<u8> = Vec::new();
     let (outcome, stderr) = run_with(req, stdin, &mut out);
     Ran {
@@ -156,7 +166,7 @@ impl Write for Untouched {
 fn l1_run_matches_the_binary_on_a_corrected_set() {
     let f = tmp(&corrected_set());
     let (code, out, err) = binary(f.path());
-    let r = ran(&request("mt repair", f.path()), b"");
+    let r = ran(request("mt repair", f.path()), b"");
     assert_eq!(code, Some(REPAIRED), "{err}");
     assert_eq!(i32::from(r.outcome.code), REPAIRED, "{}", r.stderr);
     assert!(r.outcome.write_error.is_none());
@@ -170,7 +180,7 @@ fn l1_run_matches_the_binary_on_a_clean_set_and_on_a_refusal() {
     for body in [lines(&strings("uneven")), "not a set\n".to_string()] {
         let f = tmp(&body);
         let (code, out, err) = binary(f.path());
-        let r = ran(&request("mt repair", f.path()), b"");
+        let r = ran(request("mt repair", f.path()), b"");
         assert_eq!(Some(i32::from(r.outcome.code)), code, "{err}");
         assert_eq!(r.stdout, out);
         assert_eq!(r.stderr, err);
@@ -178,7 +188,7 @@ fn l1_run_matches_the_binary_on_a_clean_set_and_on_a_refusal() {
     let f = tmp("not a set\n");
     assert_eq!(binary(f.path()).0, Some(INVALID));
     assert_eq!(
-        i32::from(ran(&request("mt repair", f.path()), b"").outcome.code),
+        i32::from(ran(request("mt repair", f.path()), b"").outcome.code),
         INVALID
     );
     let f = tmp(&lines(&strings("uneven")));
@@ -193,14 +203,14 @@ fn l1_reads_stdin_and_admitted_material_as_the_binary_reads_them() {
 
     let mut req = RepairRequest::new("mt repair");
     req.allow_world_readable = true;
-    let r = ran(&req, set.as_bytes());
+    let r = ran(req, set.as_bytes());
     assert_eq!(i32::from(r.outcome.code), REPAIRED, "{}", r.stderr);
     assert_eq!(r.stdout, want_out);
 
     let mut req = RepairRequest::new("mt repair");
     req.allow_world_readable = true;
     req.material = Some(set.clone().into_bytes());
-    let r = ran(&req, b"");
+    let r = ran(req, b"");
     assert_eq!(i32::from(r.outcome.code), REPAIRED, "{}", r.stderr);
     assert_eq!(r.stdout, want_out);
 }
@@ -208,8 +218,8 @@ fn l1_reads_stdin_and_admitted_material_as_the_binary_reads_them() {
 #[test]
 fn l1_self_name_retitles_the_notice_and_refusals_only() {
     let f = tmp(&corrected_set());
-    let mt = ran(&request("mt repair", f.path()), b"");
-    let mn = ran(&request("mnemonic repair", f.path()), b"");
+    let mt = ran(request("mt repair", f.path()), b"");
+    let mn = ran(request("mnemonic repair", f.path()), b"");
     assert_eq!(mn.outcome.code, mt.outcome.code);
     assert_eq!(mn.stdout, mt.stdout);
     assert!(
@@ -227,7 +237,7 @@ fn l1_self_name_retitles_the_notice_and_refusals_only() {
     );
 
     let f = tmp("not a set\n");
-    let r = ran(&request("mnemonic repair", f.path()), b"");
+    let r = ran(request("mnemonic repair", f.path()), b"");
     assert_eq!(i32::from(r.outcome.code), INVALID);
     assert!(
         r.stderr.starts_with("mnemonic repair: REFUSED — "),
@@ -242,19 +252,19 @@ fn l1_usage_and_refusals_judged_before_reading() {
     let f = tmp(&corrected_set());
     let mut req = request("mt repair", f.path());
     req.separator = "x".into();
-    let r = ran(&req, b"");
+    let r = ran(req, b"");
     assert_eq!(i32::from(r.outcome.code), USAGE, "{}", r.stderr);
     assert!(r.stdout.is_empty());
 
     let mut req = request("mt repair", f.path());
     req.stdin_dash = true;
-    let r = ran(&req, b"");
+    let r = ran(req, b"");
     assert_eq!(i32::from(r.outcome.code), USAGE, "{}", r.stderr);
 
     // --out onto its own input (§8.2i): 8, nothing read, nothing written.
     let mut req = request("mt repair", f.path());
     req.out = Some(f.path().to_path_buf());
-    let r = ran(&req, b"");
+    let r = ran(req, b"");
     assert_eq!(i32::from(r.outcome.code), REFUSED, "{}", r.stderr);
     assert!(r.stdout.is_empty());
 }
@@ -263,7 +273,7 @@ fn l1_usage_and_refusals_judged_before_reading() {
 fn l1_a_failed_write_is_returned_once_and_not_printed() {
     let f = tmp(&corrected_set());
     let mut w = Failing(std::io::ErrorKind::Other);
-    let (o, err) = run_with(&request("mt repair", f.path()), b"", &mut w);
+    let (o, err) = run_with(request("mt repair", f.path()), b"", &mut w);
     assert_eq!(i32::from(o.code), REPAIRED | IO, "{err}");
     assert!(o.write_error.is_some());
     assert!(
@@ -276,7 +286,7 @@ fn l1_a_failed_write_is_returned_once_and_not_printed() {
 fn l1_a_closed_pipe_only_stops_the_output() {
     let f = tmp(&corrected_set());
     let mut w = Failing(std::io::ErrorKind::BrokenPipe);
-    let (o, _) = run_with(&request("mt repair", f.path()), b"", &mut w);
+    let (o, _) = run_with(request("mt repair", f.path()), b"", &mut w);
     assert_eq!(i32::from(o.code), REPAIRED);
     assert!(o.write_error.is_none());
 }
@@ -290,13 +300,13 @@ fn l1_a_read_only_or_closed_stdout_is_never_written() {
             let mut input: &[u8] = b"";
             let mut e: Vec<u8> = Vec::new();
             let o = {
-                let mut io = RepairIo::new(&mut input, &mut w, &mut e);
-                if closed {
-                    io.stdout_closed_at_start = true;
-                } else {
-                    io.read_only = true;
-                }
-                run(&request("mt repair", f.path()), &mut io)
+                let facts = StdoutFacts {
+                    is_terminal: false,
+                    closed_at_start: closed,
+                    read_only: !closed,
+                };
+                let mut io = RepairIo::new(&mut input, &mut w, &mut e, facts);
+                run(request("mt repair", f.path()), &mut io)
             };
             (o, String::from_utf8(e).unwrap())
         };
@@ -317,13 +327,13 @@ fn l1_two_runs_in_one_process_share_no_exit_state() {
     let damaged = tmp(&corrected_set());
     let clean = tmp(&lines(&strings("uneven")));
     let mut w = Failing(std::io::ErrorKind::Other);
-    let (first, _) = run_with(&request("mt repair", damaged.path()), b"", &mut w);
+    let (first, _) = run_with(request("mt repair", damaged.path()), b"", &mut w);
     assert_eq!(i32::from(first.code), REPAIRED | IO);
-    let second = ran(&request("mt repair", clean.path()), b"");
+    let second = ran(request("mt repair", clean.path()), b"");
     assert_eq!(i32::from(second.outcome.code), OK, "{}", second.stderr);
     assert!(second.outcome.write_error.is_none());
     assert!(!second.stdout.is_empty(), "a later run writes again");
-    let third = ran(&request("mt repair", damaged.path()), b"");
+    let third = ran(request("mt repair", damaged.path()), b"");
     assert_eq!(i32::from(third.outcome.code), REPAIRED);
 }
 
@@ -402,23 +412,95 @@ fn l1_the_exported_classifier_is_the_one_mt_refuses_with() {
 }
 
 /// The pre-main probe stays in the binary: a `link_section` static in a
-/// library is dropped by the linker of whatever links it.
+/// library is dropped by the linker of whatever links it. Every `.rs` file
+/// under `src/`, subdirectories included.
 #[test]
 fn l1_the_library_holds_no_link_section_static() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut seen_in_main = false;
-    for e in std::fs::read_dir(&src).unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().and_then(|x| x.to_str()) != Some("rs") {
-            continue;
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                out.push(p);
+            }
         }
-        let body = std::fs::read_to_string(&p).unwrap();
-        let has = body.contains("link_section");
-        if p.file_name().unwrap() == "main.rs" {
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let main = src.join("main.rs");
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+    assert!(files.len() > 10, "the walk found {} files", files.len());
+    let mut seen_in_main = false;
+    for p in files {
+        let has = std::fs::read_to_string(&p)
+            .unwrap()
+            .contains("link_section");
+        if p == main {
             seen_in_main = has;
         } else {
             assert!(!has, "{} holds a link_section static", p.display());
         }
     }
     assert!(seen_in_main, "the probe must stay in the binary's main.rs");
+}
+
+/// L1 review r1 M6: **the binary refuses exactly the tokens the exported
+/// classifier names**, over every spelling of the C1 table and the controls,
+/// and no token reaches stderr whatever the exit.
+#[test]
+fn l1_the_binary_refuses_exactly_what_the_classifier_names() {
+    use mt_cli::argv::argv_carrier;
+    let mut tokens: Vec<String> = argv_spellings::bearer()
+        .into_iter()
+        .map(|s| s.token)
+        .collect();
+    let bearer = tokens.len();
+    tokens.extend(argv_spellings::controls());
+    for (i, t) in tokens.iter().enumerate() {
+        let o = mt().args(["verify", t]).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(
+            o.status.code() == Some(REFUSED),
+            argv_carrier(t).is_some(),
+            "{t:?}: the classifier and the binary disagree\n{err}"
+        );
+        if i < bearer {
+            assert!(
+                !argv_spellings::leaks(t, &err),
+                "{t:?} reached stderr\n{err}"
+            );
+        } else {
+            assert!(argv_carrier(t).is_none(), "control {t:?} is classified");
+        }
+    }
+}
+
+/// L1 review r1 M2: a request's `Debug` shows how much material it holds,
+/// never the material.
+#[test]
+fn l1_a_request_does_not_print_its_material() {
+    let s = strings("even");
+    let mut req = RepairRequest::new("mnemonic repair");
+    req.material = Some(lines(&s).into_bytes());
+    let n = lines(&s).len();
+    let shown = format!("{req:?}");
+    assert!(shown.contains(&format!("{n} bytes")), "{shown}");
+    assert!(!shown.contains(&s[0][..20]), "{shown}");
+    assert!(!argv_spellings::leaks(&s[0], &shown), "{shown}");
+}
+
+/// L1 review r1 M1: the self-name is set before the text is wrapped, and
+/// only in the header: a refusal's lines after its first are the same bytes
+/// under either name.
+#[test]
+fn l1_the_self_name_changes_only_the_header_line() {
+    let f = tmp("not a set\n");
+    let mt = ran(request("mt repair", f.path()), b"");
+    let mn = ran(request("mnemonic repair", f.path()), b"");
+    let (mt_head, mt_rest) = mt.stderr.split_once('\n').unwrap();
+    let (mn_head, mn_rest) = mn.stderr.split_once('\n').unwrap();
+    assert!(mt_head.starts_with("mt repair: REFUSED — "), "{mt_head}");
+    assert_eq!(mn_head.replacen("mnemonic repair", "mt repair", 1), mt_head);
+    assert_eq!(mn_rest, mt_rest);
 }

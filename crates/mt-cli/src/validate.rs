@@ -2084,4 +2084,140 @@ mod argv_carrier_tests {
         // A short flag value is never a carrier.
         assert_eq!(argv_carrier("--separator= "), None);
     }
+
+    /// L1 review r1 C1: the reader's confusables, at most 4 to a piece, in the
+    /// prefixed arm; never in the elided arm.
+    #[test]
+    fn c1_the_mt1_arm_takes_up_to_four_of_the_readers_confusables() {
+        let body = "q".repeat(40);
+        for c in ['1', 'b', 'i', 'o'] {
+            let one = format!("mt1{c}{body}");
+            assert_eq!(argv_carrier(&one), Some(Carrier::Mt1), "{c:?}");
+        }
+        let four = format!("mt1oibq{body}1");
+        assert_eq!(argv_carrier(&four), Some(Carrier::Mt1));
+        let five = format!("mt1oibq{body}11");
+        assert_eq!(argv_carrier(&five), None);
+        // Per piece: two strings with 4 each are both still strings.
+        let two = format!("mt1oooo{body} mt1bbbb{body}");
+        assert_eq!(argv_carrier(&two), Some(Carrier::Mt1));
+        // The elided arm stays strict.
+        assert_eq!(argv_carrier(&format!("o{}", "q".repeat(40))), None);
+    }
+
+    /// L1 review r1 C1: format characters and the dash family are dropped,
+    /// edge punctuation trimmed, each piece's edges too.
+    #[test]
+    fn c1_format_characters_dashes_and_edge_punctuation_are_not_material() {
+        let s = format!("mt1{}", "q".repeat(40));
+        for t in [
+            format!("{s}."),
+            format!("{s},"),
+            format!("\"{s}\""),
+            format!("'{s}'"),
+            format!("`{s}`"),
+            format!("({s})"),
+            format!("[{s}]"),
+            format!("<{s}>;"),
+            format!("\u{201C}{s}\u{201D}"),
+            format!("\u{2018}{s}\u{2019}"),
+            format!("\u{FEFF}{s}"),
+            format!("mt1{}\u{200B}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{00AD}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2011}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2013}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2212}{}", "q".repeat(20), "q".repeat(20)),
+            format!("{s},{s}"),
+            format!("{s}; {s}"),
+        ] {
+            assert_eq!(argv_carrier(&t), Some(Carrier::Mt1), "{t:?}");
+        }
+        // Punctuation INSIDE a piece is not trimmed: that is a filename.
+        assert_eq!(
+            argv_carrier(&format!("mt1{}.{}", "q".repeat(20), "q".repeat(20))),
+            None
+        );
+    }
+
+    /// L1 review r1 C1: `name=value` without `--`, and odd-length hex.
+    #[test]
+    fn c1_name_equals_value_and_odd_hex_are_read() {
+        let s = format!("mt1{}", "q".repeat(40));
+        assert_eq!(argv_carrier(&format!("in={s}")), Some(Carrier::Mt1));
+        assert_eq!(argv_carrier(&format!("-i={s}")), Some(Carrier::Mt1));
+        assert_eq!(
+            super::split_flag_value(&format!("in={s}")),
+            (Some("in"), s.as_str())
+        );
+        let hex = "02".repeat(60);
+        assert_eq!(argv_carrier(&hex), Some(Carrier::Transaction));
+        assert_eq!(argv_carrier(&hex[1..]), Some(Carrier::Transaction));
+        assert_eq!(
+            argv_carrier(&format!("\"{hex}\";")),
+            Some(Carrier::Transaction)
+        );
+        assert_eq!(
+            argv_carrier(&format!("'cHNidP8{}", "A".repeat(80))),
+            Some(Carrier::Transaction)
+        );
+        // 99 hex digits is not.
+        assert_eq!(argv_carrier(&hex[..99]), None);
+    }
+
+    /// L1 review r1 I2: an elided chunk is laid out as mt prints one or an
+    /// operator copies one: unbroken, or groups of one length, the last no
+    /// longer, line by line. Prose has ragged words.
+    #[test]
+    fn i2_an_elided_chunk_must_be_laid_out_as_a_chunk() {
+        let q = "q".repeat(44);
+        let grouped = |n: usize, sep: &str| {
+            q.chars()
+                .collect::<Vec<_>>()
+                .chunks(n)
+                .map(|c| c.iter().collect::<String>())
+                .collect::<Vec<_>>()
+                .join(sep)
+        };
+        assert_eq!(argv_carrier(&q), Some(Carrier::ElidedMt1));
+        for (n, sep) in [(4, " "), (5, "\t"), (6, "-"), (7, "  ")] {
+            assert_eq!(
+                argv_carrier(&grouped(n, sep)),
+                Some(Carrier::ElidedMt1),
+                "{n} {sep:?}"
+            );
+        }
+        // Two lines, each grouped on its own.
+        let two = format!("{}\n{}", grouped(4, " "), grouped(5, " "));
+        assert_eq!(argv_carrier(&two), Some(Carrier::ElidedMt1));
+        // Ragged: prose, and a last group longer than the rest.
+        assert_eq!(
+            argv_carrier("the rent and the tax payment due next week sent at dawn"),
+            None
+        );
+        assert_eq!(
+            argv_carrier("the-rent-and-the-tax-payment-due-next-week-sent-at-dawn"),
+            None
+        );
+        let longer_last = format!("{} {}", "qqqq ".repeat(9).trim_end(), "qqqqqqqq");
+        assert_eq!(argv_carrier(&longer_last), None);
+    }
+
+    /// What `--allow-argv-secret` hands the verb: dashes and edge punctuation
+    /// read as spaces, format characters dropped.
+    #[test]
+    fn c1_the_admitted_form_is_what_the_reader_reads() {
+        use super::admitted_form;
+        assert_eq!(
+            admitted_form(
+                Carrier::Mt1,
+                "\u{201C}mt1-qqqq\u{2013}pp\u{200B}pp.\u{201D}"
+            ),
+            "mt1 qqqq pppp"
+        );
+        assert_eq!(admitted_form(Carrier::Mt1, "mt1qq,mt1pp"), "mt1qq mt1pp");
+        assert_eq!(
+            admitted_form(Carrier::Transaction, "\"02 00-ab\";"),
+            "0200ab"
+        );
+    }
 }

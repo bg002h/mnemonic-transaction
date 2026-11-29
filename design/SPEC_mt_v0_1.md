@@ -1370,9 +1370,10 @@ overturned an earlier assumption and are marked.
    - `mnemonic repair --mt1` takes the set from `--in FILE` or stdin. It runs
      this section's code in process, through mt-cli's library
      (`mt_cli::repair::run`), so its stdout, stderr and exit status are this
-     section's. Only the self-name differs: the notice's lead and the verb in
-     refusals read `mnemonic repair`, and the write-failure line reads
-     `mnemonic: cannot write the output: …` (§8.2i).
+     section's. Only the self-name differs: the notice's lead and each
+     refusal's header line read `mnemonic repair`, and the write-failure line
+     reads `mnemonic: cannot write the output: …` (§8.2i). Every other line,
+     `mt repair` inside a refusal's explanation included, is unchanged.
    - `mt repair` stays and works as written here, then becomes **hidden** in
      the release after the toolkit's: it leaves `mt --help`, still runs with
      the same output and exit status, and prints one stderr note naming
@@ -2762,37 +2763,90 @@ exactly as permanent, as a machine-engraved one.
    > transaction is bearer, where it costs the money. Same shape, different
    > hazard class.
 
-   **What the refusal recognises, in every spelling `mt` prints or an operator
-   types** (C2, 2026-11-28). The `mt1` strings a transaction becomes are bearer
+   **What the refusal recognises** (C2, 2026-11-28; widened 2026-11-29 by the
+   L1 review's C1 and I2). The `mt1` strings a transaction becomes are bearer
    too, so an argument is refused when it reads as a PSBT, a raw transaction,
    an `mt1` string or an elided `mt1` chunk. Each argument is classified on
-   its own, after the reader's normalisation: every whitespace character and
-   `-` removed and the result lowercased, as `read_strings` reads a line (§1.1e),
-   with the value of a `--flag=value` argument read on its own. So:
+   its own, with the value of a `--flag=value` (or `name=value`) argument read
+   on its own, after this normalisation: every whitespace character, every
+   Unicode format character (zero-width space and joiners, the byte-order
+   mark, the soft hyphen, the direction marks) and every dash (`-`, U+2010 to
+   U+2015, U+2212) removed, then a leading or trailing run of quotes,
+   backticks, brackets, `.`, `,`, `;` and `:` trimmed. This is wider than what
+   `read_strings` strips (§1.1e strips whitespace only, not `-`) on purpose:
+   the guard has to catch what an operator copies off a plate, a note or a
+   chat window, not only what `mt` prints. Case is kept for the PSBT stem and
+   folded for the `mt1` arms. So:
 
+   - a **PSBT** is an argument beginning `cHNidP`, and a **raw transaction**
+     is 100 or more hex digits of either parity (one character lost in the
+     copy leaves it the transaction);
    - a **grouped** string, as `encode --group-size` prints it, quoted as one
      argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
-     in any case, with the prefix's `1` misread as `l` or `i`, and several strings in
-     one argument, is refused as an `mt1` string: `mt1` followed by at least
-     37 bech32 symbols, each piece between `mt1` prefixes bech32 as well;
+     in any case, with the prefix's `1` misread as `l` or `i`, and several
+     strings in one argument, is refused as an `mt1` string: `mt1` followed by
+     at least 37 symbols, where each piece between `mt1` prefixes (its own
+     edge punctuation trimmed, so `S, S` is two strings) is in the bech32
+     alphabet **or the reader's confusables** `1`, `b`, `i` and `o`, at most 4
+     of them in a piece. `read_strings` repairs exactly those (`1` and `i` to
+     `l`, `o` to `0`, `b` to `6` or `8`), so a plate read with one `0` typed
+     as `o`, the input `mt repair` exists for, is a bearer string here as it
+     is there. A piece needing more than 4 is past BCH's correction, and the
+     cap keeps a long `mt1…` file name, which carries many, out;
    - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
      `mt1`, is refused when its normalised form is **at least 37 symbols, all
-     in the bech32 alphabet, and not all hexadecimal**. `mt` takes no material
-     positionally, so a shape rule is enough. Every chunk but a set's last is
-     at least 50 symbols elided (§3b's balanced split gives it 21 or more
-     payload bytes); a last chunk under 37 symbols holds at most 12 bytes,
-     which is not a transaction on its own, and any other chunk on the same
-     command line still refuses it. The alphabet excludes `1`, `b`, `i`, `o`
-     and every character a path, number or sentence is made of, so a filename,
-     an `INDEX:AMOUNT`, a txid (all hex: §10.10) and any HRP'd string (md1,
-     mk1, ms1, bc1) are not taken for a chunk.
+     in the bech32 alphabet, and not all hexadecimal**, and the argument is
+     **laid out as `mt` prints a chunk or an operator copies one**: each line
+     unbroken, or split into groups of one length with the last no longer.
+     `mt` takes no material positionally, so a shape rule is enough. Every
+     chunk but a set's last is at least 50 symbols elided (§3b's balanced
+     split gives it 21 or more payload bytes); a last chunk under 37 symbols
+     holds at most 12 bytes, which is not a transaction on its own, and any
+     other chunk on the same command line still refuses it. This arm takes no
+     confusables, since with no prefix to anchor it that would refuse prose.
+     The alphabet excludes `1`, `b`, `i`, `o` and every character a path or
+     number is made of, so a filename, an `INDEX:AMOUNT`, a txid (all hex:
+     §10.10) and any HRP'd string (md1, mk1, ms1, bc1) are not taken for a
+     chunk; and a sentence has words of ragged length, so a `--to-label`
+     with no `b`, `i` or `o` in it is not taken for one either.
 
-   The guard runs on raw argv **before** the argument parser, so no spelling it
-   recognises reaches a parser error that would echo it, and the refusal
+   **What it does not recognise, and why that leaks nothing.** A string
+   grouped with a separator other than whitespace or a dash (`.`, `/`, `_`,
+   `:`), a piece with more than 4 confusables, an elided chunk with a
+   confusable in it or with ragged groups, and two strings joined by
+   punctuation inside a piece are not classified. They reach the argument
+   parser, and **the argument parser never prints an argument back**. Every
+   parser error that would carry an argument's value (an invalid value, an
+   unexpected argument, an unrecognised subcommand, a wrong number of values)
+   is replaced by `mt`'s own usage text, exit 64:
+
+       error: argument 2 (85 characters) is not a value mt accepts for '[-]'
+
+         mt does not print the argument back. If it held a transaction or an
+         mt1 string, it is now in your shell history: purge it as below, and
+         re-run with the material in a file or on stdin.
+
+       TO PURGE WHAT ALREADY LEAKED -- …
+
+       For more information, try '--help'.
+
+   It names the argument by its position on the command line and its length,
+   and the option it was given to, never its content. The purge paragraph and
+   recipe appear when the argument is 16 or more characters. An unexpected
+   argument shaped like a mistyped option (`--` followed by lowercase letters
+   and dashes, at most 32 characters, or a word of at most 15 lowercase
+   letters) is still named as the parser names it (`error: unexpected
+   argument '--out' found`), since it is not material. `--help`, `--version`
+   and errors that carry no value (a missing required argument) print as the
+   parser prints them. `--allow-argv-secret` cannot admit what is not
+   classified, so the operator re-runs with the material in a file.
+
+   The guard runs on raw argv **before** the argument parser, and the refusal
    (exit 8) names the verb, prints the length only, and carries the purge
    recipe. `--allow-argv-secret` admits exactly the arguments this refuses,
    grouped and elided ones included, and hands them to the verb as `--in`
-   content, never back to the parser.
+   content (a dash or edge punctuation read as the space it stands for, a
+   format character dropped), never back to the parser.
 
 2g. **The source file is readable by anyone but its owner** → **warn loudly.**
    Operator ruling 2026-08-23. `mt` checks `mode & 0o077 == 0` — no group bits,

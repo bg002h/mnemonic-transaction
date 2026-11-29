@@ -286,6 +286,28 @@ test  = "grouped_and_elided_mt1_on_argv_is_refused_and_never_echoed"
 check = "src/validate.rs::command_line_guard"
 class = "REFUSED"
 
+# The L1 review r1 C1, added 2026-11-29 (FOLLOWUPS mt-argv-reader-spellings-leak).
+# The reader autocorrects `1`/`i`/`o`/`b`, and an operator pastes strings in
+# quotes, with trailing punctuation, zero-width characters or typographic
+# dashes: each reached clap and was echoed whole at exit 64. 23 spellings x 5
+# verbs x {plain, --allow-argv-secret}; neuter the guard and the plain rows leak.
+[[refusal]]
+spec  = "§8.2f"
+test  = "reader_spellings_on_argv_are_refused_and_never_echoed"
+check = "src/validate.rs::command_line_guard"
+class = "REFUSED"
+
+# The same review's C1, its primary fix: the spellings no shape rule reaches
+# (groups split by `.`, `/`, `_`, `:`, more than 4 confusables, an elided chunk
+# with a confusable or ragged groups) reach clap, and clap's error is replaced
+# by mt's own exit-64 text naming position and length. Neuter that function and
+# clap echoes all 70 rows.
+[[refusal]]
+spec  = "§8.2f"
+test  = "unclassified_bearer_spellings_reach_clap_and_are_never_echoed"
+check = "src/cli.rs::clap_error_text"
+class = "USAGE"
+
 # §8.2c's ACTUAL per-input requirement -- `require_psbt_input_values`, which is
 # called on every PSBT and had NO test and NO entry. An entry I added earlier
 # claimed to cover it and named `parse_input_values`, a DIFFERENT guard with a

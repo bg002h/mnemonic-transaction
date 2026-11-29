@@ -2293,6 +2293,8 @@ fn the_input_warning_says_what_the_mode_grants_not_what_the_rule_is_called() {
 // for '[-]'" echoed the bearer material at exit 64, and `--allow-argv-secret`
 // could not admit it. Review: repair-move review-plan-r1-opus.md C2.
 
+use common::argv_spellings::leaks;
+
 /// `s` grouped every `n` characters with `sep`, as `encode --group-size` does.
 fn grouped(s: &str, n: usize, sep: &str) -> String {
     s.chars()
@@ -2301,24 +2303,6 @@ fn grouped(s: &str, n: usize, sep: &str) -> String {
         .map(|c| c.iter().collect::<String>())
         .collect::<Vec<_>>()
         .join(sep)
-}
-
-/// Lowercase with every whitespace character and `-` removed: the form a leak
-/// is measured in, so a regrouped or reflowed echo is still caught.
-fn squash(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect::<String>()
-        .to_ascii_lowercase()
-}
-
-/// Does any 16-symbol window of `material` appear in `stderr`? Both squashed,
-/// so neither a regrouped echo nor a partial one passes.
-fn leaks(material: &str, stderr: &str) -> bool {
-    let m: Vec<char> = squash(material).chars().collect();
-    let e = squash(stderr);
-    m.windows(16)
-        .any(|w| e.contains(&w.iter().collect::<String>()))
 }
 
 /// **Every grouped and elided spelling of an mt1 string, on every verb, is the
@@ -2486,6 +2470,28 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
             "--to-label",
             "the rest goes to the cold wallet at the bank",
         ],
+        // L1 review r1 I2: 44 letters with no `b`, `i`, `o` or `1`, which the
+        // elided arm refused before it required a chunk's layout, and ragged
+        // spellings of it.
+        vec![
+            "encode",
+            "--to-label",
+            "the rent and the tax payment due next week sent at dawn",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "the-rent-and-the-tax-payment-due-next-week-sent-at-dawn",
+        ],
+        vec![
+            "encode",
+            "--to-label=the rent and the tax payment due next week sent at dawn",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "the rent and the tax payment\ndue next week sent at dawn",
+        ],
         vec!["verify", short],
         vec!["verify", "--in", short],
     ];
@@ -2497,4 +2503,199 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
             "{args:?} was refused as a bearer string:\n{err}"
         );
     }
+}
+
+// ── §8.2f, the L1 review r1 C1 (2026-11-29): what the reader reads ─────────
+//
+// `read_strings` autocorrects `1`/`i` to `l`, `o` to `0` and `b` to `6`/`8`,
+// and an operator pastes strings wrapped in quotes, with trailing punctuation,
+// zero-width characters or typographic dashes. The C2 classifier took none of
+// these, so each reached clap and was echoed whole at exit 64, and
+// `--allow-argv-secret` could not admit them. Two grids, from one table
+// (`common::argv_spellings`): what the classifier now names is REFUSED; what it
+// still does not reaches clap, whose error must not carry it.
+
+use common::argv_spellings;
+
+const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
+
+/// **Every spelling the classifier names is the §8.2f refusal on every verb,
+/// and `--allow-argv-secret` admits it; none of it reaches stderr.**
+///
+/// 23 spellings x 5 verbs x {plain, with the override}.
+#[test]
+fn reader_spellings_on_argv_are_refused_and_never_echoed() {
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| s.classified)
+    {
+        for verb in VERBS {
+            for allow in [false, true] {
+                rows += 1;
+                let mut c = mt();
+                c.arg(verb);
+                if allow {
+                    c.arg("--allow-argv-secret");
+                }
+                let out = c.arg(&sp.token).output().unwrap();
+                let err = String::from_utf8_lossy(&out.stderr).into_owned();
+                let where_ = format!("{verb} / {} / override {allow}", sp.name);
+                assert!(
+                    !leaks(&sp.token, &err),
+                    "{where_}: the bearer material reached stderr\n{err}"
+                );
+                if allow {
+                    assert!(
+                        !err.contains("§8.2f") && !err.starts_with("error:"),
+                        "{where_}: the override must admit it, not refuse it or \
+                         hand it to the parser\n{err}"
+                    );
+                } else {
+                    assert_eq!(
+                        out.status.code(),
+                        Some(REFUSED),
+                        "{where_}: §8.2f is REFUSED (8)\n{err}"
+                    );
+                    assert!(
+                        err.starts_with(&format!("mt {verb}: REFUSED — §8.2f")),
+                        "{where_}: the refusal must name `mt {verb}`\n{err}"
+                    );
+                    assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+                }
+            }
+        }
+    }
+    assert_eq!(rows, 23 * 5 * 2, "the cross-product is 23 x 5 x 2");
+}
+
+/// **What the classifier does not name reaches clap, and clap's error does
+/// not carry it**: exit 64, the argument named by position and length, the
+/// purge recipe, on every verb, with and without the override.
+///
+/// 7 spellings x 5 verbs x {plain, with the override}.
+#[test]
+fn unclassified_bearer_spellings_reach_clap_and_are_never_echoed() {
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| !s.classified)
+    {
+        for verb in VERBS {
+            for allow in [false, true] {
+                rows += 1;
+                let mut c = mt();
+                c.arg(verb);
+                if allow {
+                    c.arg("--allow-argv-secret");
+                }
+                let out = c.arg(&sp.token).output().unwrap();
+                let err = String::from_utf8_lossy(&out.stderr).into_owned();
+                let where_ = format!("{verb} / {} / override {allow}", sp.name);
+                assert!(
+                    !leaks(&sp.token, &err),
+                    "{where_}: the bearer material reached stderr\n{err}"
+                );
+                assert_eq!(out.status.code(), Some(USAGE), "{where_}\n{err}");
+                assert!(
+                    !err.contains("REFUSED — §8.2f"),
+                    "{where_}: not a carrier the classifier names\n{err}"
+                );
+                let n = if allow { 3 } else { 2 };
+                let len = sp.token.chars().count();
+                assert!(
+                    err.starts_with("error: ")
+                        && err.contains(&format!("argument {n} ({len} characters)")),
+                    "{where_}: the argument is named by position and length\n{err}"
+                );
+                assert!(
+                    err.contains("TO PURGE WHAT ALREADY LEAKED"),
+                    "{where_}: a long argument carries the purge recipe\n{err}"
+                );
+                assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+            }
+        }
+    }
+    assert_eq!(rows, 7 * 5 * 2, "the cross-product is 7 x 5 x 2");
+}
+
+/// **clap's errors carry no argument value, and keep their meaning.** A flag
+/// value, a second positional and a subcommand are each named by position
+/// and length; a mistyped option is still named, since it is not material;
+/// `--help` and `--version` are clap's own.
+#[test]
+fn clap_never_prints_an_argv_value() {
+    let run = |args: &[&str]| {
+        let o = mt().args(args).output().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    // A flag's value: position, length and the flag; never the value.
+    let (code, _, err) = run(&["encode", "--group-size", "zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with(
+            "error: argument 3 (6 characters) is not a value mt accepts for '--group-size"
+        ) && !err.contains("zzzzzz"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("TO PURGE"),
+        "a short value carries no recipe: {err}"
+    );
+    let (code, _, err) = run(&["encode", "--group-size=zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("argument 2 (") && !err.contains("zzzzzz"),
+        "{err}"
+    );
+    // A second positional, long: named by position and length, with the recipe.
+    let long = "xyzzo".repeat(8);
+    let (code, _, err) = run(&["verify", "-", &long]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: unexpected argument 3 (40 characters) found")
+            && !err.contains("xyzzo")
+            && err.contains("TO PURGE WHAT ALREADY LEAKED")
+            && err.contains("mt verify"),
+        "{err}"
+    );
+    // A subcommand that is not one: by position, unless it is a short word.
+    let (code, _, err) = run(&[&long]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: unrecognized subcommand: argument 1 (40 characters)")
+            && !err.contains("xyzzo"),
+        "{err}"
+    );
+    let (code, _, err) = run(&["verfy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.contains("unrecognized subcommand 'verfy'"), "{err}");
+    // A mistyped option is named, as clap names it.
+    let (code, _, err) = run(&["decode", "--nosuchflag"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--nosuchflag' found"),
+        "{err}"
+    );
+    // An option-shaped token that is not a word is not.
+    let (code, _, err) = run(&["decode", "--mt1p9h8jqq9qqqqgqqqqqqqy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(!err.contains("qqqqgqqq"), "{err}");
+    // Every message ends on clap's pointer to help.
+    assert!(
+        err.trim_end()
+            .ends_with("For more information, try '--help'."),
+        "{err}"
+    );
+    // --help and --version are untouched.
+    let (code, out, _) = run(&["--help"]);
+    assert_eq!(code, Some(OK));
+    assert!(out.contains("Usage:"), "{out}");
+    let (code, out, _) = run(&["--version"]);
+    assert_eq!(code, Some(OK));
+    assert!(out.starts_with("mt "), "{out}");
 }
