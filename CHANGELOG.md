@@ -17,6 +17,19 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
 after this merges, not before.
 
+### Changed
+- **`mt repair` is hidden and deprecated** in favour of `mnemonic repair
+  --mt1` (mnemonic-toolkit `design/SPEC_repair_move.md` §6.1, H-mt). It still
+  runs with the same flags, stdout and exit status, and no longer appears in
+  `mt --help`; `mt repair --help` leads with `Deprecated: use \`mnemonic
+  repair --mt1\` (it takes the same mt1 strings).` Every run that parses
+  prints one stderr line, `note: \`mt repair\` is deprecated and will be
+  removed in a later release; use \`mnemonic repair --mt1\`, which reads the
+  same input and exits the same way.`, after decision 1f's notice (never
+  first) and before the write-failure line, which stays last. A usage error
+  prints its error alone. Not to merge before a toolkit release carries T1
+  (§6.2); this branch sits on PR #36's.
+
 ### Added
 - **A library target, `mt_cli`** (mnemonic-toolkit `design/SPEC_repair_move.md`
   §1.1-§1.2, for `mnemonic repair --mt1`). `mt_cli::repair::run(RepairRequest,
