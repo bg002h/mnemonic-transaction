@@ -2494,6 +2494,33 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
         ],
         vec!["verify", short],
         vec!["verify", "--in", short],
+        // L1 review r2 I-2: `mt1-`/`mtl-` names and labels, on `--in`,
+        // `--out` and `--to-label`.
+        vec![
+            "verify",
+            "--in",
+            "mt1-plates-scanned-twenty-third-august-at-the-bank",
+        ],
+        vec![
+            "encode",
+            "--out",
+            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "MTL quarterly payment and the rent due next week sent at dawn",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "mt1 quarterly payment and the rent due next week sent at dawn",
+        ],
+        vec![
+            "encode",
+            "--to-label",
+            "m t 1 quarterly payment and the rent due next week sent at dawn",
+        ],
     ];
     for args in cases {
         let out = mt().args(&args).write_stdin("").output().unwrap();
@@ -2698,4 +2725,118 @@ fn clap_never_prints_an_argv_value() {
     let (code, out, _) = run(&["--version"]);
     assert_eq!(code, Some(OK));
     assert!(out.starts_with("mt "), "{out}");
+}
+
+/// **mt's own messages never print an unclassified bearer value** (L1 review
+/// r2 I-1). The C1 spellings the classifier does not name, as the value of
+/// `--in`, `--in=`, `--separator`, `--out`, `--transaction` and
+/// `--bitcoin-cli`: `cannot read`, the separator refusal, the `--out` write
+/// failure or its bearer warning, and the helper line each showed the value
+/// whole. Run in an empty directory, so an `--out` that succeeds writes there.
+#[test]
+fn unclassified_bearer_flag_values_are_never_echoed() {
+    let v = corpus_vector();
+    let set: String = v["strings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| format!("{}\n", s.as_str().unwrap()))
+        .collect();
+    let set_file = tmp(&set);
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| !s.classified)
+    {
+        for (verb, before, flag, joined) in argv_spellings::flag_placements() {
+            rows += 1;
+            let dir = tempfile::tempdir().unwrap();
+            let mut c = mt();
+            c.current_dir(dir.path()).arg(verb).args(before);
+            if joined {
+                c.arg(format!("{flag}={}", sp.token));
+            } else {
+                c.args([flag, &sp.token]);
+            }
+            if matches!(flag, "--transaction" | "--bitcoin-cli") {
+                c.arg("--in").arg(set_file.path());
+            }
+            let out = c.write_stdin(set.clone()).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            let where_ = format!("{verb} {flag} / {} / joined {joined}", sp.name);
+            assert!(
+                !leaks(&sp.token, &err),
+                "{where_}: the bearer value reached stderr\n{err}"
+            );
+            assert!(
+                !err.contains("§8.2f"),
+                "{where_}: not a carrier the classifier names\n{err}"
+            );
+        }
+    }
+    assert_eq!(rows, 7 * 11, "the cross-product is 7 x 11");
+}
+
+/// L1 review r2 m1-m3, m5: what clap's replaced text keeps and names.
+#[test]
+fn clap_text_keeps_what_mt_defines_and_names_nothing_typed() {
+    let run = |args: &[&str]| {
+        let o = mt().args(args).output().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    // m1: a missing value is missing, not a 0-character value.
+    let (code, err) = run(&["encode", "--in"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: a value is required for '--in <PATH>' but none was supplied"),
+        "{err}"
+    );
+    // m2: clap's reason for a short value, `1 character`, the possible
+    // values and a suggested option are mt's own words, so they stay.
+    let (code, err) = run(&["encode", "--group-size", "z"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("(1 character)") && !err.contains("1 characters"),
+        "{err}"
+    );
+    assert!(err.contains("invalid digit found in string"), "{err}");
+    let (code, err) = run(&["verify", "zzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("[possible values: -]") && !err.contains("'zzzz'"),
+        "{err}"
+    );
+    let (code, err) = run(&["encode", "--group-sise", "4"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--group-sise' found")
+            && err.contains("a similar argument exists: '--group-size'"),
+        "{err}"
+    );
+    // m3: a bech32 fragment shaped like an option or a word is not echoed.
+    let (code, err) = run(&["verify", "-", "hcnewzkd"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        !err.contains("hcnewzkd") && err.contains("argument 3 (8 characters)"),
+        "{err}"
+    );
+    let (code, err) = run(&["decode", "--qqpzrygfvdwsjnkhcemualqqpzryg"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(!err.contains("qqpzrygfvdw"), "{err}");
+    let (code, err) = run(&["decode", "--nosuchflag"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--nosuchflag' found"),
+        "{err}"
+    );
+    let (code, err) = run(&["verfy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.contains("unrecognized subcommand 'verfy'"), "{err}");
+    // m5: the position is the flag's value, not an earlier equal argument.
+    let (code, err) = run(&["encode", "--to-label", "zzzzzz", "--group-size", "zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.starts_with("error: argument 5 (6 characters)"), "{err}");
 }

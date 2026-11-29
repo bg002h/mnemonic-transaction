@@ -2343,6 +2343,50 @@ mod argv_carrier_tests {
         assert_eq!(argv_carrier(&longer_last), None);
     }
 
+    /// L1 review r2 I-2: a piece that uses a confusable must also be laid
+    /// out as a string; the one shape still refused is stated in §8.2f.
+    #[test]
+    fn i2r2_a_confusable_piece_needs_a_strings_layout() {
+        for t in [
+            "mt1-plates-scanned-twenty-third-august-at-the-bank",
+            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
+            "MTL quarterly payment and the rent due next week sent at dawn",
+            "m t 1 quarterly payment and the rent due next week sent at dawn",
+        ] {
+            assert_eq!(argv_carrier(t), None, "{t:?}");
+        }
+        // A string with a typo keeps its grouping, so it is still a string.
+        let body = "qpzr".repeat(10);
+        let typo = format!(
+            "mt1o {}",
+            body.chars()
+                .collect::<Vec<_>>()
+                .chunks(4)
+                .map(|c| c.iter().collect::<String>())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        assert_eq!(argv_carrier(&typo), Some(Carrier::Mt1), "{typo:?}");
+        // The residual: an unbroken name with at most 4 confusables.
+        assert_eq!(
+            argv_carrier("mt1strings2026augusttwentythirdcopyatthebank"),
+            Some(Carrier::Mt1)
+        );
+    }
+
+    /// L1 review r2 I-1: the one rule for showing a typed value.
+    #[test]
+    fn i1r2_a_dense_value_is_named_by_position() {
+        use super::dense_value;
+        assert!(!dense_value("/home/bcg/tx.psbt"));
+        assert!(!dense_value(" "));
+        assert!(dense_value(&format!("mt1p.{}", "qq8q.".repeat(10))));
+        assert!(dense_value(&format!("mt1p/{}", "qq8q/".repeat(10))));
+        assert!(dense_value(&"ab".repeat(19)));
+        // Under 37 letters and digits, shown as typed.
+        assert!(!dense_value(&"ab.".repeat(18)));
+    }
+
     /// What `--allow-argv-secret` hands the verb: dashes and edge punctuation
     /// read as spaces, format characters dropped.
     #[test]

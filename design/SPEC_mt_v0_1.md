@@ -2791,8 +2791,18 @@ exactly as permanent, as a machine-engraved one.
      of them in a piece. `read_strings` repairs exactly those (`1` and `i` to
      `l`, `o` to `0`, `b` to `6` or `8`), so a plate read with one `0` typed
      as `o`, the input `mt repair` exists for, is a bearer string here as it
-     is there. A piece needing more than 4 is past BCH's correction, and the
-     cap keeps a long `mt1…` file name, which carries many, out;
+     is there. A piece needing more than 4 is past BCH's correction. A piece
+     that uses **any** confusable must also be laid out as a string is
+     printed or copied (the elided arm's layout rule, below): unbroken, or
+     groups of one length with the last no longer. That keeps `mt1-…` and
+     `mtl-…` file names and labels out (`mt1-plates-scanned-…-at-the-bank`,
+     `--to-label "MTL quarterly payment …"`): their
+     words are ragged, and a plate copied with a typo keeps its grouping.
+     **What is still refused:** an unbroken name of `mt1` and 37 or more
+     letters and digits with at most 4 of `1`, `b`, `i`, `o` and no `.`
+     (`mt1strings2026augusttwentythirdcopyatthebank`). It is
+     indistinguishable from a string with a typo, and the refusal is the
+     safe reading; rename the file;
    - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
      `mt1`, is refused when its normalised form is **at least 37 symbols, all
      in the bech32 alphabet, and not all hexadecimal**, and the argument is
@@ -2812,13 +2822,15 @@ exactly as permanent, as a machine-engraved one.
 
    **What it does not recognise, and why that leaks nothing.** A string
    grouped with a separator other than whitespace or a dash (`.`, `/`, `_`,
-   `:`), a piece with more than 4 confusables, an elided chunk with a
-   confusable in it or with ragged groups, and two strings joined by
-   punctuation inside a piece are not classified. They reach the argument
-   parser, and **the argument parser never prints an argument back**. Every
-   parser error that would carry an argument's value (an invalid value, an
-   unexpected argument, an unrecognised subcommand, a wrong number of values)
-   is replaced by `mt`'s own usage text, exit 64:
+   `:`), a piece with more than 4 confusables, an elided chunk or a
+   confusable piece with ragged groups, an elided chunk with a confusable in
+   it, and two strings joined by punctuation inside a piece are not
+   classified. Two rules keep them off stderr.
+
+   *The argument parser never prints an argument back.* Every parser error
+   that would carry an argument's value (an invalid value, an unexpected
+   argument, an unrecognised subcommand, a wrong number of values) is replaced
+   by `mt`'s own usage text, exit 64:
 
        error: argument 2 (85 characters) is not a value mt accepts for '[-]'
 
@@ -2830,15 +2842,35 @@ exactly as permanent, as a machine-engraved one.
 
        For more information, try '--help'.
 
+   *`mt`'s own messages name a dense value by position.* Every refusal,
+   warning or error line of `mt`'s that shows a path or flag value the
+   operator typed (`cannot read <--in>`, `--separator …`, the `--out` write
+   failure and the bearer warning naming the written file, the same-file
+   refusal, the file-mode warning, `--transaction`, `--bitcoin-cli`) shows it
+   through one rule: a value that, with every character but letters and
+   digits removed, holds 37 or more of them, or 100 or more hex digits, is
+   shown as *the `--in` value (argument 3, 85 characters)*, and a refusal
+   then carries the purge recipe; any other value is shown as typed. In
+   that alphabet every letter and digit counts (bech32 plus the confusables
+   `1`, `b`, `i`, `o` is all of them), so a path with 37 letters and digits
+   is named by position too: a long path costs the operator its name in the
+   message, never a bearer string on stderr.
+
    It names the argument by its position on the command line and its length,
    and the option it was given to, never its content. The purge paragraph and
    recipe appear when the argument is 16 or more characters. An unexpected
-   argument shaped like a mistyped option (`--` followed by lowercase letters
-   and dashes, at most 32 characters, or a word of at most 15 lowercase
-   letters) is still named as the parser names it (`error: unexpected
-   argument '--out' found`), since it is not material. `--help`, `--version`
-   and errors that carry no value (a missing required argument) print as the
-   parser prints them. `--allow-argv-secret` cannot admit what is not
+   argument or subcommand is still named as the parser names it (`error:
+   unexpected argument '--out' found`) only when it is shaped like a
+   mistyped option and cannot be a bearer fragment: within two edits of one
+   of `mt`'s own option or verb names, or `--` and at most 10 lowercase
+   letters and dashes (`--nosuchflag`); an unquoted group (`hcnewzkd`) or
+   `--qqpzry…` is named by position. A missing value says `a value is
+   required for '<option>' but none was supplied`. What the parser adds from
+   `mt`'s own definitions (`[possible values: …]`, a suggested option or
+   verb) is kept, and its reason (`invalid digit found in string`) is kept
+   for a value under 16 characters. `--help`, `--version` and errors that
+   carry no value (a missing required argument) print as the parser prints
+   them. `--allow-argv-secret` cannot admit what is not
    classified, so the operator re-runs with the material in a file.
 
    The guard runs on raw argv **before** the argument parser, and the refusal

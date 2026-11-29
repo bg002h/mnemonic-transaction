@@ -267,6 +267,34 @@ pub mod argv_spellings {
             "ca5e".repeat(16),
             "qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr".into(),
             format!("md1{}", "q".repeat(60)),
+            // L1 review r2 I-2: `mt1-`/`mtl-` names and labels with at most 4
+            // confusables, which the widened mt1 arm refused before it asked
+            // a confusable piece for a string's layout.
+            "mt1-plates-scanned-twenty-third-august-at-the-bank".into(),
+            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit".into(),
+            "MTL quarterly payment and the rent due next week sent at dawn".into(),
+            "mt1 quarterly payment and the rent due next week sent at dawn".into(),
+            "m t 1 quarterly payment and the rent due next week sent at dawn".into(),
+        ]
+    }
+
+    /// The spellings `bearer()` marks unclassified, as the value of one of
+    /// mt's own flags (L1 review r2 I-1): (verb, args before the value, flag,
+    /// joined with `=`). mt's own refusals and warnings print these values,
+    /// so each must be shown by position and length, never as typed.
+    pub fn flag_placements() -> Vec<(&'static str, &'static [&'static str], &'static str, bool)> {
+        vec![
+            ("encode", &[], "--in", false),
+            ("verify", &[], "--in", true),
+            ("repair", &[], "--in", false),
+            ("decode", &[], "--in", true),
+            ("inspect", &[], "--in", false),
+            ("encode", &["--group-size", "4"], "--separator", false),
+            ("repair", &["--group-size", "4"], "--separator", true),
+            ("repair", &[], "--out", false),
+            ("repair", &[], "--out", true),
+            ("verify", &[], "--transaction", false),
+            ("decode", &[], "--bitcoin-cli", false),
         ]
     }
 
