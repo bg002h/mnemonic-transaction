@@ -213,18 +213,27 @@ fn l1_self_name_retitles_the_notice_and_refusals_only() {
     assert_eq!(mn.outcome.code, mt.outcome.code);
     assert_eq!(mn.stdout, mt.stdout);
     assert!(
-        mn.stderr.starts_with("mnemonic repair: CORRECTED — 6 chunks"),
+        mn.stderr
+            .starts_with("mnemonic repair: CORRECTED — 6 chunks"),
         "{}",
         mn.stderr
     );
     // Only the self-name differs: mt's reader and `mt verify` stay named.
     assert_eq!(mn.stderr.replace("mnemonic repair", "mt repair"), mt.stderr);
-    assert!(mn.stderr.contains("Running mt verify on plates"), "{}", mn.stderr);
+    assert!(
+        mn.stderr.contains("Running mt verify on plates"),
+        "{}",
+        mn.stderr
+    );
 
     let f = tmp("not a set\n");
     let r = ran(&request("mnemonic repair", f.path()), b"");
     assert_eq!(i32::from(r.outcome.code), INVALID);
-    assert!(r.stderr.starts_with("mnemonic repair: REFUSED — "), "{}", r.stderr);
+    assert!(
+        r.stderr.starts_with("mnemonic repair: REFUSED — "),
+        "{}",
+        r.stderr
+    );
     assert!(!r.stderr.contains("mt repair"), "{}", r.stderr);
 }
 
@@ -294,7 +303,9 @@ fn l1_a_read_only_or_closed_stdout_is_never_written() {
         assert!(!w.0, "no stdout byte may be attempted (closed={closed})");
         assert_eq!(i32::from(o.code), REPAIRED | IO, "{err}");
         assert_eq!(
-            o.write_error.as_ref().and_then(std::io::Error::raw_os_error),
+            o.write_error
+                .as_ref()
+                .and_then(std::io::Error::raw_os_error),
             Some(9),
             "EBADF, as the binary reports it"
         );
@@ -369,7 +380,12 @@ fn l1_the_exported_classifier_is_the_one_mt_refuses_with() {
     ];
     for (token, want) in rows {
         assert_eq!(argv_carrier(&token), want, "{token:?}");
-        let code = mt().args(["verify", &token]).output().unwrap().status.code();
+        let code = mt()
+            .args(["verify", &token])
+            .output()
+            .unwrap()
+            .status
+            .code();
         if want.is_some() {
             assert_eq!(code, Some(REFUSED), "{token:?}");
         } else {

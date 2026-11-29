@@ -14,7 +14,24 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [Unreleased]
 
+The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
+after this merges, not before.
+
 ### Added
+- **A library target, `mt_cli`** (mnemonic-toolkit `design/SPEC_repair_move.md`
+  §1.1-§1.2, for `mnemonic repair --mt1`). `mt_cli::repair::run(&RepairRequest,
+  &mut RepairIo) -> RepairOutcome` runs `mt repair` once, on the streams it is
+  given: the same stdout, stderr and exit status as the binary, with the
+  caller's self-name (`"mt repair"` or `"mnemonic repair"`) in the notice and in
+  refusals. Its exit bits and write-error state are per call; the caller passes
+  the pre-main probe's fact (`stdout_closed_at_start`) and fd 1's `read_only`
+  state, and prints the one `cannot write the output` line itself, last
+  (`RepairOutcome::write_error`; `code` already carries 32 once).
+  `mt_cli::argv` re-exports §8.2f's classifier unchanged: `argv_carrier`,
+  `Carrier` (now `#[non_exhaustive]`), `split_flag_value` and `admitted_form`.
+  The binary is `src/main.rs` (its `.init_array` probe and a call into the
+  library); the verbs moved, unchanged, to `src/cli.rs` and `src/repair.rs`,
+  and `tests/refusals.toml`'s checks name those files.
 - **`mt repair`** (Brian's ruling 2026-11-28; SPEC_mt decision 1f). Reads
   typed `mt1` strings as `verify` does and prints the corrected strings, in
   chunk order and in `encode`'s layout (`--group-size`, `--separator`,

@@ -196,7 +196,9 @@ impl Lock {
 /// Project a height to a season and year, using the embedded pair and nothing
 /// else.
 ///
-///     estimated unlock = MT_REF_TIME + (target − MT_REF_HEIGHT) × 600 s
+/// ```text
+/// estimated unlock = MT_REF_TIME + (target − MT_REF_HEIGHT) × 600 s
+/// ```
 ///
 /// `None` when the target is at or below the reference — a negative subtraction
 /// has no future date to name.

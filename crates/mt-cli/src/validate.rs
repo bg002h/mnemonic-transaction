@@ -989,7 +989,8 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
 
 /// What a raw argv token carries, as §8.2f classifies it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Carrier {
+#[non_exhaustive]
+pub enum Carrier {
     /// A PSBT (base64) or a raw transaction (hex).
     Transaction,
     /// An mt1 string, by its prefix (`mt1`, or the `1` misread as `l`/`i`).
@@ -1001,7 +1002,7 @@ pub(crate) enum Carrier {
 /// `--flag=value` splits into (`Some("--flag")`, `value`); anything else is
 /// (`None`, the whole token). The value is where the material would be, so it
 /// is what is classified: `--in=<an mt1 string>` was not recognised before C2.
-fn split_flag_value(a: &str) -> (Option<&str>, &str) {
+pub fn split_flag_value(a: &str) -> (Option<&str>, &str) {
     if a.starts_with("--") {
         if let Some(i) = a.find('=') {
             return (Some(&a[..i]), &a[i + 1..]);
@@ -1028,7 +1029,7 @@ fn squash(v: &str) -> String {
 /// nothing in hex or base64). An mt1 string keeps its line structure, with a
 /// `-` read as the grouping space it stands for, so `read_strings` splits and
 /// strips it exactly as it does a file.
-fn admitted_form(carrier: Carrier, value: &str) -> String {
+pub fn admitted_form(carrier: Carrier, value: &str) -> String {
     match carrier {
         Carrier::Transaction => squash(value),
         Carrier::Mt1 | Carrier::ElidedMt1 => value.replace('-', " ").trim().to_string(),
@@ -1051,7 +1052,7 @@ fn admitted_form(carrier: Carrier, value: &str) -> String {
 /// `-`. F-274's single outer `trim()` left a GROUPED string (internal spaces)
 /// unrecognised; `argv_intake` and `command_line_guard` both call this on the
 /// raw token, so they cannot disagree about what a candidate is.
-pub(crate) fn argv_carrier(a: &str) -> Option<Carrier> {
+pub fn argv_carrier(a: &str) -> Option<Carrier> {
     const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     let bech32 = |s: &str| s.chars().all(|c| ALPHABET.contains(c));
     let s = squash(split_flag_value(a).1);

@@ -1195,10 +1195,11 @@ overturned an earlier assumption and are marked.
 1f. **`mt repair` prints the corrected strings, and says they are CORRECTED, not
    verified.** Operator ruling 2026-11-28 (§1.1's `repair` paragraph has the
    reasoning). The exit code of a corrected complete set that re-derives its id
-   is pending an operator card; this section is written for **16**, as the
-   exit-code spec's section 7d already argues (*"So `mt` reports 16, never 20"*). A
-   ruling of 20 would change the R1 row below, the help bits line, the notice
-   wording and that section.
+   is **16**, as the exit-code spec's section 7d argues (*"So `mt` reports 16,
+   never 20"*). That was an operator card when this section was written; the
+   plan that moves `repair` to `mnemonic` (mnemonic-toolkit
+   `design/SPEC_repair_move.md`, assumption A4, 2026-11-29) records it as
+   settled, and nothing waits on it.
 
        mt repair [--in PATH | -] [--out PATH] [--elide-prefix] [--group-size N]
                  [--separator S] [--allow-world-readable] [--allow-argv-secret]
@@ -1361,11 +1362,32 @@ overturned an earlier assumption and are marked.
    `repair` does not say "the strings mt has just verified": it says to re-cut
    from the string `mt` printed for that chunk.
 
-   **Verb ownership.** The toolkit plans to move shared verbs to `mnemonic`
-   (`mnemonic repair` is planned to accept `mt1`). Reading of the 2026-11-28
-   ruling, pending confirmation: `mt repair` ships in `mt` now and joins the
-   `md`/`mk`/`ms`/`mr` repairs' removal plan once `mnemonic repair` accepts
-   `mt1`.
+   **Verb ownership: `repair` moves to `mnemonic`** (Brian, 2026-11-28: *"work
+   on mnemonic repair and then move and update docs"*; mnemonic-toolkit
+   `design/SPEC_repair_move.md`). Under that spec's option A, which is pending
+   Brian's card:
+
+   - `mnemonic repair --mt1` takes the set from `--in FILE` or stdin. It runs
+     this section's code in process, through mt-cli's library
+     (`mt_cli::repair::run`), so its stdout, stderr and exit status are this
+     section's. Only the self-name differs: the notice's lead and the verb in
+     refusals read `mnemonic repair`, and the write-failure line reads
+     `mnemonic: cannot write the output: …` (§8.2i).
+   - `mt repair` stays and works as written here, then becomes **hidden** in
+     the release after the toolkit's: it leaves `mt --help`, still runs with
+     the same output and exit status, and prints one stderr note naming
+     `mnemonic repair --mt1`. It is removed in a later release (pending
+     Brian).
+   - **Where the note goes.** After everything above, and before the
+     write-failure line, which stays the last stderr line (§8.2i). The notice
+     still leads stderr, because the note is never first. The note never
+     changes the exit status, and a failed write of the note adds nothing.
+   - `mt`'s argv classifier (§8.2f) is exported unchanged, as
+     `mt_cli::argv::argv_carrier`, so `mnemonic` refuses on the same tokens.
+     `mnemonic` is stricter on two shapes and laxer on one, by design; the
+     toolkit spec lists them.
+   - `mr repair` is not part of this move: `mr1` is out of that cycle
+     (pending Brian).
 
 2. **Its own repository**, `mnemonic-transaction`, with **`mt-cli` and
    `mt-codec`** — matching the constellation's pattern exactly, and not a
@@ -2961,7 +2983,10 @@ exactly as permanent, as a machine-engraved one.
    output; the exit code is the verb's own. Any other stdout write error, from a
    verb or from `--help`/`--version` (a full disk, a read-only stdout), prints
    `mt: cannot write the output: <error>` on stderr and adds 32 (IO) to the
-   verb's own exit status (R8). A failed stderr
+   verb's own exit status (R8). That line is the last stderr line: a hidden
+   `mt repair`'s deprecation note (decision 1f, "Verb ownership") comes just
+   before it. Under `mnemonic repair --mt1` the toolkit prints the same line
+   as `mnemonic: cannot write the output: <error>`, once. A failed stderr
    write changes nothing: `verify`'s verdict is its exit code, and `decode
    --json`'s report, which goes to stderr like the text report, is not checked;
    the hex on stdout is.

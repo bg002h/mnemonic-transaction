@@ -192,7 +192,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§8.2c"
 test  = "input_value_must_be_per_input"
-check = "src/main.rs::parse_input_values"
+check = "src/cli.rs::parse_input_values"
 class = "INVALID"
 
 # A second §8.2e test, in encode.rs. Same rule, same check, different input --
@@ -210,7 +210,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§1.1"
 test  = "verify_refuses_a_set_that_does_not_re_derive_its_id"
-check = "src/main.rs::content_id_guard"
+check = "src/cli.rs::content_id_guard"
 class = "INVALID"
 
 # §8.2c's AMOUNT parsing, a distinct guard from its per-input requirement:
@@ -220,7 +220,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§8.2c"
 test  = "a_hostile_input_value_is_refused_by_name_and_never_panics"
-check = "src/main.rs::parse_btc"
+check = "src/cli.rs::parse_btc"
 class = "INVALID"
 
 # §1.1e's LENGTH CHECK. A dropped character reported `chunk 3 of 6 is missing` --
@@ -238,19 +238,19 @@ class = "INVALID"
 [[refusal]]
 spec  = "§1.1e"
 test  = "a_non_whitespace_separator_is_refused_before_anything_is_cut"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§8.2c"
 test  = "a_repeated_input_value_index_is_refused"
-check = "src/main.rs::check_input_value_indices"
+check = "src/cli.rs::check_input_value_indices"
 class = "INVALID"
 
 [[refusal]]
 spec  = "§8.2c"
 test  = "an_input_value_index_that_names_no_input_is_refused"
-check = "src/main.rs::input_index_range_guard"
+check = "src/cli.rs::input_index_range_guard"
 class = "INVALID"
 
 # THE CONTROL for §8.2f's charset test. My own widening of the recogniser
@@ -304,7 +304,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§10.10"
 test  = "refuses_a_pasted_txid_by_name"
-check = "src/main.rs::txid_paste_guard"
+check = "src/cli.rs::txid_paste_guard"
 class = "INVALID"
 
 # §10.10's txid guard on the READING verbs. A txid reaches them as easily as
@@ -313,7 +313,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§10.10"
 test  = "a_pasted_txid_is_named_on_every_verb"
-check = "src/main.rs::txid_paste_guard"
+check = "src/cli.rs::txid_paste_guard"
 class = "INVALID"
 
 # A flag that cannot work must REFUSE rather than sit inert. `--json` was wired
@@ -323,7 +323,7 @@ class = "INVALID"
 [[refusal]]
 spec  = "§10.10"
 test  = "json_works_where_there_is_a_report_and_refuses_where_there_is_not"
-check = "src/main.rs::json_unsupported_guard"
+check = "src/cli.rs::json_unsupported_guard"
 class = "USAGE"
 
 # §8.2g's OTHER HALF, ruled 2026-08-24 from the Goal 1 journey walk (F-244).
@@ -381,19 +381,19 @@ class = "INVALID"
 [[refusal]]
 spec  = "§10.10"
 test  = "bughunt_mt_11b_decode_json_quiet_is_refused"
-check = "src/main.rs::json_quiet_guard"
+check = "src/cli.rs::json_quiet_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bughunt_mt_r11_quiet_on_inspect_and_verify_is_refused"
-check = "src/main.rs::quiet_unsupported_guard"
+check = "src/cli.rs::quiet_unsupported_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bughunt_mt_r11_json_quiet_on_inspect_and_verify_gets_the_quiet_refusal"
-check = "src/main.rs::quiet_unsupported_guard"
+check = "src/cli.rs::quiet_unsupported_guard"
 class = "USAGE"
 
 # bughunt-1119 FIX-C (design/FIX_bh1119_mt_input_parsing.md): bh-mt-I1, I2, I20.
@@ -433,19 +433,19 @@ class = "INVALID"
 [[refusal]]
 spec  = "§1.1"
 test  = "bh1119_mt_i1_decode_refuses_set_with_trailing_byte"
-check = "src/main.rs::set_end_guard"
+check = "src/cli.rs::set_end_guard"
 class = "INVALID"
 
 [[refusal]]
 spec  = "§1.1"
 test  = "bh1119_mt_i1_verify_refuses_set_with_trailing_byte"
-check = "src/main.rs::set_end_guard"
+check = "src/cli.rs::set_end_guard"
 class = "INVALID"
 
 [[refusal]]
 spec  = "§1.1"
 test  = "bh1119_mt_i1_inspect_refuses_set_with_trailing_byte"
-check = "src/main.rs::set_end_guard"
+check = "src/cli.rs::set_end_guard"
 class = "INVALID"
 
 [[refusal]]
@@ -564,50 +564,50 @@ class = "INVALID"
 [[refusal]]
 spec  = "§1.1e"
 test  = "bh1119_mt_i9_encode_refuses_lf_separator"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§1.1e"
 test  = "bh1119_mt_i9_encode_refuses_crlf_separator"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§1.1e"
 test  = "bh1119_mt_i9_encode_refuses_separator_ending_in_lf"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§1.1e"
 test  = "bh1119_mt_i9_non_whitespace_wins_over_newline"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 # I11 (T12): --transaction is refused on decode and inspect.
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i11_decode_refuses_transaction"
-check = "src/main.rs::transaction_unsupported_guard"
+check = "src/cli.rs::transaction_unsupported_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i11_inspect_refuses_transaction"
-check = "src/main.rs::transaction_unsupported_guard"
+check = "src/cli.rs::transaction_unsupported_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i11_inspect_raw_tx_refuses_existing_transaction"
-check = "src/main.rs::transaction_unsupported_guard"
+check = "src/cli.rs::transaction_unsupported_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i11_transaction_refusal_precedes_dash_refusal"
-check = "src/main.rs::transaction_unsupported_guard"
+check = "src/cli.rs::transaction_unsupported_guard"
 class = "USAGE"
 
 # `verify` never asks a node (§1.1): a named --bitcoin-cli would be accepted
@@ -615,7 +615,7 @@ class = "USAGE"
 [[refusal]]
 spec  = "§10.10"
 test  = "verify_refuses_a_named_bitcoin_cli"
-check = "src/main.rs::bitcoin_cli_unsupported_guard"
+check = "src/cli.rs::bitcoin_cli_unsupported_guard"
 class = "USAGE"
 
 # `--offline` (ruling 2026-11-26, exit-code spec §2b item 1) never asks a node;
@@ -625,45 +625,45 @@ class = "USAGE"
 [[refusal]]
 spec  = "§10.10"
 test  = "offline_with_a_named_bitcoin_cli_is_usage"
-check = "src/main.rs::offline_with_bitcoin_cli_guard"
+check = "src/cli.rs::offline_with_bitcoin_cli_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "verify_refuses_offline"
-check = "src/main.rs::offline_unsupported_guard"
+check = "src/cli.rs::offline_unsupported_guard"
 class = "USAGE"
 
 # The existing --json/--quiet refusal keeps precedence over both new ones.
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i11_existing_flag_refusals_keep_precedence"
-check = "src/main.rs::json_quiet_guard"
+check = "src/cli.rs::json_quiet_guard"
 class = "USAGE"
 
 # I12 (T13): --in together with the positional `-` is refused on every verb.
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i12_decode_refuses_in_with_dash"
-check = "src/main.rs::in_with_dash_guard"
+check = "src/cli.rs::in_with_dash_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i12_verify_refuses_in_with_dash"
-check = "src/main.rs::in_with_dash_guard"
+check = "src/cli.rs::in_with_dash_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i12_inspect_refuses_in_with_dash"
-check = "src/main.rs::in_with_dash_guard"
+check = "src/cli.rs::in_with_dash_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§10.10"
 test  = "bh1119_mt_i12_encode_refuses_in_with_dash"
-check = "src/main.rs::in_with_dash_guard"
+check = "src/cli.rs::in_with_dash_guard"
 class = "USAGE"
 
 # I24 (T22): a non-UTF-8 argument is refused, exit 64, before argv_intake.
@@ -773,23 +773,23 @@ class = "REFUSED"
 [[refusal]]
 spec  = "§1.1e"
 test  = "repair_r0_a_separator_mt_cannot_read_back_is_usage"
-check = "src/main.rs::separator_guard"
+check = "src/cli.rs::separator_guard"
 class = "USAGE"
 
 [[refusal]]
 spec  = "§1.1"
 test  = "repair_r3_content_id_failure_after_correction_is_2_not_18"
-check = "src/main.rs::content_id_guard"
+check = "src/cli.rs::content_id_guard"
 class = "INVALID"
 
 [[refusal]]
 spec  = "§1.1"
 test  = "repair_r7_an_unreadable_string_in_a_partial_set_is_2"
-check = "src/main.rs::partial_unreadable_guard"
+check = "src/repair.rs::partial_unreadable_guard"
 class = "INVALID"
 
 [[refusal]]
 spec  = "§1.1"
 test  = "refuses_a_string_whose_padding_does_not_round_trip"
-check = "src/main.rs::padding_guard"
+check = "src/repair.rs::padding_guard"
 class = "INVALID"
