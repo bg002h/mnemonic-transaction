@@ -20,5 +20,9 @@
 //! admitted token: `mt`'s `argv_intake` admits `admitted_form(carrier,
 //! split_flag_value(token).1)` and keeps the flag of a `--flag=value` token
 //! (not of a `name=value` one, which is no flag).
+//!
+//! [`dense_value`] is the rule `mt`'s own messages show a typed path or value
+//! by (`SPEC_mt_v0_1.md` §8.2f): true for a value with 37 or more letters and
+//! digits, which is then named by position and length, never printed.
 
-pub use crate::validate::{Carrier, admitted_form, argv_carrier, split_flag_value};
+pub use crate::validate::{Carrier, admitted_form, argv_carrier, dense_value, split_flag_value};

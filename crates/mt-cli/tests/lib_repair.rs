@@ -402,6 +402,9 @@ fn l1_the_exported_classifier_is_the_one_mt_refuses_with() {
             assert_ne!(code, Some(REFUSED), "{token:?}");
         }
     }
+    // The display rule is exported for the toolkit's own messages.
+    assert!(mt_cli::argv::dense_value(&s[0].replace('q', ".")));
+    assert!(!mt_cli::argv::dense_value("/home/bcg/tx.psbt"));
     // The admitted form is the one `--allow-argv-secret` hands the verb.
     let (flag, value) = mt_cli::argv::split_flag_value("--in=mt1 qq");
     assert_eq!((flag, value), (Some("--in"), "mt1 qq"));
