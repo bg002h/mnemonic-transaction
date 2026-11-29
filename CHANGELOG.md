@@ -19,16 +19,20 @@ after this merges, not before.
 
 ### Added
 - **A library target, `mt_cli`** (mnemonic-toolkit `design/SPEC_repair_move.md`
-  §1.1-§1.2, for `mnemonic repair --mt1`). `mt_cli::repair::run(&RepairRequest,
+  §1.1-§1.2, for `mnemonic repair --mt1`). `mt_cli::repair::run(RepairRequest,
   &mut RepairIo) -> RepairOutcome` runs `mt repair` once, on the streams it is
   given: the same stdout, stderr and exit status as the binary, with the
-  caller's self-name (`"mt repair"` or `"mnemonic repair"`) in the notice and in
-  refusals. Its exit bits and write-error state are per call; the caller passes
-  the pre-main probe's fact (`stdout_closed_at_start`) and fd 1's `read_only`
-  state, and prints the one `cannot write the output` line itself, last
+  caller's self-name (`"mt repair"` or `"mnemonic repair"`) leading the notice
+  and heading each refusal, set before the text is wrapped. The request is
+  taken by value and its admitted material moved, not copied; it is not
+  `Clone`, and its `Debug` shows the material's length only. Its exit bits
+  and write-error state are per call; `RepairIo::new` requires a
+  `StdoutFacts` (whether stdout is a terminal, the pre-main probe's
+  `closed_at_start`, fd 1's `read_only`), so a caller cannot omit them; the
+  caller prints the one `cannot write the output` line itself, last
   (`RepairOutcome::write_error`; `code` already carries 32 once).
-  `mt_cli::argv` re-exports §8.2f's classifier unchanged: `argv_carrier`,
-  `Carrier` (now `#[non_exhaustive]`), `split_flag_value` and `admitted_form`.
+  `mt_cli::argv` re-exports §8.2f's classifier: `argv_carrier`, `Carrier`
+  (now `#[non_exhaustive]`), `split_flag_value` and `admitted_form`.
   The binary is `src/main.rs` (its `.init_array` probe and a call into the
   library); the verbs moved, unchanged, to `src/cli.rs` and `src/repair.rs`,
   and `tests/refusals.toml`'s checks name those files.
@@ -121,6 +125,20 @@ after this merges, not before.
   and prints a failing step's stderr.
 
 ### Fixed
+- **§8.2f: no argument value is echoed by the argument parser** (the L1
+  review's C1). One confusable (`o` typed for `0`), wrapping quotes or
+  brackets, a trailing `.` or `,`, a zero-width or format character, a
+  typographic dash, `in=` without `--`, or odd-length hex took an `mt1` string
+  or a transaction past the classifier, and clap printed it whole at exit 64.
+  Every clap error that would carry a value is now mt's own exit-64 text,
+  naming the argument by position and length (with the purge recipe for 16 or
+  more characters); a mistyped option is still named. The classifier also
+  drops format characters and dashes, trims edge punctuation, accepts the
+  reader's confusables (at most 4 to a piece) after an `mt1` prefix, reads
+  `name=value`, and takes odd-length hex, so `--allow-argv-secret` admits
+  those spellings. An elided chunk must now be laid out as one (unbroken, or
+  groups of one length), so a punctuation-free `--to-label` sentence is no
+  longer refused (I2).
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
 
 ## mt-codec [Unreleased]

@@ -297,17 +297,6 @@ test  = "reader_spellings_on_argv_are_refused_and_never_echoed"
 check = "src/validate.rs::command_line_guard"
 class = "REFUSED"
 
-# The same review's C1, its primary fix: the spellings no shape rule reaches
-# (groups split by `.`, `/`, `_`, `:`, more than 4 confusables, an elided chunk
-# with a confusable or ragged groups) reach clap, and clap's error is replaced
-# by mt's own exit-64 text naming position and length. Neuter that function and
-# clap echoes all 70 rows.
-[[refusal]]
-spec  = "§8.2f"
-test  = "unclassified_bearer_spellings_reach_clap_and_are_never_echoed"
-check = "src/cli.rs::clap_error_text"
-class = "USAGE"
-
 # §8.2c's ACTUAL per-input requirement -- `require_psbt_input_values`, which is
 # called on every PSBT and had NO test and NO entry. An entry I added earlier
 # claimed to cover it and named `parse_input_values`, a DIFFERENT guard with a

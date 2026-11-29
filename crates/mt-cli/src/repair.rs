@@ -31,7 +31,11 @@ pub const MT_REPAIR: &str = "mt repair";
 
 /// What one `repair` run is asked to do: `mt repair`'s parsed flags, the
 /// material the argv override admitted, and the name the run speaks as.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Neither `Clone` nor a derived `Debug` (L1 review r1 M2): `material` is
+/// bearer strings, so [`run`] takes the request by value and moves it, and
+/// `Debug` prints its length only. mt wipes no buffer (it does not use
+/// `zeroize`), so the material is freed, not scrubbed, when the run ends.
 #[non_exhaustive]
 pub struct RepairRequest {
     /// `--in <PATH>`: read the strings from a file. `None` reads stdin.
@@ -53,10 +57,39 @@ pub struct RepairRequest {
     /// What `--allow-argv-secret` admitted, already stripped from argv: the
     /// bytes `--in` would have read, one string per line.
     pub material: Option<Vec<u8>>,
-    /// The name the run speaks as: [`MT_REPAIR`], or `"mnemonic repair"`.
-    /// It replaces `mt repair` in the notice and in refusals; mt's other
-    /// self-references ("mt read", "mt verify") stay.
+    /// The name the run speaks as, `<program> repair`: [`MT_REPAIR`], or
+    /// `"mnemonic repair"`. It leads the notice and heads each refusal (the
+    /// program is the part before ` repair`); every other line, `mt repair`
+    /// inside a refusal's explanation and "mt read", "mt verify" included,
+    /// stays as `mt` prints it (`SPEC_mt_v0_1.md` 1f).
     pub self_name: &'static str,
+}
+
+/// `<N bytes>`: what a request's `Debug` shows of its material.
+struct ByteCount(usize);
+impl core::fmt::Debug for ByteCount {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "<{} bytes>", self.0)
+    }
+}
+
+impl core::fmt::Debug for RepairRequest {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RepairRequest")
+            .field("input", &self.input)
+            .field("stdin_dash", &self.stdin_dash)
+            .field("out", &self.out)
+            .field("elide_prefix", &self.elide_prefix)
+            .field("group_size", &self.group_size)
+            .field("separator", &self.separator)
+            .field("allow_world_readable", &self.allow_world_readable)
+            .field(
+                "material",
+                &self.material.as_ref().map(|m| ByteCount(m.len())),
+            )
+            .field("self_name", &self.self_name)
+            .finish()
+    }
 }
 
 impl RepairRequest {
@@ -78,6 +111,23 @@ impl RepairRequest {
     }
 }
 
+/// What the caller measured about its stdout before anything was written.
+///
+/// Every field is required and there is no `Default` (L1 review r1 M3): a
+/// caller that forgot the probe would get std's EBADF-as-success on a closed
+/// fd 1 and lose the output at exit 0, so it has to say what it measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StdoutFacts {
+    /// stdout is a terminal (no bearer warning, no world-readable check).
+    pub is_terminal: bool,
+    /// fd 1 was closed at exec, from the caller's own pre-main probe. Nothing
+    /// is written to stdout; the first write records EBADF.
+    pub closed_at_start: bool,
+    /// fd 1 is open but not writable (`fcntl(F_GETFL)`, measured before any
+    /// write). Treated as `closed_at_start` is.
+    pub read_only: bool,
+}
+
 /// The streams one run uses, and what the caller measured about stdout
 /// before anything was written.
 #[non_exhaustive]
@@ -89,30 +139,23 @@ pub struct RepairIo<'a> {
     pub stdout: &'a mut dyn Write,
     /// Notices, warnings and refusals. A failed stderr write is ignored.
     pub stderr: &'a mut dyn Write,
-    /// stdout is a terminal (no bearer warning, no world-readable check).
-    pub stdout_is_terminal: bool,
-    /// fd 1 was closed at exec, from the caller's pre-main probe. Nothing is
-    /// written to stdout; the first write records EBADF.
-    pub stdout_closed_at_start: bool,
-    /// fd 1 is open but not writable (`fcntl(F_GETFL)`, measured before any
-    /// write). Treated as `stdout_closed_at_start` is.
-    pub read_only: bool,
+    /// What the caller measured about stdout.
+    pub facts: StdoutFacts,
 }
 
 impl<'a> RepairIo<'a> {
-    /// These streams, with stdout taken to be a writable non-terminal.
+    /// These streams, and what the caller measured about stdout.
     pub fn new(
         stdin: &'a mut dyn Read,
         stdout: &'a mut dyn Write,
         stderr: &'a mut dyn Write,
+        facts: StdoutFacts,
     ) -> Self {
         Self {
             stdin,
             stdout,
             stderr,
-            stdout_is_terminal: false,
-            stdout_closed_at_start: false,
-            read_only: false,
+            facts,
         }
     }
 }
@@ -142,19 +185,26 @@ pub struct RepairOutcome {
 /// read: the separator (64), the same file as input and output (8), and a
 /// world-readable stdout file (8). The output is bearer strings to engrave, so
 /// these are `encode`'s rules, not `decode`'s warnings.
-pub fn run(req: &RepairRequest, io: &mut RepairIo<'_>) -> RepairOutcome {
+pub fn run(mut req: RepairRequest, io: &mut RepairIo<'_>) -> RepairOutcome {
     let mut call = Call {
         io,
-        self_name: req.self_name,
         noted: Exit::OK,
         closed: false,
         write_error: None,
     };
-    let outcome = match repair(req, &mut call) {
+    // Moved, never copied: the request's only other owner is gone.
+    let material = req.material.take();
+    let outcome = match repair(&req, material, &mut call) {
         Ok(()) => Exit::OK,
-        Err(refusal) => {
-            let text = call.retitle(refusal.to_string());
-            let _ = call.io.stderr.write_all(text.as_bytes());
+        Err(mut refusal) => {
+            // The self-name goes in BEFORE the text is wrapped, and only in
+            // the header (L1 review r1 M1).
+            refusal.prog = req
+                .self_name
+                .strip_suffix(" repair")
+                .unwrap_or(req.self_name)
+                .to_string();
+            let _ = call.io.stderr.write_all(refusal.to_string().as_bytes());
             refusal.class
         }
     };
@@ -174,7 +224,6 @@ pub fn run(req: &RepairRequest, io: &mut RepairIo<'_>) -> RepairOutcome {
 /// One run's state: what `out.rs` keeps in statics for the binary.
 struct Call<'r, 'a> {
     io: &'r mut RepairIo<'a>,
-    self_name: &'static str,
     noted: Exit,
     closed: bool,
     write_error: Option<std::io::Error>,
@@ -187,7 +236,7 @@ impl Call<'_, '_> {
         if self.closed {
             return;
         }
-        if self.io.stdout_closed_at_start || self.io.read_only {
+        if self.io.facts.closed_at_start || self.io.facts.read_only {
             self.failed(std::io::Error::from_raw_os_error(9));
             return;
         }
@@ -208,18 +257,13 @@ impl Call<'_, '_> {
             self.write_error = Some(e);
         }
     }
-
-    /// The text with `mt repair` spoken as the caller's name.
-    fn retitle(&self, text: String) -> String {
-        if self.self_name == MT_REPAIR {
-            text
-        } else {
-            text.replace(MT_REPAIR, self.self_name)
-        }
-    }
 }
 
-fn repair(req: &RepairRequest, call: &mut Call<'_, '_>) -> Result<(), Refusal> {
+fn repair(
+    req: &RepairRequest,
+    material: Option<Vec<u8>>,
+    call: &mut Call<'_, '_>,
+) -> Result<(), Refusal> {
     const VERB: &str = "repair";
     separator_guard(&req.separator, VERB)?;
     in_with_dash_guard(req.input.is_some(), req.stdin_dash, VERB)?;
@@ -231,12 +275,12 @@ fn repair(req: &RepairRequest, call: &mut Call<'_, '_>) -> Result<(), Refusal> {
             Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
-        input_endpoint(req.input.as_deref(), req.material.is_some()),
+        input_endpoint(req.input.as_deref(), material.is_some()),
     )?;
     // §8.2h where `encode` judges it (stdout redirected), but BEFORE reading,
     // so it is 8 alone.
     let destination =
-        mnemonic_io_lib::channel::destination(req.out.is_some(), call.io.stdout_is_terminal);
+        mnemonic_io_lib::channel::destination(req.out.is_some(), call.io.facts.is_terminal);
     if destination == mnemonic_io_lib::Destination::Stream {
         validate::world_readable_stdout_guard(
             req.allow_world_readable,
@@ -247,7 +291,7 @@ fn repair(req: &RepairRequest, call: &mut Call<'_, '_>) -> Result<(), Refusal> {
 
     let bytes = read_input_bytes_from(
         &req.input,
-        req.material.clone(),
+        material,
         VERB,
         &mut *call.io.stdin,
         &mut *call.io.stderr,
@@ -274,15 +318,14 @@ fn repair(req: &RepairRequest, call: &mut Call<'_, '_>) -> Result<(), Refusal> {
     // line whichever notice came last (a clean partial set ends on
     // `No correction applied.` with none).
     let mut notices: Vec<u8> = Vec::new();
-    let _ = write!(notices, "{}", repair_notice(&set, &read));
+    let _ = write!(notices, "{}", repair_notice(&set, &read, req.self_name));
     transliteration_notices(&read, &mut notices);
     set_notices(&set.duplicates, &set.unreadable, VERB, &mut notices);
     margin_report(&set.chunks, &read, &mut notices);
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
     }
-    let notices = call.retitle(String::from_utf8_lossy(&notices).into_owned());
-    let _ = call.io.stderr.write_all(notices.as_bytes());
+    let _ = call.io.stderr.write_all(&notices);
 
     // The canonical strings (each one `is_canonical`, by `padding_guard`), in
     // chunk order, in `encode`'s layout; elided by chunk number.
@@ -404,6 +447,7 @@ fn chunk_list(indices: &[usize]) -> String {
 fn repair_notice(
     set: &mt_codec::string_layer::pipeline::PartialSet,
     read: &read_strings::ReadStrings,
+    self_name: &str,
 ) -> String {
     use core::fmt::Write as _;
     let n = set.count;
@@ -459,7 +503,7 @@ fn repair_notice(
         let present: Vec<usize> = set.chunks.iter().map(|c| c.header.index).collect();
         let _ = writeln!(
             out,
-            "mt repair: PARTIAL — {} of {n}, set {id:#07x}. These strings are UNCHECKED.",
+            "{self_name}: PARTIAL — {} of {n}, set {id:#07x}. These strings are UNCHECKED.",
             chunk_list(&present)
         );
         let _ = writeln!(
@@ -509,7 +553,7 @@ fn repair_notice(
     if corrected.is_empty() && damaged_dups.is_empty() {
         let _ = writeln!(
             out,
-            "mt repair: no correction applied — {n} chunks, set {id:#07x}, transaction \
+            "{self_name}: no correction applied — {n} chunks, set {id:#07x}, transaction \
              re-derives its id."
         );
         handled(&mut out);
@@ -518,7 +562,7 @@ fn repair_notice(
 
     let _ = writeln!(
         out,
-        "mt repair: CORRECTED — {n} chunks, set {id:#07x}, transaction re-derives its id."
+        "{self_name}: CORRECTED — {n} chunks, set {id:#07x}, transaction re-derives its id."
     );
     if corrected.is_empty() {
         dup_lines(&mut out);

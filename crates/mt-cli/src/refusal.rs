@@ -27,6 +27,10 @@ pub struct Refusal {
     /// The exit-code class this refusal falls in (exit-code spec §3), chosen
     /// where the refusal is built so no refusal goes unclassified (R13).
     pub class: Exit,
+    /// The program the header names: `mt`, or the name a library caller
+    /// speaks as (`mnemonic`, for `mnemonic repair`). Set before the text is
+    /// wrapped; only the header carries it.
+    pub prog: String,
     /// The verb that refused, e.g. `encode`.
     pub verb: String,
     /// The spec reference, e.g. `§8.2b`.
@@ -58,6 +62,7 @@ impl Refusal {
     ) -> Self {
         Self {
             class,
+            prog: "mt".to_string(),
             verb: verb.into(),
             section: section.into(),
             verdict: verdict.into(),
@@ -92,7 +97,8 @@ impl fmt::Display for Refusal {
         let internal = self.class == Exit::INTERNAL;
         writeln!(
             f,
-            "mt {}: {} — {}, {}",
+            "{} {}: {} — {}, {}",
+            self.prog,
             self.verb,
             if internal {
                 "INTERNAL ERROR"

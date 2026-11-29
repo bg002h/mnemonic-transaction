@@ -792,7 +792,9 @@ pub fn argv_intake(args: &[String]) -> ArgvIntake {
         // `--in=<material>`: the material is admitted and the FLAG stays, so
         // clap sees exactly what `--in <material>` leaves it (a flag with no
         // value, which it refuses without echoing anything).
-        if let Some(flag) = flag {
+        // A `name=value` with no `--` (`in=<material>`) is no flag clap
+        // knows; the whole token goes.
+        if let Some(flag) = flag.filter(|f| f.starts_with("--")) {
             kept.push(flag.to_string());
         }
         admitted.push(admitted_form(carrier, value));
@@ -881,12 +883,22 @@ pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Ref
     Ok(out)
 }
 
+/// The command a purge recipe matches on: `mt`, plus the verb only if one
+/// of [`VERBS`] was typed as argv[1] (see `command_line_guard`). Shared with
+/// `cli::clap_error_text`, whose recipe has to match the same history line.
+pub fn purge_surface(args: &[String]) -> String {
+    match args.get(1).filter(|a| VERBS.contains(&a.as_str())) {
+        Some(v) => format!("mt {v}"),
+        None => "mt".to_string(),
+    }
+}
+
 pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // The verb, read from argv — this guard runs BEFORE clap, so nothing has
     // parsed one yet, and a refusal that says `mt mt:` tells the operator less
     // than one that names what they typed.
     let typed_verb = args.get(1).filter(|a| VERBS.contains(&a.as_str())).cloned();
-    let verb = typed_verb.clone().unwrap_or_else(|| "encode".to_string());
+    let verb = typed_verb.unwrap_or_else(|| "encode".to_string());
 
     // THE PURGE SURFACE: `mt`, plus the verb ONLY IF ONE WAS TYPED.
     //
@@ -909,10 +921,7 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // reading `mt <transaction>`: a recipe that matches nothing, reports
     // success, and purges nothing. That is the exact defect this row exists to
     // remove, reintroduced by the fix for it.
-    let purge_surface = match &typed_verb {
-        Some(v) => format!("mt {v}"),
-        None => "mt".to_string(),
-    };
+    let purge_surface = purge_surface(args);
 
     for a in args.iter().skip(1) {
         // NORMALISE BEFORE CLASSIFYING -- F-274, and the ordering is the fix.
@@ -999,46 +1008,144 @@ pub enum Carrier {
     ElidedMt1,
 }
 
-/// `--flag=value` splits into (`Some("--flag")`, `value`); anything else is
-/// (`None`, the whole token). The value is where the material would be, so it
-/// is what is classified: `--in=<an mt1 string>` was not recognised before C2.
+/// `--flag=value` splits into (`Some("--flag")`, `value`), and so does
+/// `name=value` with no `--` (`in=<x>`, `-i=<x>`: a name of a letter and up
+/// to 31 letters, digits, `-` or `_`), since an operator who drops the dashes
+/// still pasted the material after the `=` (L1 review r1 C1). Anything else
+/// is (`None`, the whole token). The value is where the material would be, so
+/// it is what is classified.
 pub fn split_flag_value(a: &str) -> (Option<&str>, &str) {
-    if a.starts_with("--") {
-        if let Some(i) = a.find('=') {
-            return (Some(&a[..i]), &a[i + 1..]);
+    if let Some(i) = a.find('=') {
+        let name = &a[..i];
+        let bare = name.trim_start_matches('-');
+        let named = name.starts_with("--")
+            || (name.len() - bare.len() <= 1
+                && bare.len() <= 32
+                && bare.starts_with(|c: char| c.is_ascii_alphabetic())
+                && bare
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        if named {
+            return (Some(name), &a[i + 1..]);
         }
     }
     (None, a)
 }
 
-/// The candidate as the READER would see it: every whitespace character and
-/// `-` removed. `read_strings` strips the whitespace within a line (the
-/// `--group-size` separators) and splits on newlines; `-` is not a separator
-/// mt prints or reads, but it is the one an operator copying a grouped plate
-/// reaches for, and a guard has to catch what an operator types, not only
-/// what mt prints. Case is kept: the PSBT stem is case-sensitive, and the mt1
-/// arms lowercase for themselves.
+/// The dash family an operator's keyboard, word processor or chat window
+/// puts where a `-` was meant: `-`, U+2010..U+2015 (hyphen, non-breaking
+/// hyphen, figure dash, en and em dash, horizontal bar), U+2212 minus, and
+/// the small and full-width hyphen-minus.
+fn is_dash(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}'
+    )
+}
+
+/// The Unicode format (`Cf`) characters a paste carries invisibly: the soft
+/// hyphen, the Arabic letter mark, the Mongolian vowel separator, the zero
+/// width space and joiners and the direction marks, the word joiner and
+/// invisible operators, the isolates, and the byte-order mark.
+fn is_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
+}
+
+/// What a paste wraps a string in or leaves after it: quotes (straight and
+/// typographic), backticks, brackets, and sentence punctuation.
+fn is_edge(c: char) -> bool {
+    matches!(
+        c,
+        '\'' | '"'
+            | '`'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{201C}'
+            | '\u{201D}'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '<'
+            | '>'
+            | '.'
+            | ','
+            | ';'
+            | ':'
+    )
+}
+
+/// The candidate as §8.2f reads it: every whitespace character, format
+/// character and dash removed, then a leading and trailing run of edge
+/// punctuation trimmed. Wider than the reader on purpose (`read_strings`
+/// strips whitespace only, and not `-`): the guard has to catch what an
+/// operator copies, not only what mt prints. Case is kept: the PSBT stem is
+/// case-sensitive, and the mt1 arms lowercase for themselves.
 fn squash(v: &str) -> String {
     v.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect()
+        .filter(|c| !c.is_whitespace() && !is_format(*c) && !is_dash(*c))
+        .collect::<String>()
+        .trim_matches(is_edge)
+        .to_string()
+}
+
+/// I2: is the raw value laid out as mt prints an elided chunk or an operator
+/// copies one? Each line unbroken, or split at whitespace or dashes into
+/// groups of one length with the last no longer. Prose has ragged words.
+fn laid_out_as_a_chunk(v: &str) -> bool {
+    let v: String = v.chars().filter(|c| !is_format(*c)).collect();
+    v.lines().all(|line| {
+        let groups: Vec<usize> = line
+            .trim_matches(|c: char| c.is_whitespace() || is_edge(c))
+            .split(|c: char| c.is_whitespace() || is_dash(c))
+            .filter(|g| !g.is_empty())
+            .map(|g| g.chars().count())
+            .collect();
+        match groups.split_last() {
+            None => true,
+            Some((last, rest)) => {
+                rest.windows(2).all(|w| w[0] == w[1]) && rest.first().is_none_or(|n| last <= n)
+            }
+        }
+    })
 }
 
 /// What `--allow-argv-secret` hands the verb for an admitted token: the bytes
-/// `--in` would have read. A transaction is squashed (whitespace and `-` mean
-/// nothing in hex or base64). An mt1 string keeps its line structure, with a
-/// `-` read as the grouping space it stands for, so `read_strings` splits and
-/// strips it exactly as it does a file.
+/// `--in` would have read. A transaction is squashed (whitespace, dashes and
+/// edge punctuation mean nothing in hex or base64). An mt1 string keeps its
+/// line structure, with a dash or a piece's edge punctuation read as the
+/// space it stands for and a format character dropped, so `read_strings`
+/// splits and strips it exactly as it does a file.
 pub fn admitted_form(carrier: Carrier, value: &str) -> String {
     match carrier {
         Carrier::Transaction => squash(value),
-        Carrier::Mt1 | Carrier::ElidedMt1 => value.replace('-', " ").trim().to_string(),
+        Carrier::Mt1 | Carrier::ElidedMt1 => value
+            .chars()
+            .filter(|c| !is_format(*c))
+            .map(|c| if is_dash(c) || is_edge(c) { ' ' } else { c })
+            .collect::<String>()
+            .trim()
+            .to_string(),
     }
 }
 
 /// Recognise the shapes §8.2f is about, and nothing else, in a RAW argv token.
 ///
 /// Deliberately narrow: a false positive here refuses a legitimate flag value.
+/// What it does not name reaches clap, whose errors `cli::clap_error_text`
+/// replaces so that no argument value is printed (L1 review r1 C1): this is
+/// the refusal and the `--allow-argv-secret` admission, not the only thing
+/// between a bearer string and stderr.
 ///
 /// **`mt1` strings belong here, and the siblings are exactly why they are easy
 /// to miss.** `md verify <STRINGS>…` and `mk verify [MK1_STRINGS]…` both take
@@ -1047,15 +1154,29 @@ pub fn admitted_form(carrier: Carrier, value: &str) -> String {
 /// itself, where it costs the money. Same shape, different hazard class, and an
 /// operator carrying the habit across reaches for it first.
 ///
-/// **ONE normalisation, here, for both callers** (F-274, widened by C2): the
-/// value of a `--flag=value` token, squashed of every whitespace character and
-/// `-`. F-274's single outer `trim()` left a GROUPED string (internal spaces)
-/// unrecognised; `argv_intake` and `command_line_guard` both call this on the
-/// raw token, so they cannot disagree about what a candidate is.
+/// **ONE normalisation, here, for both callers** (F-274, widened by C2 and by
+/// the L1 review's C1): the value of a `--flag=value` or `name=value` token,
+/// squashed of whitespace, format characters and dashes, edge punctuation
+/// trimmed. `argv_intake` and `command_line_guard` both call this on the raw
+/// token, so they cannot disagree about what a candidate is.
 pub fn argv_carrier(a: &str) -> Option<Carrier> {
     const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     let bech32 = |s: &str| s.chars().all(|c| ALPHABET.contains(c));
-    let s = squash(split_flag_value(a).1);
+    // The reader's confusables (`read_strings::candidates_for`): `1` and `i`
+    // read as `l`, `o` as `0`, `b` as `6` or `8`. At most 4 to a piece, BCH's
+    // t: a piece needing more is past correction, and the cap is what keeps a
+    // long `mt1…` file name out (`…-copy-for-the-bank-box` carries 7).
+    let mt1_piece = |s: &str| {
+        let s = s.trim_matches(is_edge);
+        s.chars()
+            .all(|c| ALPHABET.contains(c) || matches!(c, '1' | 'b' | 'i' | 'o'))
+            && s.chars()
+                .filter(|c| matches!(c, '1' | 'b' | 'i' | 'o'))
+                .count()
+                <= 4
+    };
+    let value = split_flag_value(a).1;
+    let s = squash(value);
     if s.starts_with(crate::input::PSBT_BASE64_STEM) {
         return Some(Carrier::Transaction);
     }
@@ -1080,7 +1201,10 @@ pub fn argv_carrier(a: &str) -> Option<Carrier> {
     //
     // A token may hold SEVERAL strings -- the whole set quoted as one argument,
     // or lines pasted with their newlines -- so it is split at each `mt1`, as
-    // `read_strings` splits a line, and every piece must be bech32.
+    // `read_strings` splits a line. Every piece must be bech32 or the reader's
+    // confusables (at most 4), once its own edge punctuation is trimmed: `S, S`
+    // is two strings (L1 review r1 C1). The filename above stays out: its `.`
+    // is inside a piece.
     let mut lower = s.to_ascii_lowercase();
     if lower.starts_with("mtl") || lower.starts_with("mti") {
         lower.replace_range(2..3, "1");
@@ -1088,6 +1212,12 @@ pub fn argv_carrier(a: &str) -> Option<Carrier> {
     let mut pieces = lower.split("mt1");
     let head = pieces.next().unwrap_or("");
     let bodies: Vec<&str> = pieces.collect();
+    if head.is_empty()
+        && bodies.iter().all(|b| mt1_piece(b))
+        && bodies.iter().any(|b| b.trim_matches(is_edge).len() >= 37)
+    {
+        return Some(Carrier::Mt1);
+    }
     if bech32(head) && bodies.iter().all(|b| bech32(b)) {
         if bodies.iter().any(|b| b.len() >= 37) {
             return Some(Carrier::Mt1);
@@ -1118,10 +1248,19 @@ pub fn argv_carrier(a: &str) -> Option<Carrier> {
         //   business, not §8.2f's). A 37+ symbol chunk that happens to be all
         //   hex has probability (15/32)^37, below 1e-12.
         //
-        // The residual false positive is a 37+ character run of prose or a
-        // bare filename with no `b`, `i`, `o`, digit `1`, `.` or `/` in it;
-        // English text of that length almost always carries an `i` or an `o`.
-        if head.len() >= 37 && !head.chars().all(|c| c.is_ascii_hexdigit()) {
+        // - LAID OUT AS A CHUNK (L1 review r1 I2): each line unbroken, or
+        //   groups of one length with the last no longer. "the rent and the
+        //   tax payment due next week sent at dawn" is 44 letters with no `b`,
+        //   `i`, `o` or `1`, and a `--to-label` of it was refused; its words
+        //   are ragged, a chunk's groups are not.
+        //
+        // No confusables here: with no prefix to anchor it, accepting them
+        // would accept every lowercase word. What this leaves (an elided chunk
+        // with a misread in it) reaches clap, which does not echo it.
+        if head.len() >= 37
+            && !head.chars().all(|c| c.is_ascii_hexdigit())
+            && (!bodies.is_empty() || laid_out_as_a_chunk(value))
+        {
             return Some(if bodies.is_empty() {
                 Carrier::ElidedMt1
             } else {
@@ -1132,7 +1271,9 @@ pub fn argv_carrier(a: &str) -> Option<Carrier> {
     let body = s.strip_prefix("0x").unwrap_or(&s);
     // A raw transaction is at least a version, a counted input, an output and a
     // locktime; nothing legitimate on mt's command line is 100+ hex characters.
-    (body.len() >= 100 && body.len() % 2 == 0 && body.chars().all(|c| c.is_ascii_hexdigit()))
+    // Of EITHER parity (L1 review r1 C1): one character lost in the copy is
+    // still the transaction, and clap echoed it.
+    (body.len() >= 100 && body.chars().all(|c| c.is_ascii_hexdigit()))
         .then_some(Carrier::Transaction)
 }
 

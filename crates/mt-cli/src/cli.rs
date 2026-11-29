@@ -398,6 +398,111 @@ struct RepairArgs {
 
 /// `mt`'s `main`. `stdout_closed_at_start` is the binary's pre-main probe:
 /// fd 1 was closed at exec (`mt ... >&-`), before std plugged it.
+/// §8.2f, the L1 review r1 C1: mt's own text for a clap error that carries an
+/// argument's value, or `None` for one clap may print (`--help`, `--version`,
+/// and the kinds whose text names only mt's own arguments).
+///
+/// **Fails closed.** Every kind not listed as safe is replaced, so a kind a
+/// clap upgrade adds is redacted until someone looks at it. The argument is
+/// named by its position in `argv` (the raw command line, before
+/// `--allow-argv-secret` strips anything, so the number is the one the
+/// operator typed) and its length, with the option it was given to. An
+/// unexpected argument or subcommand that is shaped like a mistyped option or
+/// a short word is named as clap names it: it is not material, and
+/// `unexpected argument '--out'` is the message that says what to fix. When
+/// the argument is 16 or more characters the text carries the purge recipe,
+/// matched on the command as `command_line_guard`'s is.
+pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let ctx = |k: ContextKind| match e.get(k) {
+        Some(ContextValue::String(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    if matches!(
+        e.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | ErrorKind::MissingRequiredArgument
+            | ErrorKind::MissingSubcommand
+            | ErrorKind::ArgumentConflict
+    ) {
+        return None;
+    }
+    // A mistyped option (`--` and lowercase letters and dashes, at most 32
+    // characters) or a short word: printed as clap prints it.
+    let word = |t: &str| {
+        let lower_dash = |s: &str| s.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        (t.len() > 2 && t.len() <= 32 && t.starts_with("--") && lower_dash(&t[2..]))
+            || (!t.is_empty() && t.len() <= 15 && lower_dash(t))
+    };
+    let position = |t: &str| {
+        argv.iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, a)| {
+                a.as_str() == t || {
+                    let (flag, value) = validate::split_flag_value(a);
+                    flag.is_some() && value == t
+                }
+            })
+            .map(|(i, _)| i)
+    };
+    let named = |t: &str| {
+        let n = t.chars().count();
+        match position(t) {
+            Some(i) => format!("argument {i} ({n} characters)"),
+            None => format!("argument ({n} characters)"),
+        }
+    };
+    let flag = ctx(ContextKind::InvalidArg);
+    let (line, token) = match e.kind() {
+        ErrorKind::UnknownArgument => match ctx(ContextKind::InvalidArg) {
+            Some(t) if word(t) => (format!("unexpected argument '{t}' found"), Some(t)),
+            Some(t) => (format!("unexpected {} found", named(t)), Some(t)),
+            None => ("unexpected argument found".to_string(), None),
+        },
+        ErrorKind::InvalidSubcommand => match ctx(ContextKind::InvalidSubcommand) {
+            Some(t) if word(t) => (format!("unrecognized subcommand '{t}'"), Some(t)),
+            Some(t) => (format!("unrecognized subcommand: {}", named(t)), Some(t)),
+            None => ("unrecognized subcommand".to_string(), None),
+        },
+        _ => match ctx(ContextKind::InvalidValue) {
+            Some(t) => (
+                match flag {
+                    Some(f) => format!("{} is not a value mt accepts for '{f}'", named(t)),
+                    None => format!("{} is not a value mt accepts", named(t)),
+                },
+                Some(t),
+            ),
+            None => (
+                match flag {
+                    Some(f) => format!("the value given for '{f}' is not one mt accepts"),
+                    None => "the command line is not one mt accepts".to_string(),
+                },
+                None,
+            ),
+        },
+    };
+    let mut text = format!("error: {line}\n");
+    if token.is_some_and(|t| !word(t) && t.chars().count() >= 16) {
+        text.push_str(
+            "\n  mt does not print the argument back. If it held a transaction or an\n  \
+             mt1 string, it is now in your shell history: purge it as below, and\n  \
+             re-run with the material in a file or on stdin.\n\n",
+        );
+        for l in
+            mnemonic_io_lib::remedy::history_purge_block(&validate::purge_surface(argv)).lines()
+        {
+            text.push_str("  ");
+            text.push_str(l);
+            text.push('\n');
+        }
+    }
+    text.push_str("\nFor more information, try '--help'.\n");
+    Some(text)
+}
+
 pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
     out::set_stdout_closed_at_start(stdout_closed_at_start);
     // T22 (I24): argv is read as OsString and refused by position if any
@@ -453,10 +558,22 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
     let (cli, matches) = match parsed {
         Ok(p) => p,
         Err(e) => {
+            // §8.2f (L1 review r1 C1): clap's own text for an error that
+            // carries an argument's value prints the value, so it is never
+            // used. What the classifier did not name (a string grouped with
+            // `.`, an elided chunk with a misread in it) would otherwise be
+            // echoed whole.
+            if e.use_stderr() {
+                if let Some(text) = clap_error_text(&e, &argv) {
+                    out::stderr_write(format_args!("{text}"));
+                    return std::process::ExitCode::from(out::exit_code(Exit::USAGE));
+                }
+            }
             // S1: `--help` and `--version` go to stdout under the same write
-            // rule as the verbs; a usage error keeps clap's stderr text, and
-            // exits 64 (exit-code spec decision 2: mt's clap arguments are all
-            // settings or paths, none an input value).
+            // rule as the verbs; a usage error with no argument value keeps
+            // clap's stderr text, and exits 64 (exit-code spec decision 2:
+            // mt's clap arguments are all settings or paths, none an input
+            // value).
             if e.use_stderr() || !out::read_only() {
                 if let Err(w) = e.print() {
                     if !e.use_stderr() {
@@ -532,11 +649,13 @@ fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> std::process::ExitCode
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     let is_terminal = std::io::IsTerminal::is_terminal(&stdout);
-    let mut io = crate::repair::RepairIo::new(&mut stdin, &mut stdout, &mut stderr);
-    io.stdout_is_terminal = is_terminal;
-    io.stdout_closed_at_start = out::stdout_closed_at_start();
-    io.read_only = out::fd1_not_writable();
-    let outcome = crate::repair::run(&req, &mut io);
+    let facts = crate::repair::StdoutFacts {
+        is_terminal,
+        closed_at_start: out::stdout_closed_at_start(),
+        read_only: out::fd1_not_writable(),
+    };
+    let mut io = crate::repair::RepairIo::new(&mut stdin, &mut stdout, &mut stderr, facts);
+    let outcome = crate::repair::run(req, &mut io);
     if let Some(e) = &outcome.write_error {
         out::stderr_write(format_args!("mt: cannot write the output: {e}\n"));
     }

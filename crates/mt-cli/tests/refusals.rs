@@ -2598,7 +2598,7 @@ fn unclassified_bearer_spellings_reach_clap_and_are_never_echoed() {
                 );
                 assert_eq!(out.status.code(), Some(USAGE), "{where_}\n{err}");
                 assert!(
-                    !err.contains("REFUSED — §8.2f"),
+                    !err.contains("§8.2f"),
                     "{where_}: not a carrier the classifier names\n{err}"
                 );
                 let n = if allow { 3 } else { 2 };
