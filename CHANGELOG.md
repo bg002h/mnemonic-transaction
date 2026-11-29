@@ -146,6 +146,11 @@ after this merges, not before.
   `--bitcoin-cli` line show a value with 37 or more letters and digits as
   `the --in value (argument N, L characters)`, and a refusal adds the purge
   recipe. A shorter value is printed as before.
+- `--input-value` and the legend's `--from`, `--to` and `--to-label` follow
+  the same rule (r3 I-1): a dense `--input-value` is refused whole, named by
+  position, with the purge recipe; a legend field is named by position when
+  it holds a word of 16+ letters and digits that is no short hex id, and
+  printed as typed otherwise.
 - **`mt1-…` and `mtl-…` file names and labels are no longer refused** (r2
   I-2): an `mt1` string that uses a confusable, or any `mt1` string with no
   elided head, must be laid out as one (unbroken, or groups of one length).

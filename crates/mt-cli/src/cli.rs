@@ -1250,16 +1250,26 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
         }
         let _ = writeln!(stderr);
 
-        // §0a / §5: the five suggested legend fields.
+        // §0a / §5: the five suggested legend fields, each shown by
+        // `validate::shown_label` (§8.2f, L1 review r3 I-1).
+        let from = args
+            .from
+            .as_deref()
+            .map(|v| validate::shown_label("--from", v));
+        let to = args.to.as_deref().map(|v| validate::shown_label("--to", v));
+        let to_label = args
+            .to_label
+            .as_deref()
+            .map(|v| validate::shown_label("--to-label", v));
         let outs: Vec<u64> = tx.output.iter().map(|o| o.value.to_sat()).collect();
         let _ = write!(
             stderr,
             "{}",
             blocks::legend(
                 &lock,
-                args.from.as_deref(),
-                args.to.as_deref(),
-                args.to_label.as_deref(),
+                from.as_deref(),
+                to.as_deref(),
+                to_label.as_deref(),
                 &outs,
                 strings.len(),
                 form,
@@ -3339,6 +3349,22 @@ fn decode_tx(bytes: &[u8], verb: &str, subject: Subject) -> Result<bitcoin::Tran
 fn parse_input_values(raw: &[String]) -> Result<Vec<(u32, u64)>, Refusal> {
     raw.iter()
         .map(|s| {
+            // §8.2f (L1 review r3 I-1): no index and amount hold 37 letters
+            // and digits (`4294967295:21000000.00000000` is 26), so a dense
+            // value is refused whole, named by position, before any part of
+            // it is printed.
+            if let Some(named) = validate::dense_name("--input-value", s) {
+                return Err(Refusal::new(
+                    Exit::INVALID,
+                    "encode",
+                    "§8.2c",
+                    format!("{named} is not <index>:<amount>"),
+                    "Values are supplied PER INPUT, as `--input-value 0:0.05`. A \
+                     single total is not accepted: it has two readings that differ \
+                     by a whole input.",
+                )
+                .with_purge_if(true));
+            }
             let (i, v) = s.split_once(':').ok_or_else(|| {
                 Refusal::new(
                     Exit::INVALID,

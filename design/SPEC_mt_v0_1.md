@@ -2859,10 +2859,14 @@ exactly as permanent, as a machine-engraved one.
    The legend's `--from`, `--to` and `--to-label` are the operator's own
    words, printed so the plate can be labelled, and prose is dense by that
    count. They are named by position only when dense **and** some word of
-   them, punctuation removed, is 16 or more letters and digits that are not
-   a hex id under 100 digits: a run no sentence has and every bearer string
-   does, whatever separates its groups. A label of ordinary words, and a
-   fingerprint or 64-digit wallet id, print as typed.
+   them (split at whitespace and dashes, punctuation removed) is 16 or more
+   letters and digits that are not a hex id under 100 digits: a run no
+   sentence has and a bearer string has however `.`, `/`, `_` or `:` split
+   it. A label of ordinary words, hyphenated or not, and a fingerprint or
+   64-digit wallet id, print as typed. The one bearer shape the legend still
+   prints is an elided chunk split by spaces or dashes into ragged groups
+   all under 16 symbols, which neither arm classifies; the label is the
+   operator's to check.
 
    It names the argument by its position on the command line and its length,
    and the option it was given to, never its content. The purge paragraph and

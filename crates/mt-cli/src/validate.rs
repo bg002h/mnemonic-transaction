@@ -1196,6 +1196,24 @@ pub fn dense_name(flag: &str, v: &str) -> Option<String> {
     })
 }
 
+/// How the legend shows `--from`, `--to` or `--to-label` (§8.2f): the
+/// operator's own words, so a label is printed as typed unless it is a
+/// [`dense_value`] **and** holds a word (split at whitespace and dashes) of
+/// 16 or more letters and digits, punctuation removed, that is not a hex id
+/// under 100 digits. Prose has no such word and a fingerprint or wallet id is
+/// hex. The one bearer shape it prints is a chunk split into ragged groups
+/// of under 16 by spaces or dashes, which §8.2f states.
+pub fn shown_label(flag: &str, v: &str) -> String {
+    let bearer_word = v.split(|c: char| c.is_whitespace() || is_dash(c)).any(|w| {
+        let a: String = w.chars().filter(char::is_ascii_alphanumeric).collect();
+        a.len() >= 16 && !(a.len() < 100 && a.chars().all(|c| c.is_ascii_hexdigit()))
+    });
+    match dense_name(flag, v) {
+        Some(named) if bearer_word => named,
+        _ => v.to_string(),
+    }
+}
+
 /// [`dense_name`] for a path, falling back to its display.
 pub fn shown_path(flag: &str, p: &std::path::Path) -> String {
     let v = p.to_string_lossy();
@@ -2477,6 +2495,21 @@ mod argv_carrier_tests {
         assert!(dense_value(&"ab".repeat(19)));
         // Under 37 letters and digits, shown as typed.
         assert!(!dense_value(&"ab.".repeat(18)));
+    }
+
+    /// L1 review r3 I-1: the legend's label rule.
+    #[test]
+    fn i1r3_a_label_is_printed_unless_it_holds_a_bearer_word() {
+        use super::shown_label;
+        for l in [
+            "the rent and the tax payment due next week sent at dawn",
+            "the-rent-and-the-tax-payment-due-next-week-sent-at-dawn",
+            &"ab12".repeat(16),
+        ] {
+            assert_eq!(shown_label("--to-label", l), l);
+        }
+        let dotted = format!("mt1p.{}", "qq8q.".repeat(12));
+        assert!(shown_label("--to-label", &dotted).starts_with("the --to-label value ("));
     }
 
     /// What `--allow-argv-secret` hands the verb: dashes and edge punctuation
