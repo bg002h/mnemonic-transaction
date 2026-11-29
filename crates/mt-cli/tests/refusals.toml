@@ -804,3 +804,16 @@ spec  = "§1.1"
 test  = "refuses_a_string_whose_padding_does_not_round_trip"
 check = "src/repair.rs::padding_guard"
 class = "INVALID"
+
+# H-mt (mnemonic-toolkit design/SPEC_repair_move.md §6.1): `mt repair` is
+# hidden and deprecated, and prints one note once it has parsed, on success
+# and refusal alike: after decision 1f's notice and any refusal, before the
+# write-failure line (out.rs S1 keeps that line last). Not a refusal of its
+# own: the row holds the note's position on a refusal, and
+# `mutate-refusals.sh` neutering `repair_deprecation_note` must turn its test
+# RED. Tests: tests/repair.rs.
+[[refusal]]
+spec  = "§1.1"
+test  = "repair_hidden_note_follows_a_refusal"
+check = "src/cli.rs::repair_deprecation_note"
+class = "REFUSED"
