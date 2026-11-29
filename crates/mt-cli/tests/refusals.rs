@@ -21,7 +21,7 @@ use bitcoin::consensus::{deserialize, serialize};
 use std::io::Write;
 
 mod common;
-use common::exit::{INVALID, NO, OK, REFUSED, REPAIRED, USAGE};
+use common::exit::{INVALID, IO, NO, OK, REFUSED, REPAIRED, USAGE};
 use common::{fixture_txids, node_stub};
 
 /// `mt`, offline by default: no `bitcoin-cli` on the child's `PATH`, so a
@@ -2457,78 +2457,106 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
     assert_eq!(txid.len(), 64);
     let short = "qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr";
     assert_eq!(short.len(), 36);
-    let cases: Vec<Vec<&str>> = vec![
-        vec!["encode", "--group-size", "4", "--separator", "   "],
-        vec!["inspect", &txid],
-        vec![
-            "verify",
-            "--in",
-            "plate-set-seventeen-copy-for-the-safe-deposit-box",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "the rest goes to the cold wallet at the bank",
-        ],
+    let tx = corpus_vector()["raw_hex"].as_str().unwrap().to_string();
+    // (args, a transaction on stdin, the exit, text stderr must show). Each
+    // row fails or succeeds for its own reason (L1 review r3 m-1): a label is
+    // printed in the legend as typed, a missing file is 32, a positional is
+    // clap's 64.
+    let label = |l: &'static str| (vec!["encode", "--to-label", l], true, OK, Some(l));
+    let cases: Vec<(Vec<&str>, bool, i32, Option<&str>)> = vec![
+        (
+            vec!["encode", "--group-size", "4", "--separator", "   "],
+            true,
+            OK,
+            None,
+        ),
+        (
+            vec!["inspect", &txid],
+            false,
+            USAGE,
+            Some("argument 2 (64 characters)"),
+        ),
+        (
+            vec![
+                "verify",
+                "--in",
+                "plate-set-seventeen-copy-for-the-safe-deposit-box",
+            ],
+            false,
+            IO,
+            Some("cannot read the --in value (argument 3, 49 characters)"),
+        ),
+        label("the rest goes to the cold wallet at the bank"),
         // L1 review r1 I2: 44 letters with no `b`, `i`, `o` or `1`, which the
         // elided arm refused before it required a chunk's layout, and ragged
         // spellings of it.
-        vec![
-            "encode",
-            "--to-label",
-            "the rent and the tax payment due next week sent at dawn",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "the-rent-and-the-tax-payment-due-next-week-sent-at-dawn",
-        ],
-        vec![
-            "encode",
-            "--to-label=the rent and the tax payment due next week sent at dawn",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "the rent and the tax payment\ndue next week sent at dawn",
-        ],
-        vec!["verify", short],
-        vec!["verify", "--in", short],
+        label("the rent and the tax payment due next week sent at dawn"),
+        label("the-rent-and-the-tax-payment-due-next-week-sent-at-dawn"),
+        (
+            vec![
+                "encode",
+                "--to-label=the rent and the tax payment due next week sent at dawn",
+            ],
+            true,
+            OK,
+            Some("the rent and the tax payment due next week sent at dawn"),
+        ),
+        (
+            vec!["verify", short],
+            false,
+            USAGE,
+            Some("argument 2 (36 characters)"),
+        ),
+        (
+            vec!["verify", "--in", short],
+            false,
+            IO,
+            Some("cannot read qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr"),
+        ),
         // L1 review r2 I-2: `mt1-`/`mtl-` names and labels, on `--in`,
         // `--out` and `--to-label`.
-        vec![
-            "verify",
-            "--in",
-            "mt1-plates-scanned-twenty-third-august-at-the-bank",
-        ],
-        vec![
-            "encode",
-            "--out",
-            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "MTL quarterly payment and the rent due next week sent at dawn",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "mt1 quarterly payment and the rent due next week sent at dawn",
-        ],
-        vec![
-            "encode",
-            "--to-label",
-            "m t 1 quarterly payment and the rent due next week sent at dawn",
-        ],
+        (
+            vec![
+                "verify",
+                "--in",
+                "mt1-plates-scanned-twenty-third-august-at-the-bank",
+            ],
+            false,
+            IO,
+            Some("cannot read the --in value (argument 3, 50 characters)"),
+        ),
+        (
+            vec![
+                "encode",
+                "--out",
+                "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
+            ],
+            true,
+            OK,
+            Some("went into the --out value (argument 3, 51 characters)"),
+        ),
+        label("MTL quarterly payment and the rent due next week sent at dawn"),
+        label("mt1 quarterly payment and the rent due next week sent at dawn"),
+        label("m t 1 quarterly payment and the rent due next week sent at dawn"),
     ];
-    for args in cases {
-        let out = mt().args(&args).write_stdin("").output().unwrap();
+    for (args, with_tx, code, shows) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let stdin = if with_tx { tx.clone() } else { String::new() };
+        let out = mt()
+            .current_dir(dir.path())
+            .args(&args)
+            .write_stdin(stdin)
+            .output()
+            .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             !err.contains("§8.2f"),
             "{args:?} was refused as a bearer string:\n{err}"
         );
+        assert_eq!(out.status.code(), Some(code), "{args:?}\n{err}");
+        if let Some(t) = shows {
+            assert!(err.contains(t), "{args:?}: stderr must show {t:?}\n{err}");
+        }
     }
 }
 
@@ -2735,34 +2763,44 @@ fn clap_never_prints_an_argv_value() {
 /// whole. Run in an empty directory, so an `--out` that succeeds writes there.
 #[test]
 fn unclassified_bearer_flag_values_are_never_echoed() {
+    use argv_spellings::Stdin;
     let v = corpus_vector();
     let mut set = String::new();
     for s in v["strings"].as_array().unwrap() {
         set.push_str(s.as_str().unwrap());
         set.push('\n');
     }
+    let tx = v["raw_hex"].as_str().unwrap().to_string();
     let set_file = tmp(&set);
     let mut rows = 0;
     for sp in argv_spellings::bearer()
         .into_iter()
         .filter(|s| !s.classified)
     {
-        for (verb, before, flag, joined) in argv_spellings::flag_placements() {
+        for pl in argv_spellings::flag_placements() {
             rows += 1;
+            let value = format!("{}{}", pl.prefix, sp.token);
             let dir = tempfile::tempdir().unwrap();
             let mut c = mt();
-            c.current_dir(dir.path()).arg(verb).args(before);
-            if joined {
-                c.arg(format!("{flag}={}", sp.token));
+            c.current_dir(dir.path()).arg(pl.verb).args(pl.before);
+            if pl.joined {
+                c.arg(format!("{}={value}", pl.flag));
             } else {
-                c.args([flag, &sp.token]);
+                c.args([pl.flag, &value]);
             }
-            if matches!(flag, "--transaction" | "--bitcoin-cli") {
+            if pl.with_in {
                 c.arg("--in").arg(set_file.path());
             }
-            let out = c.write_stdin(set.clone()).output().unwrap();
+            let stdin = match pl.stdin {
+                Stdin::Set => set.clone(),
+                Stdin::Tx => tx.clone(),
+            };
+            let out = c.write_stdin(stdin).output().unwrap();
             let err = String::from_utf8_lossy(&out.stderr).into_owned();
-            let where_ = format!("{verb} {flag} / {} / joined {joined}", sp.name);
+            let where_ = format!(
+                "{} {} / {} / joined {}",
+                pl.verb, pl.flag, sp.name, pl.joined
+            );
             assert!(
                 !leaks(&sp.token, &err),
                 "{where_}: the bearer value reached stderr\n{err}"
@@ -2771,9 +2809,26 @@ fn unclassified_bearer_flag_values_are_never_echoed() {
                 !err.contains("§8.2f"),
                 "{where_}: not a carrier the classifier names\n{err}"
             );
+            // L1 review r3 m-1: each row ends for its own reason, and names
+            // the value by its position and length.
+            let want = match pl.flag {
+                "--in" | "--transaction" | "--bitcoin-cli" => IO,
+                "--separator" => USAGE,
+                "--out" if sp.token.contains('/') => IO,
+                "--input-value" => INVALID,
+                _ => OK,
+            };
+            assert_eq!(out.status.code(), Some(want), "{where_}\n{err}");
+            let n = 2 + pl.before.len() + usize::from(!pl.joined);
+            let phrase = format!(
+                "the {} value (argument {n}, {} characters)",
+                pl.flag,
+                value.chars().count()
+            );
+            assert!(err.contains(&phrase), "{where_}: wants {phrase:?}\n{err}");
         }
     }
-    assert_eq!(rows, 7 * 11, "the cross-product is 7 x 11");
+    assert_eq!(rows, 7 * 16, "the cross-product is 7 x 16");
 }
 
 /// L1 review r2 m1-m3, m5: what clap's replaced text keeps and names.

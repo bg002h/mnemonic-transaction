@@ -278,23 +278,83 @@ pub mod argv_spellings {
         ]
     }
 
-    /// The spellings `bearer()` marks unclassified, as the value of one of
-    /// mt's own flags (L1 review r2 I-1): (verb, args before the value, flag,
-    /// joined with `=`). mt's own refusals and warnings print these values,
-    /// so each must be shown by position and length, never as typed.
-    pub fn flag_placements() -> Vec<(&'static str, &'static [&'static str], &'static str, bool)> {
+    /// Where a flag-value row reads its input from.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Stdin {
+        /// The corpus vector's mt1 set.
+        Set,
+        /// The corpus vector's raw transaction.
+        Tx,
+    }
+
+    /// One of mt's own flags taking an unclassified spelling as its value
+    /// (L1 review r2 I-1, r3 I-1 and m-2). mt's own refusals, warnings and
+    /// legend print these values, so each must be shown by position and
+    /// length, never as typed.
+    pub struct Placement {
+        pub verb: &'static str,
+        pub before: &'static [&'static str],
+        pub flag: &'static str,
+        /// `--flag=value` rather than `--flag value`.
+        pub joined: bool,
+        /// Put in front of the spelling (`0:` for `--input-value`).
+        pub prefix: &'static str,
+        pub stdin: Stdin,
+        /// `--in <the set>` as well (for `--transaction`, `--bitcoin-cli`).
+        pub with_in: bool,
+    }
+
+    pub fn flag_placements() -> Vec<Placement> {
+        let p = |verb, before, flag, joined, prefix, stdin, with_in| Placement {
+            verb,
+            before,
+            flag,
+            joined,
+            prefix,
+            stdin,
+            with_in,
+        };
         vec![
-            ("encode", &[], "--in", false),
-            ("verify", &[], "--in", true),
-            ("repair", &[], "--in", false),
-            ("decode", &[], "--in", true),
-            ("inspect", &[], "--in", false),
-            ("encode", &["--group-size", "4"], "--separator", false),
-            ("repair", &["--group-size", "4"], "--separator", true),
-            ("repair", &[], "--out", false),
-            ("repair", &[], "--out", true),
-            ("verify", &[], "--transaction", false),
-            ("decode", &[], "--bitcoin-cli", false),
+            p("encode", &[], "--in", false, "", Stdin::Set, false),
+            p("verify", &[], "--in", true, "", Stdin::Set, false),
+            p("repair", &[], "--in", false, "", Stdin::Set, false),
+            p("decode", &[], "--in", true, "", Stdin::Set, false),
+            p("inspect", &[], "--in", false, "", Stdin::Set, false),
+            p(
+                "encode",
+                &["--group-size", "4"],
+                "--separator",
+                false,
+                "",
+                Stdin::Tx,
+                false,
+            ),
+            p(
+                "repair",
+                &["--group-size", "4"],
+                "--separator",
+                true,
+                "",
+                Stdin::Set,
+                false,
+            ),
+            p("repair", &[], "--out", false, "", Stdin::Set, false),
+            p("repair", &[], "--out", true, "", Stdin::Set, false),
+            p("verify", &[], "--transaction", false, "", Stdin::Set, true),
+            p("decode", &[], "--bitcoin-cli", false, "", Stdin::Set, true),
+            p(
+                "encode",
+                &[],
+                "--input-value",
+                false,
+                "0:",
+                Stdin::Tx,
+                false,
+            ),
+            p("encode", &[], "--input-value", true, "0:", Stdin::Tx, false),
+            p("encode", &[], "--to-label", false, "", Stdin::Tx, false),
+            p("encode", &[], "--from", true, "", Stdin::Tx, false),
+            p("encode", &[], "--to", false, "", Stdin::Tx, false),
         ]
     }
 

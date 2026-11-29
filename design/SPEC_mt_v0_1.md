@@ -2846,8 +2846,8 @@ exactly as permanent, as a machine-engraved one.
    warning or error line of `mt`'s that shows a path or flag value the
    operator typed (`cannot read <--in>`, `--separator …`, the `--out` write
    failure and the bearer warning naming the written file, the same-file
-   refusal, the file-mode warning, `--transaction`, `--bitcoin-cli`) shows it
-   through one rule: a value that, with every character but letters and
+   refusal, the file-mode warning, `--transaction`, `--bitcoin-cli`,
+   `--input-value` and its index and amount) shows it through one rule: a value that, with every character but letters and
    digits removed, holds 37 or more of them, or 100 or more hex digits, is
    shown as *the `--in` value (argument 3, 85 characters)*, and a refusal
    then carries the purge recipe; any other value is shown as typed. In
@@ -2855,6 +2855,14 @@ exactly as permanent, as a machine-engraved one.
    `1`, `b`, `i`, `o` is all of them), so a path with 37 letters and digits
    is named by position too: a long path costs the operator its name in the
    message, never a bearer string on stderr.
+
+   The legend's `--from`, `--to` and `--to-label` are the operator's own
+   words, printed so the plate can be labelled, and prose is dense by that
+   count. They are named by position only when dense **and** some word of
+   them, punctuation removed, is 16 or more letters and digits that are not
+   a hex id under 100 digits: a run no sentence has and every bearer string
+   does, whatever separates its groups. A label of ordinary words, and a
+   fingerprint or 64-digit wallet id, print as typed.
 
    It names the argument by its position on the command line and its length,
    and the option it was given to, never its content. The purge paragraph and
