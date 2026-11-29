@@ -396,8 +396,6 @@ struct RepairArgs {
     allow_argv_secret: bool,
 }
 
-/// `mt`'s `main`. `stdout_closed_at_start` is the binary's pre-main probe:
-/// fd 1 was closed at exec (`mt ... >&-`), before std plugged it.
 /// §8.2f, the L1 review r1 C1: mt's own text for a clap error that carries an
 /// argument's value, or `None` for one clap may print (`--help`, `--version`,
 /// and the kinds whose text names only mt's own arguments).
@@ -406,12 +404,19 @@ struct RepairArgs {
 /// clap upgrade adds is redacted until someone looks at it. The argument is
 /// named by its position in `argv` (the raw command line, before
 /// `--allow-argv-secret` strips anything, so the number is the one the
-/// operator typed) and its length, with the option it was given to. An
-/// unexpected argument or subcommand that is shaped like a mistyped option or
-/// a short word is named as clap names it: it is not material, and
-/// `unexpected argument '--out'` is the message that says what to fix. When
-/// the argument is 16 or more characters the text carries the purge recipe,
-/// matched on the command as `command_line_guard`'s is.
+/// operator typed) and its length, with the option it was given to; a flag's
+/// value is found next to its flag, so an equal argument earlier does not
+/// take its number (r2 m5). When the argument is 16 or more characters the
+/// text carries the purge recipe, matched on the command as
+/// `command_line_guard`'s is.
+///
+/// **What is kept** (r2 m1-m3): a missing value is named as missing; what clap
+/// adds from mt's own definitions (possible values, a suggested option, verb
+/// or value) stays; clap's reason stays for a value under 16 characters. An
+/// unexpected argument or subcommand is named as clap names it only when it
+/// is within two edits of one of mt's option or verb names, or is `--` and at
+/// most 10 lowercase letters and dashes (or `-` and one letter): an unquoted
+/// group or a `--`-prefixed bech32 run is named by position.
 pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     let ctx = |k: ContextKind| match e.get(k) {
@@ -429,33 +434,47 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
     ) {
         return None;
     }
-    // A mistyped option (`--` and lowercase letters and dashes, at most 32
-    // characters) or a short word: printed as clap prints it.
+    let names = mt_names();
     let word = |t: &str| {
         let lower_dash = |s: &str| s.chars().all(|c| c.is_ascii_lowercase() || c == '-');
-        (t.len() > 2 && t.len() <= 32 && t.starts_with("--") && lower_dash(&t[2..]))
-            || (!t.is_empty() && t.len() <= 15 && lower_dash(t))
+        (t.len() > 2 && t.len() <= 12 && t.starts_with("--") && lower_dash(&t[2..]))
+            || (t.len() == 2
+                && t.starts_with('-')
+                && t[1..].chars().all(|c| c.is_ascii_alphabetic()))
+            || (t.len() <= 32 && names.iter().any(|n| edit_distance(n, t) <= 2))
     };
+    let characters = |n: usize| format!("{n} character{}", if n == 1 { "" } else { "s" });
+    let flag = ctx(ContextKind::InvalidArg);
+    // The flag's own long name (`--group-size` of `--group-size <N>`).
+    let long = flag
+        .and_then(|f| f.split_whitespace().next())
+        .filter(|f| f.starts_with("--"));
     let position = |t: &str| {
-        argv.iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, a)| {
-                a.as_str() == t || {
-                    let (flag, value) = validate::split_flag_value(a);
-                    flag.is_some() && value == t
-                }
+        let beside_flag = long.and_then(|l| {
+            let joined = format!("{l}={t}");
+            argv.iter()
+                .enumerate()
+                .skip(1)
+                .find(|(i, a)| **a == joined || (a.as_str() == t && argv[i - 1] == l))
+        });
+        beside_flag
+            .or_else(|| {
+                argv.iter().enumerate().skip(1).find(|(_, a)| {
+                    a.as_str() == t || {
+                        let (flag, value) = validate::split_flag_value(a);
+                        flag.is_some() && value == t
+                    }
+                })
             })
             .map(|(i, _)| i)
     };
     let named = |t: &str| {
-        let n = t.chars().count();
+        let n = characters(t.chars().count());
         match position(t) {
-            Some(i) => format!("argument {i} ({n} characters)"),
-            None => format!("argument ({n} characters)"),
+            Some(i) => format!("argument {i} ({n})"),
+            None => format!("argument ({n})"),
         }
     };
-    let flag = ctx(ContextKind::InvalidArg);
     let (line, token) = match e.kind() {
         ErrorKind::UnknownArgument => match ctx(ContextKind::InvalidArg) {
             Some(t) if word(t) => (format!("unexpected argument '{t}' found"), Some(t)),
@@ -468,13 +487,25 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
             None => ("unrecognized subcommand".to_string(), None),
         },
         _ => match ctx(ContextKind::InvalidValue) {
-            Some(t) => (
+            Some("") => (
                 match flag {
+                    Some(f) => format!("a value is required for '{f}' but none was supplied"),
+                    None => "a value is required but none was supplied".to_string(),
+                },
+                None,
+            ),
+            Some(t) => {
+                let mut line = match flag {
                     Some(f) => format!("{} is not a value mt accepts for '{f}'", named(t)),
                     None => format!("{} is not a value mt accepts", named(t)),
-                },
-                Some(t),
-            ),
+                };
+                if t.chars().count() < 16 {
+                    if let Some(reason) = std::error::Error::source(e) {
+                        line.push_str(&format!(": {reason}"));
+                    }
+                }
+                (line, Some(t))
+            }
             None => (
                 match flag {
                     Some(f) => format!("the value given for '{f}' is not one mt accepts"),
@@ -485,6 +516,37 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
         },
     };
     let mut text = format!("error: {line}\n");
+    // mt's own definitions, which carry nothing the operator typed.
+    if let Some(ContextValue::Strings(v)) = e.get(ContextKind::ValidValue) {
+        text.push_str(&format!("  [possible values: {}]\n", v.join(", ")));
+    }
+    let mut tips: Vec<String> = Vec::new();
+    match e.get(ContextKind::SuggestedArg) {
+        Some(ContextValue::String(s)) => tips.push(format!("a similar argument exists: '{s}'")),
+        Some(ContextValue::Strings(v)) if !v.is_empty() => {
+            tips.push(format!("a similar argument exists: '{}'", v.join("', '")));
+        }
+        _ => {}
+    }
+    match e.get(ContextKind::SuggestedSubcommand) {
+        Some(ContextValue::String(s)) => tips.push(format!("a similar subcommand exists: '{s}'")),
+        Some(ContextValue::Strings(v)) if !v.is_empty() => {
+            tips.push(format!(
+                "some similar subcommands exist: '{}'",
+                v.join("', '")
+            ));
+        }
+        _ => {}
+    }
+    if let Some(ContextValue::String(s)) = e.get(ContextKind::SuggestedValue) {
+        tips.push(format!("a similar value exists: '{s}'"));
+    }
+    if !tips.is_empty() {
+        text.push('\n');
+        for t in tips {
+            text.push_str(&format!("  tip: {t}\n"));
+        }
+    }
     if token.is_some_and(|t| !word(t) && t.chars().count() >= 16) {
         text.push_str(
             "\n  mt does not print the argument back. If it held a transaction or an\n  \
@@ -503,6 +565,46 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
     Some(text)
 }
 
+/// Every verb name and every `--long` option name mt defines, from its own
+/// clap definition: the names a mistyped token may be echoed beside.
+fn mt_names() -> Vec<String> {
+    let cmd = Cli::command();
+    let mut names = Vec::new();
+    let add_args = |c: &clap::Command, names: &mut Vec<String>| {
+        for a in c.get_arguments() {
+            if let Some(l) = a.get_long() {
+                names.push(format!("--{l}"));
+            }
+        }
+    };
+    add_args(&cmd, &mut names);
+    for sub in cmd.get_subcommands() {
+        names.push(sub.get_name().to_string());
+        add_args(sub, &mut names);
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Levenshtein distance, by characters.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// `mt`'s `main`. `stdout_closed_at_start` is the binary's pre-main probe:
+/// fd 1 was closed at exec (`mt ... >&-`), before std plugged it.
 pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
     out::set_stdout_closed_at_start(stdout_closed_at_start);
     // T22 (I24): argv is read as OsString and refused by position if any
@@ -670,9 +772,10 @@ fn read_encode_file(path: &std::path::Path) -> Result<Vec<u8>, Refusal> {
             Exit::IO,
             "encode",
             "§8.2e",
-            format!("cannot read {}", path.display()),
+            format!("cannot read {}", validate::shown_path("--in", path)),
             format!("The file could not be opened: {e}."),
         )
+        .with_purge_if(validate::dense_value(&path.to_string_lossy()))
     })
 }
 
@@ -1246,18 +1349,29 @@ fn encode(args: EncodeArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusa
 /// W3: the path is looked at BEFORE the write, and again after a failure, so
 /// the line says what is on disk only when that is true.
 fn write_out_file(path: &std::path::Path, body: &str, form: blocks::Form, writer: blocks::Writer) {
-    if let Err(text) = write_out_file_to(path, body, form, writer, &mut std::io::stderr()) {
+    let surface = match writer {
+        blocks::Writer::Encode => "mt encode",
+        blocks::Writer::Repair => crate::repair::MT_REPAIR,
+    };
+    if let Err(text) = write_out_file_to(path, body, form, writer, surface, &mut std::io::stderr())
+    {
         out::failed_text(text);
     }
 }
 
 /// `write_out_file` on the given stderr. A failed write returns the text that
 /// follows `mt: cannot write the output: `, for the caller to record.
+///
+/// A dense `--out` value (`validate::dense_name`) is named by position in
+/// both the warning and the failure text, and a failure first prints the
+/// purge recipe for `surface` (`mt encode`, or the caller's self-name), so the
+/// failure line stays last.
 pub fn write_out_file_to(
     path: &std::path::Path,
     body: &str,
     form: blocks::Form,
     writer: blocks::Writer,
+    surface: &str,
     stderr: &mut dyn Write,
 ) -> Result<(), String> {
     let before = TargetState::look(path);
@@ -1273,7 +1387,18 @@ pub fn write_out_file_to(
             Ok(())
         }
         Err(e) => {
-            let p = path.display();
+            let p = validate::shown_path("--out", path);
+            if validate::dense_value(&path.to_string_lossy()) {
+                let mut note = String::new();
+                for line in crate::refusal::wrap(crate::refusal::PURGE_LEAD, 68) {
+                    note.push_str(&format!("  {line}\n"));
+                }
+                note.push('\n');
+                for line in mnemonic_io_lib::remedy::history_purge_block(surface).lines() {
+                    note.push_str(&format!("  {line}\n"));
+                }
+                let _ = writeln!(stderr, "{note}");
+            }
             let state = match (&before, TargetState::look(path)) {
                 (TargetState::Regular(a), TargetState::Regular(b)) if *a == b => {
                     format!(". {p} is unchanged.")
@@ -1606,9 +1731,10 @@ pub fn read_input_bytes_from(
                 Exit::IO,
                 verb,
                 "§1.1e",
-                format!("cannot read {}", p.display()),
+                format!("cannot read {}", validate::shown_path("--in", p)),
                 format!("The file could not be opened: {e}."),
             )
+            .with_purge_if(validate::dense_value(&p.to_string_lossy()))
         })
     };
     let bytes = match (path, argv_material) {
@@ -2207,9 +2333,13 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
                     Exit::IO,
                     "verify",
                     "§1.1",
-                    format!("cannot read {}", path.display()),
+                    format!(
+                        "cannot read {}",
+                        validate::shown_path("--transaction", path)
+                    ),
                     format!("{e}"),
                 )
+                .with_purge_if(validate::dense_value(&path.to_string_lossy()))
             })?;
             // §1.1 rules `--transaction <psbt|hex>`, and a supplied PSBT is compared
             // against its EXTRACTED transaction (§10.13 c) -- so the flag accepted
@@ -3257,20 +3387,27 @@ pub fn separator_guard(sep: &str, verb: &str) -> Result<(), Refusal> {
             Exit::USAGE,
             verb,
             "§1.1e",
-            format!("--separator {sep:?} contains a newline"),
+            validate::dense_name("--separator", sep).map_or_else(
+                || format!("--separator {sep:?} contains a newline"),
+                |n| format!("{n} contains a newline"),
+            ),
             "mt reads strings back one per line: a newline ends a string. A \
              separator containing one cuts every string into pieces on stdout — the \
              stream you engrave — and mt's own verbs then refuse the result.\n\
              \n\
              mt refuses this now rather than after the plates are cut.",
         )
-        .with_remedy("Use a space, a tab, or omit --separator (a space is the default)."));
+        .with_remedy("Use a space, a tab, or omit --separator (a space is the default).")
+        .with_purge_if(validate::dense_value(sep)));
     }
     Err(Refusal::new(
         Exit::USAGE,
         verb,
         "§1.1e",
-        format!("--separator {sep:?} is not whitespace"),
+        validate::dense_name("--separator", sep).map_or_else(
+            || format!("--separator {sep:?} is not whitespace"),
+            |n| format!("{n} is not whitespace"),
+        ),
         "mt strips WHITESPACE when it reads strings back, and nothing else. A \
          separator of any other kind lands on stdout — the stream you engrave — \
          and mt's own verbs then refuse the result: the codec sees it as a data \
@@ -3278,7 +3415,8 @@ pub fn separator_guard(sep: &str, verb: &str) -> Result<(), Refusal> {
          \n\
          mt refuses this now rather than after nine plates are cut.",
     )
-    .with_remedy("Use a space, a tab, or omit --separator (a space is the default)."))
+    .with_remedy("Use a space, a tab, or omit --separator (a space is the default).")
+    .with_purge_if(validate::dense_value(sep)))
 }
 
 /// §8.2c: an index naming an input the transaction does not have.

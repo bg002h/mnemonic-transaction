@@ -2736,12 +2736,11 @@ fn clap_never_prints_an_argv_value() {
 #[test]
 fn unclassified_bearer_flag_values_are_never_echoed() {
     let v = corpus_vector();
-    let set: String = v["strings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| format!("{}\n", s.as_str().unwrap()))
-        .collect();
+    let mut set = String::new();
+    for s in v["strings"].as_array().unwrap() {
+        set.push_str(s.as_str().unwrap());
+        set.push('\n');
+    }
     let set_file = tmp(&set);
     let mut rows = 0;
     for sp in argv_spellings::bearer()

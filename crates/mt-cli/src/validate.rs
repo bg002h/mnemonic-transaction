@@ -817,7 +817,7 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
         format!(
             "--allow-argv-secret admitted {n} bytes on argv, and --in was given too. \
              mt read {}.",
-            path.display()
+            shown_path("--in", path)
         ),
         "Two sources were offered for one channel, and the FILE won: it is the \
          private one, and it is the one you named explicitly. Nothing from argv \
@@ -1099,25 +1099,107 @@ fn squash(v: &str) -> String {
         .to_string()
 }
 
+/// Groups of one length with the last no longer (or none, or one).
+fn even(groups: &[usize]) -> bool {
+    match groups.split_last() {
+        None => true,
+        Some((last, rest)) => {
+            rest.windows(2).all(|w| w[0] == w[1]) && rest.first().is_none_or(|n| last <= n)
+        }
+    }
+}
+
+/// The raw value's groups: split at whitespace and dashes, each trimmed of
+/// edge punctuation, format characters dropped.
+fn groups(v: &str) -> impl Iterator<Item = String> + '_ {
+    v.split(|c: char| c.is_whitespace() || is_dash(c))
+        .map(|g| {
+            g.chars()
+                .filter(|c| !is_format(*c))
+                .collect::<String>()
+                .trim_matches(is_edge)
+                .to_string()
+        })
+        .filter(|g| !g.is_empty())
+}
+
 /// I2: is the raw value laid out as mt prints an elided chunk or an operator
 /// copies one? Each line unbroken, or split at whitespace or dashes into
 /// groups of one length with the last no longer. Prose has ragged words.
 fn laid_out_as_a_chunk(v: &str) -> bool {
-    let v: String = v.chars().filter(|c| !is_format(*c)).collect();
-    v.lines().all(|line| {
-        let groups: Vec<usize> = line
-            .trim_matches(|c: char| c.is_whitespace() || is_edge(c))
-            .split(|c: char| c.is_whitespace() || is_dash(c))
-            .filter(|g| !g.is_empty())
-            .map(|g| g.chars().count())
-            .collect();
-        match groups.split_last() {
-            None => true,
-            Some((last, rest)) => {
-                rest.windows(2).all(|w| w[0] == w[1]) && rest.first().is_none_or(|n| last <= n)
-            }
+    v.lines()
+        .all(|line| even(&groups(line).map(|g| g.chars().count()).collect::<Vec<_>>()))
+}
+
+/// L1 review r2 I-2: the same rule for a value holding `mt1` strings. A new
+/// string starts at each group that begins `mt1` (or `mtl`/`mti`), a group
+/// that IS the prefix is not counted (`mt1 p9h8 …`), and each string's groups
+/// must be even. A set grouped on one line passes; `mt1-plates-scanned-…`
+/// and `MTL quarterly payment …` are ragged and do not.
+fn laid_out_as_strings(v: &str) -> bool {
+    let mut strings: Vec<Vec<usize>> = Vec::new();
+    for g in groups(v) {
+        let lower = g.to_ascii_lowercase();
+        let starts = ["mt1", "mtl", "mti"].iter().any(|p| lower.starts_with(p));
+        if starts || strings.is_empty() {
+            strings.push(Vec::new());
         }
+        if starts && g.chars().count() == 3 {
+            continue;
+        }
+        if let Some(last) = strings.last_mut() {
+            last.push(g.chars().count());
+        }
+    }
+    strings.iter().all(|s| even(s))
+}
+
+/// L1 review r2 I-1: does a value the operator typed carry a bearer-dense
+/// run? With every character but ASCII letters and digits removed, 37 or
+/// more remain (bech32 plus the confusables `1`, `b`, `i`, `o` is every
+/// letter and digit), or 100 or more hex digits. Such a value is never
+/// printed in mt's own messages, whatever separates its groups.
+pub fn dense_value(v: &str) -> bool {
+    v.chars().filter(char::is_ascii_alphanumeric).count() >= 37
+}
+
+/// How mt's own messages show a value typed for `flag`: `None` to print it
+/// as typed, or *the `--in` value (argument 3, 85 characters)* for a
+/// [`dense_value`], numbered in the process's own command line (where it was
+/// typed, so the toolkit's numbers are its own).
+pub fn dense_name(flag: &str, v: &str) -> Option<String> {
+    if !dense_value(v) {
+        return None;
+    }
+    let argv: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let n = v.chars().count();
+    let joined = format!("{flag}={v}");
+    let at = argv
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(i, a)| {
+            **a == joined || (a.as_str() == v && argv.get(i - 1).is_some_and(|f| f == flag))
+        })
+        .or_else(|| {
+            argv.iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, a)| a.as_str() == v)
+        })
+        .map(|(i, _)| i);
+    Some(match at {
+        Some(i) => format!("the {flag} value (argument {i}, {n} characters)"),
+        None => format!("the {flag} value ({n} characters)"),
     })
+}
+
+/// [`dense_name`] for a path, falling back to its display.
+pub fn shown_path(flag: &str, p: &std::path::Path) -> String {
+    let v = p.to_string_lossy();
+    dense_name(flag, &v).unwrap_or_else(|| p.display().to_string())
 }
 
 /// What `--allow-argv-secret` hands the verb for an admitted token: the bytes
@@ -1215,11 +1297,13 @@ pub fn argv_carrier(a: &str) -> Option<Carrier> {
     if head.is_empty()
         && bodies.iter().all(|b| mt1_piece(b))
         && bodies.iter().any(|b| b.trim_matches(is_edge).len() >= 37)
+        && laid_out_as_strings(value)
     {
         return Some(Carrier::Mt1);
     }
     if bech32(head) && bodies.iter().all(|b| bech32(b)) {
-        if bodies.iter().any(|b| b.len() >= 37) {
+        if bodies.iter().any(|b| b.len() >= 37) && (!head.is_empty() || laid_out_as_strings(value))
+        {
             return Some(Carrier::Mt1);
         }
         // AN ELIDED CHUNK (C2): `--elide-prefix` prints strings 2..n without
@@ -1375,7 +1459,7 @@ pub fn grants_write(mode: u32) -> bool {
 #[cfg(not(unix))]
 pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     let what = match path {
-        Some(p) => p.display().to_string(),
+        Some(p) => shown_path("--in", p),
         None => "the redirected input".to_string(),
     };
     Some(Warning::new(
@@ -1397,7 +1481,7 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     use std::os::unix::io::AsRawFd;
 
     let (md, label) = match path {
-        Some(p) => (std::fs::metadata(p).ok()?, p.display().to_string()),
+        Some(p) => (std::fs::metadata(p).ok()?, shown_path("--in", p)),
         None => {
             let f = std::io::stdin();
             let md = std::fs::File::from(
@@ -2097,7 +2181,10 @@ pub fn same_file_guard(
         return Ok(());
     }
     let name = |e: &Endpoint<'_>, flag: &str, std_name: &str| match e {
-        Endpoint::Path(p) => format!("{flag} {}", p.display()),
+        Endpoint::Path(p) => match dense_name(flag, &p.to_string_lossy()) {
+            Some(named) => named,
+            None => format!("{flag} {}", p.display()),
+        },
         _ => std_name.to_string(),
     };
     let out = name(&output, "--out", "standard output");
@@ -2118,7 +2205,12 @@ pub fn same_file_guard(
         format!("{out} is the same file as {inp}"),
         mechanism,
     )
-    .with_remedy("Write to a new name."))
+    .with_remedy("Write to a new name.")
+    .with_purge_if(
+        [&output, &input]
+            .iter()
+            .any(|e| matches!(e, Endpoint::Path(p) if dense_value(&p.to_string_lossy()))),
+    ))
 }
 
 #[cfg(test)]

@@ -370,7 +370,7 @@ pub fn redirected_output_warning(
         Some(p) => (
             format!(
                 "{subject} went into {} — and {are} BEARER, exactly like the plate.",
-                p.display()
+                crate::validate::shown_path("--out", p)
             ),
             "mt created that file mode 0600, so only its owner can read it \
              today — that is what --out is for, and a shell redirect cannot do \

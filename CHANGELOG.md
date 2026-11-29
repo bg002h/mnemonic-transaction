@@ -139,6 +139,21 @@ after this merges, not before.
   those spellings. An elided chunk must now be laid out as one (unbroken, or
   groups of one length), so a punctuation-free `--to-label` sentence is no
   longer refused (I2).
+- **mt's own messages name a dense typed value by position** (the L1
+  review r2's I-1). `cannot read <--in>`, `--transaction`, the `--separator`
+  refusals, the same-file refusal, the `--out` write failure and the bearer
+  warning naming the written file, the file-mode warning and the
+  `--bitcoin-cli` line show a value with 37 or more letters and digits as
+  `the --in value (argument N, L characters)`, and a refusal adds the purge
+  recipe. A shorter value is printed as before.
+- **`mt1-…` and `mtl-…` file names and labels are no longer refused** (r2
+  I-2): an `mt1` string that uses a confusable, or any `mt1` string with no
+  elided head, must be laid out as one (unbroken, or groups of one length).
+- clap's replaced text again carries `a value is required … but none was
+  supplied`, `[possible values: …]`, a suggested option or verb, and clap's
+  reason for a value under 16 characters; a mistyped option is echoed only
+  within two edits of a real name or as `--` and at most 10 letters (r2
+  m1-m3).
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
 
 ## mt-codec [Unreleased]

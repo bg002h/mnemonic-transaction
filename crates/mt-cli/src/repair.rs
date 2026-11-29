@@ -347,6 +347,7 @@ fn repair(
                 &body,
                 blocks::Form::Strings,
                 blocks::Writer::Repair,
+                req.self_name,
                 &mut *call.io.stderr,
             ) {
                 if call.write_error.is_none() {
