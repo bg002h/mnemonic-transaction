@@ -42,6 +42,8 @@ on:
   push:
     tags:
       - 'mt-cli-v*'
+    branches:
+      - 'ci/**'
   workflow_dispatch:
     inputs:
       full:
