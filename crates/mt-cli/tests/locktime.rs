@@ -212,7 +212,7 @@ fn encode_stderr(tx: &bitcoin::Transaction) -> String {
         std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let out = mt()
-        .args(["encode", "--bitcoin-cli", OFFLINE, "--in"])
+        .args(["encode", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
