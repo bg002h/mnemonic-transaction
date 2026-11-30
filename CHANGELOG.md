@@ -12,7 +12,7 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [Unreleased]
+## mt-cli [0.3.0] — 2026-11-30
 
 The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
 after this merges, not before.
@@ -218,7 +218,7 @@ after this merges, not before.
   m1-m3).
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
 
-## mt-codec [Unreleased]
+## mt-codec [0.3.0] — 2026-11-30
 
 ### Changed — BREAKING (the 0.X axis: the next release is 0.3.0)
 - **`DecodedChunk` is `#[non_exhaustive]`** and carries its corrected symbols
