@@ -9,6 +9,7 @@
 #
 # Inputs are the public vectors in crates/mt-codec/src/test_vectors/mt1_v1.json
 # ("even"), written 0600 into a fresh directory under /scratch/cache.
+# Rows AW23-AW25 were added by fold-fix-mt-argv-b-1130 (architect rulings).
 # WHAT THIS DOES NOT COVER: it asserts nothing (it prints; the FIX's rows in
 # tests/argv_accept_warn.rs assert); it needs no node (every node verb runs
 # with --offline); it does not run the history_purge pty tests.
@@ -63,6 +64,10 @@ row AW15 decode --offline mt1abc
 STDIN=even.mt1 row AW16 decode --offline -
 row AW16b decode --offline --in even.mt1
 row AW17 decode --offline --in even.mt1 "${S[0]}"
+printf '%s\n' "${S[@]:1}" > even.rest
+row AW23 encode --offline --input-value 0:50 --in even.hex "$H"
+STDIN=even.hex row AW24 encode --offline --input-value 0:50 - "$H"
+row AW25 repair --in even.rest "${S[0]}"
 printf '=== reference: file forms\n'
 row REF01 encode --offline --input-value 0:50 --in even.hex
 row REF02 decode --offline --in even.mt1
@@ -72,5 +77,5 @@ if cmp -s <("$mt" encode --offline --input-value 0:50 --in even.hex 2>/dev/null 
 else
   echo "AW01 stdout == REF01 stdout: no"
 fi
-rm -f even.hex even.mt1 even.elided e.txt o.txt
+rm -f even.hex even.mt1 even.elided even.rest e.txt o.txt
 cd / && rmdir "$w"

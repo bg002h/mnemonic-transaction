@@ -4,11 +4,14 @@ Track: small fix, after W3. FOLLOWUPS: `mt-argv-guard-accept-warn` (line 419)
 and its duplicate `mt-argv-accept-warn` (line 420); the unquoted-group part
 touches `mt-argv-unquoted-groups` (line 319). Branch `fix/mt-argv-1130` from
 `origin/main` c74ace5. Author: Claude Opus 5.5 (claude-opus-5-5), FIX
-document only; the build follows on this branch.
+document only; the build follows on this branch. Folded 2026-11-30 by
+fold-fix-mt-argv-b-1130 (Claude Sonnet 5.5, claude-sonnet-5-5) from the
+architect's rulings, `coordinator/agent-reports/architect-argv-batch5-1130.md`
+section A.
 
-**Status: NOT BUILDABLE YET. Six holder-visible points are open (§11,
-S1-S6).** Everything else below is decided by the binding sources in §2. Rows
-whose GREEN expectation depends on an open point say so.
+**Status: BUILDABLE. The six points the first draft left open (S1-S6) are
+ruled by the architect; §11 maps each to its ruling.** Everything below is
+decided by the binding sources in §2 and those rulings.
 
 ## 1. Finding (at c74ace5, each run by the author)
 
@@ -26,11 +29,11 @@ argv_carrier\|argv_material_unused_warning\|purge_surface` over `src/`):
 | `crates/mt-cli/src/cli.rs:634` | `main` calls `validate::argv_intake(&argv)` on raw argv (the override's own parse) |
 | `crates/mt-cli/src/cli.rs:654` | `main` calls `validate::command_line_guard(&intake.argv)`; an `Err` prints the refusal and exits 8 |
 | `crates/mt-cli/src/cli.rs:680` | `clap_error_text(&e, &argv)`: the redacted clap error (64), purge block from 16 characters; unchanged by this FIX |
-| `crates/mt-cli/src/cli.rs:835` | `encode`: `--in` and admitted material both present: `argv_material_unused_warning`, `--in` wins |
-| `crates/mt-cli/src/cli.rs:1768` | `decode`/`verify`/`inspect` input: same two-source rule |
+| `crates/mt-cli/src/cli.rs:835` | `encode`: `--in` and admitted material both present: `argv_material_unused_warning`, `--in` wins; becomes the §10.10 refusal (§3 item 3) |
+| `crates/mt-cli/src/cli.rs:1768` | `decode`/`verify`/`inspect` input: same two-source rule; becomes one set (§3 item 3) |
 | `crates/mt-cli/src/cli.rs:732` (`Command::Repair` arm) and `src/repair.rs:196` | `repair` receives `intake.material` as `RepairRequest::material` |
 | `crates/mt-cli/src/validate.rs:762` | `argv_intake`: early return when the override is absent (line 764), else strips the override and every `argv_carrier` token (line 787), keeps a `--flag` of `--flag=<material>` (line 798), joins `admitted_form` values with `\n` |
-| `crates/mt-cli/src/validate.rs:815` | `argv_material_unused_warning` (text names `--allow-argv-secret`) |
+| `crates/mt-cli/src/validate.rs:815` | `argv_material_unused_warning` (text names `--allow-argv-secret`); DELETED by this FIX |
 | `crates/mt-cli/src/validate.rs:890` | `purge_surface`: `mt` plus argv[1] when it is one of `VERBS` |
 | `crates/mt-cli/src/validate.rs:897` | `command_line_guard`: the §8.2f refusal (exit 8, text at lines 953-995) |
 | `crates/mt-cli/src/validate.rs:1230`, `:1263` | `admitted_form`, `argv_carrier`: unchanged by this FIX (exported as `mt_cli::argv`, `src/argv.rs:28`, used in-process by the toolkit) |
@@ -67,27 +70,67 @@ that option's value, unchanged, with the warning (I-5).
 
 ## 3. Behaviour after the fix (decided)
 
+Decided by Brian's Batch 5/5b and by `agent-reports/architect-argv-batch5-1130.md`
+(architect, Claude Opus 5.5, claude-opus-5-5; "ruling S1".."S6" below cite its
+section A). The architect's texts are the binding ones; where this section
+differs from the first draft of this FIX, the architect's ruling wins.
+
 1. **No §8.2f refusal remains.** `command_line_guard` is removed; no argv
    token is refused with 8 for its shape. Every other refusal keeps its exit.
+   The one new refusal is the §10.10 two-inputs refusal on `encode` (item 3).
 2. **Which tokens warn.** Every token after argv[0] that `argv_carrier`
    names (unchanged classifier, same raw token, same `--flag=value` split)
-   gets one warning, in argument order. Plus the any-length `mt1` prefix rule
-   of S4 once ruled. A line read from `-` or `--in` never warns.
+   gets one warning, in argument order. Also (ruling S4): on
+   decode/verify/inspect/repair only, a positional for which the toolkit's
+   `mt1_prefixed` (toolkit `argv_shape.rs:352-372`, "an mt1 prefix of any
+   length") is true gets the same warning and is taken as mt1 input; the
+   function is copied into `cli.rs` with its seven test rows, and
+   `argv_carrier` stays exactly as exported (the toolkit uses it in-process,
+   tk#239 pins the exports: `argv_carrier`, `admitted_form`, `dense_value`,
+   `repair::run`; this FIX must not change them). Not on `encode`, not on an
+   option's value. A line read from `-` or `--in` never warns.
 3. **What happens to a warned token** ("used as given"):
    - a token that is the value of an option the typed verb defines as taking
      a value (the argument after it, or the value of `--option=value`; the
      list is read from the verb's clap definition: every argument whose
-     `get_action().takes_values()` is true, clap_builder 4.6.7) stays
-     in argv unchanged and clap gives it to that option (engrave I-5). Every
-     other warned token is stripped from the argv clap sees and handed to the
-     verb as `--in` content, by `admitted_form`, newline-joined in argument
-     order, exactly as `--allow-argv-secret` admits it today; a `--flag` of a
-     `--flag=<material>` whose flag takes no value is kept, as today;
-   - precedence is today's: `--in PATH` beats admitted material (with the
-     two-source warning, S3); admitted material beats `-` and stdin.
+     `get_action().takes_values()` is true, clap_builder 4.6.7) stays in argv
+     unchanged and clap gives it to that option (engrave I-5); it is warned
+     with a "not taken" ending (item 5);
+   - every other warned token is stripped from the argv clap sees and handed
+     to the verb as input content, in argument order, newline-joined
+     (`admitted_form` for a token `argv_carrier` names; the token as typed for
+     an `mt1_prefixed` one); a `--flag` of a `--flag=<material>` whose flag
+     takes no value is kept, as today;
+   - **decode/verify/inspect/repair (rulings S3, S5): the argv material and
+     the `-` / `--in` lines form ONE set**, argv material first in argument
+     order, then the stdin or file lines. mt's reader orders chunks by index,
+     duplicates are accepted by decode and resolved by repair, and a mixed
+     set is refused 2 "chunk set id mismatch", so a join is never a wrong
+     answer. Once any positional of such a call is warned, every positional
+     except a bare `-` is a line of the set (an unclassified one is not
+     warned, toolkit §2.1 L251); when the reader then refuses (2), the
+     remedy line of item 6 follows. No `--in`-wins precedence and no
+     two-source warning remain: `argv_material_unused_warning`
+     (`validate.rs:815`) and its two call sites (`cli.rs:835`, `cli.rs:1768`)
+     are DELETED;
+   - **encode (ruling S3)**: one transaction is read, so argv material
+     together with `--in` or with `-` is mt's existing §10.10 two-inputs
+     refusal, exit 64, before any read (a silent or warned pick could cut a
+     plate of the wrong transaction). Text, with ({S}, {D}, {F}) =
+     (`--in`, `` `--in` names a file``, `the file`) or (`` `-` ``,
+     `` `-` names standard input``, `standard input`):
+     headline `{S} and argument N name two different inputs`; body
+     `{D} and argument N (L characters) is a transaction typed on the command line, and mt reads exactly one input. Picking either one silently could give you the answer for the input you did not mean, at exit 0.`
+     then a blank line and `mt refuses rather than choosing for you.`; remedy
+     `Drop argument N to read {F}, or drop {S} to read argument N.` The
+     warnings, channel lines and purge block print first (the warning takes
+     the "not taken" ending). `in_with_dash_guard` (`--in` with `-`, no argv
+     material) is unchanged.
 4. **Exit status and stdout** are the verb's normal ones for the input it
    read; the warning adds no exit bit. `encode <hex>` prints exactly what
    `encode --in FILE` prints for the same bytes (stdout byte-identical).
+   `mt <mt1>` with no verb (ruling S6): the token is stripped, the warning
+   prints, then clap's missing-subcommand help, exit 64; no routing.
 5. **The warning text** (toolkit §3.2 item 2, verbatim), one line per warned
    argument, N its 0-based position in the raw command line (argv[0] is 0, as
    `clap_error_text` counts), L the raw argument's `chars().count()` (the whole
@@ -95,39 +138,60 @@ that option's value, unchanged, with the warning (I-5).
 
        warning: argument N (L characters) looks like a bearer string (a signed transaction, a PSBT or an mt1 string); it is now in your shell history. <ENDING>
 
-   `<ENDING>` (toolkit wording): **"It was taken as mt1 input."** when the
-   token was handed to a reader of mt1 strings (see S1 for which mt cases
-   this is); otherwise, by kind, **"It was not taken as mt1 input; the channel
-   below names what reads it."** (Mt1, ElidedMt1) or **"It was not taken as a
+   `<ENDING>` is chosen by the READER the token was handed to, whatever the
+   token's kind (ruling S1; "taken" is true once it is handed over, whatever
+   follows): on decode/verify/inspect/repair, a stripped token (a hex token
+   too) gets **"It was taken as mt1 input."**; on `encode`, a stripped token
+   (an mt1 token too) gets the NEW sentence **"It was taken as transaction or
+   PSBT input."** A token not handed over (an option's value, a call with no
+   verb, a clap error, a refusal before any read such as §10.10) gets, by
+   kind: **"It was not taken as mt1 input; the channel below names what reads
+   it."** (Mt1, ElidedMt1, `mt1_prefixed`) or **"It was not taken as a
    transaction or PSBT; the channel below names what reads it."**
-   (Transaction). Every warning of a call whose clap parse fails, that names
-   no verb, or that is refused before any read, takes the "not taken" ending.
-   The ending for a Transaction handed to `encode` is S1.
-6. **Order on stderr** (toolkit §3.2 item 5): all warnings first, before any
-   other output of the call; then, once, the channel block (S2); then a blank
-   line and `mnemonic_io_lib::remedy::history_purge_block(&purge_surface(argv))`
-   exactly as returned (unindented), then one blank line; then everything the
-   call prints otherwise (clap's error, the verb's warnings, report and
-   refusals); the S5 remedy line, if any, last of all. The warnings are
-   printed after clap's parse is known (to choose the ending) and before
-   anything else is written.
+   (Transaction).
+6. **Order on stderr** (toolkit §3.2 item 5; ruling S2): all warnings first,
+   before any other output of the call; then, once, the header
+   `  Use a private channel next time:` (two spaces), then one line per warned
+   KIND at 8 spaces, sorted, deduplicated:
+   - mt1 kinds, on decode|verify|inspect|repair: `mt <verb> --in FILE   (or mt <verb> < FILE)`;
+   - mt1 kinds, on `encode` or with no verb: `mt decode --in FILE   (or mt decode < FILE)`;
+   - Transaction kind, on any verb or none: `mt encode --in FILE   (or mt encode < FILE)`;
+
+   (three spaces before `(or`; every line runs as printed with FILE replaced);
+   then a blank line and
+   `mnemonic_io_lib::remedy::history_purge_block(&purge_surface(argv))` exactly
+   as returned (unindented, mt's existing layout), then one blank line; then
+   everything the call prints otherwise (clap's error, the verb's warnings,
+   report and refusals). **Remedy line, last of all (ruling S5)**, printed only
+   when the reader refused (2) a call that had a warned positional followed by
+   further positionals: `if these are groups of one string, quote them as one
+   argument: mt <verb> '<group> <group> …'` (`<verb>` the typed mt1 verb). The
+   warnings are printed after clap's parse is known (to choose the ending) and
+   before anything else is written.
 7. **`--quiet` and `--json` do not suppress it** (help text today: "Warnings
    and refusals are never suppressed"). It is stderr only.
 8. **Nothing is echoed**: no warning, block, clap error or verb message prints
    16 or more consecutive characters of a warned token (each row asserts it).
+   A dense path value a message must show reads `the --in value (argument N, L
+   characters)` (the built form of mt's `shown_path`).
+9. **`--allow-argv-secret` (ruling S3)** stays accepted on all five verbs and
+   changes nothing: no behaviour, no silencing of the warning.
 
 ## 4. Holder-visible texts
 
-Decided: the warning line and its three endings (§3 item 5); the purge block
-(unchanged shared text, surface from `purge_surface`); the channel header
-`  Use a private channel next time:` (toolkit §3.2 item 5, exactly, two
-spaces). Open: the mt channel lines (S2), the Transaction-to-encode ending
-(S1), the `--allow-argv-secret` help and the two-source warning (S3), the
-remedy line's verb (S5).
+All decided: the warning line and its endings (§3 item 5); the channel header
+and the three channel lines (§3 item 6); the purge block (unchanged shared
+text, surface from `purge_surface`); the §10.10 encode refusal (§3 item 3);
+the remedy line (§3 item 6); the `--allow-argv-secret` help, exactly (ruling S3), on decode/verify/inspect (`cli.rs:108-123`), encode (`:291-306`) and
+repair (`:392-396`):
+
+    Accepted for compatibility; it changes nothing. A transaction, PSBT or mt1 string given as an argument is used as given, with a warning (§8.2f).
 
 Removed texts: the §8.2f refusal (`validate.rs:953-995`: "<what> was passed as
 a command-line argument (N characters)", its body and "Then re-run:  mt
-<verb> < file").
+<verb> < file"), and the two-source warning ("--allow-argv-secret admitted N
+bytes on argv, and --in was given too. mt read <path>.", its body).
+
 
 ## 5. RED rows
 
@@ -136,34 +200,44 @@ New file `crates/mt-cli/tests/argv_accept_warn.rs` (test binary
 444; elided set: 87 then five of 76). Node verbs run `--offline`; `repair`'s
 stdout is a pipe. "Today" is c74ace5's output from the probe (rc, then
 stderr's first line). Every row also asserts stdout's line count and
-"echoes nothing" (§3 item 8).
+"echoes nothing" (§3 item 8); every GREEN row that warns also asserts the
+channel header, its line(s) (§3 item 6; the per-row lines named below), the
+blank line and the purge block (surface per `purge_surface`), in that order
+after the warnings. The "today" column of the three NEW rows and of
+aw_08/09/10/14/15/17 was re-run on origin/main 915b917 by
+fold-fix-mt-argv-b-1130 (`design/FIX_mt_argv_1130/red-probe.sh`, log
+`/scratch/cache/fold-mt-argv-b.red.log`) and agrees.
 
 | row (test fn) | command (`mt …`) | today (c74ace5) | GREEN |
 |---|---|---|---|
-| `mt_argv_aw_01_encode_positional_hex_used_and_warned` | `encode --offline --input-value 0:50 <hex>` | rc 8, 0 lines; `mt encode: REFUSED — §8.2f, a transaction was passed as a command-line argument (444 characters)` | rc 0, 6 lines, stdout byte-identical to `encode --offline --input-value 0:50 --in FILE`; stderr line 1 the warning, N=5, L=444, ending per S1 |
+| `mt_argv_aw_01_encode_positional_hex_used_and_warned` | `encode --offline --input-value 0:50 <hex>` | rc 8, 0 lines; `mt encode: REFUSED — §8.2f, a transaction was passed as a command-line argument (444 characters)` | rc 0, 6 lines, stdout byte-identical to `encode --offline --input-value 0:50 --in FILE`; warning N=5, L=444, "It was taken as transaction or PSBT input."; channel line `mt encode --in FILE   (or mt encode < FILE)` |
 | `mt_argv_aw_02_decode_positional_set_used_and_warned` | `decode --offline <s1> … <s6>` | rc 8, 0 lines; `mt decode: REFUSED — §8.2f, an mt1 set was passed as a command-line argument (87 characters)` | rc 0, 1 line (the hex); six warnings N=3..8, L=87, "It was taken as mt1 input." |
 | `mt_argv_aw_03_verify_positional_set_used_and_warned` | `verify <s1> … <s6>` | rc 8; `mt verify: REFUSED — §8.2f, an mt1 set …(87 characters)` | rc 0; six warnings N=2..7; then `mt verify: OK — 6 chunks, set 0x2dcf2, transaction re-derives.` |
 | `mt_argv_aw_04_inspect_positional_set_used_and_warned` | `inspect --offline <s1> … <s6>` | rc 8; `mt inspect: REFUSED — §8.2f, …(87 characters)` | rc 0, 11 report lines; six warnings N=3..8 |
 | `mt_argv_aw_05_repair_positional_set_used_and_warned` | `repair <s1> … <s6>` | rc 8; `mt repair: REFUSED — §8.2f, …(87 characters)` | rc 0, 6 lines (the set); six warnings N=2..7; then `mt repair: no correction applied — …` |
 | `mt_argv_aw_06_decode_elided_set_used_and_warned` | `decode --offline <e1> … <e6>` | rc 8; `mt decode: REFUSED — §8.2f, an mt1 set …(87 characters)` | rc 0, 1 line; six warnings (L=87, then 76 x5), "It was taken as mt1 input." |
-| `mt_argv_aw_07_encode_psbt_shape_used_and_warned` | `encode --offline --input-value 0:50 cHNidP8BAHECAAAAAQ` + 80 `A` | rc 8; `mt encode: REFUSED — §8.2f, a transaction … (98 characters)` | rc 2; warning N=5, L=98 (ending per S1); then `mt encode: REFUSED — §8.2e, input carries the PSBT magic but does not parse` |
-| `mt_argv_aw_08_decode_positional_hex_used_and_warned` | `decode --offline <hex>` | rc 8; `mt decode: REFUSED — §8.2f, a transaction … (444 characters)` | rc 2; warning N=3, L=444 (ending per S1); then `mt decode: REFUSED — §1.1e, this input is not an mt1 set (1 line(s), none of them mt1)` |
-| `mt_argv_aw_09_encode_positional_mt1_used_and_warned` | `encode --offline --input-value 0:50 <s1>` | rc 8; `mt encode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 2; warning N=5, L=87 (ending per S1); then ``mt encode: REFUSED — §8.2e, input is 1 `mt1` string — that is mt encode's OUTPUT, not its input`` |
-| `mt_argv_aw_10_no_verb_warns_not_taken` | `<s1>` (no verb) | rc 8; `mt encode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 64; warning N=1, L=87, "It was not taken as mt1 input; the channel below names what reads it."; purge surface `mt`; then clap's missing-subcommand help |
+| `mt_argv_aw_07_encode_psbt_shape_used_and_warned` | `encode --offline --input-value 0:50 cHNidP8BAHECAAAAAQ` + 80 `A` | rc 8; `mt encode: REFUSED — §8.2f, a transaction … (98 characters)` | rc 2; warning N=5, L=98, "It was taken as transaction or PSBT input."; the encode channel line; then `mt encode: REFUSED — §8.2e, input carries the PSBT magic but does not parse` |
+| `mt_argv_aw_08_decode_positional_hex_used_and_warned` | `decode --offline <hex>` | rc 8; `mt decode: REFUSED — §8.2f, a transaction … (444 characters)` | rc 2; warning N=3, L=444, "It was taken as mt1 input."; channel line `mt encode --in FILE   (or mt encode < FILE)`; then `mt decode: REFUSED — §1.1e, this input is not an mt1 set (1 line(s), none of them mt1)` |
+| `mt_argv_aw_09_encode_positional_mt1_used_and_warned` | `encode --offline --input-value 0:50 <s1>` | rc 8; `mt encode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 2; warning N=5, L=87, "It was taken as transaction or PSBT input."; channel line `mt decode --in FILE   (or mt decode < FILE)`; then ``mt encode: REFUSED — §8.2e, input is 1 `mt1` string — that is mt encode's OUTPUT, not its input`` |
+| `mt_argv_aw_10_no_verb_warns_not_taken` | `<s1>` (no verb) | rc 8; `mt encode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 64; warning N=1, L=87, "It was not taken as mt1 input; the channel below names what reads it."; channel line `mt decode --in FILE   (or mt decode < FILE)`; purge surface `mt`; then clap's missing-subcommand help (`The mt CLI — …`) |
 | `mt_argv_aw_11_label_value_used_and_warned` | `encode --offline --input-value 0:50 --in FILE --to-label <s1>` | rc 8; `mt encode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 0, 6 lines; warning N=8, L=87, "It was not taken as mt1 input; …"; the legend names the label by position |
 | `mt_argv_aw_12_in_value_used_and_warned` | `decode --offline --in <s1>` | rc 8; `mt decode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 32; warning N=4, L=87, "not taken" ending; then `cannot read the --in value (argument 4, 87 characters)` with no value printed |
-| `mt_argv_aw_13_override_still_reads_and_now_warns` | `decode --offline --allow-argv-secret <s1> … <s6>` | rc 0, 1 line, no warning | per S3 |
-| `mt_argv_aw_14_unquoted_groups_warn_and_name_the_remedy` | `repair mt1p 9h8j qq9q qqqq` | rc 64; `error: unexpected argument 3 (4 characters) found` | per S4 and S5 |
-| `mt_argv_aw_15_short_mt1_prefix_positional` | `decode --offline mt1abc` | rc 64; `error: argument 3 (6 characters) is not a value mt accepts for '[-]'` | per S4 |
+| `mt_argv_aw_13_override_is_accepted_and_changes_nothing` | `decode --offline --allow-argv-secret <s1> … <s6>` | rc 0, 1 line, no warning | rc 0, same stdout; six warnings N=4..9, "It was taken as mt1 input." (the override does not silence them) |
+| `mt_argv_aw_14_unquoted_groups_warn_and_name_the_remedy` | `repair mt1p 9h8j qq9q qqqq` | rc 64; `error: unexpected argument 3 (4 characters) found` | rc 2; one warning N=2, L=4, taken as mt1 input (the other three are lines of the set, unwarned); channel line `mt repair --in FILE   (or mt repair < FILE)`; then `mt repair: REFUSED — §3b, the full string is only 4 characters`; last line `if these are groups of one string, quote them as one argument: mt repair '<group> <group> …'` |
+| `mt_argv_aw_15_short_mt1_prefix_positional` | `decode --offline mt1abc` | rc 64; `error: argument 3 (6 characters) is not a value mt accepts for '[-]'` | rc 2; warning N=3, L=6, "It was taken as mt1 input."; then `mt decode: REFUSED — §3b, the full string is only 6 characters` |
 | `mt_argv_aw_16_stdin_and_in_lines_never_warn` (guard) | `decode --offline - < FILE`; `decode --offline --in FILE` | rc 0, 1 line, no warning (both) | unchanged: PASS today and GREEN |
-| `mt_argv_aw_17_in_beats_argv_material_and_warns` | `decode --offline --in FILE <s1>` | rc 8; `mt decode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 0, 1 line; warning N=5, L=87; the two-source warning per S3 |
+| `mt_argv_aw_17_in_file_and_argv_material_are_one_set` | `decode --offline --in FILE <s1>` (FILE = s2..s6) | rc 8; `mt decode: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 0, 1 line; warning N=5, L=87, taken; no two-source warning (the set is s1 plus FILE's five; a duplicated set also gives rc 0) |
+| `mt_argv_aw_23_encode_argv_with_in_is_two_inputs` (NEW) | `encode --offline --input-value 0:50 --in even.hex <hex>` | rc 8; `mt encode: REFUSED — §8.2f, a transaction was passed as a command-line argument (444 characters)` | rc 64; warning N=7, L=444, "It was not taken as a transaction or PSBT; the channel below names what reads it."; encode channel line; purge block; then `mt encode: REFUSED — §10.10, --in and argument 7 name two different inputs` |
+| `mt_argv_aw_24_encode_argv_with_dash_is_two_inputs` (NEW) | `encode --offline --input-value 0:50 - <hex>`, stdin even.hex | rc 8; same §8.2f line | rc 64; warning N=6, "not taken"; then ``mt encode: REFUSED — §10.10, `-` and argument 6 name two different inputs`` |
+| `mt_argv_aw_25_repair_in_file_and_argv_material_are_one_set` (NEW) | `repair --in FILE <s1>` (FILE = s2..s6) | rc 8; `mt repair: REFUSED — §8.2f, an mt1 set … (87 characters)` | rc 0, 6 lines (index order); warning N=4, L=87, taken |
 
 Command for the rows (builder, RED then GREEN, once to a file):
 
     cargo nextest run --locked -j 6 -p mt-cli --test argv_accept_warn --no-fail-fast
 
-Expected RED: 17 run, 1 passed (aw_16), 16 failed, each at its rc or warning
-assertion. GREEN: 17 passed.
+Expected RED: 20 run, 1 passed (aw_16), 19 failed, each at its rc or warning
+assertion. GREEN: 20 passed. (aw_18-22 are the moved rows of §6: 25 rows in
+the file, `--rows-expect 25`.)
 
 ## 6. Tests that change
 
@@ -188,6 +262,7 @@ names given, since they no longer test a refusal:
 - `crates/mt-cli/tests/tx_record.rs::a_failing_run_contributes_nothing_to_stdout` (its argv-material case now succeeds: drop that case from the failing list)
 - `crates/mt-cli/tests/arg_intake.rs::secmn_mt_u1_after_command_line_guard_purge_recipe` (rc 8 -> 64 from the UTF-8 refusal; the warning and purge block still print first)
 - `crates/mt-cli/tests/bh1119_mt_input_parsing.rs::bh1119_mt_i20_argv_classifier_refuses_long_key_base64` (becomes: warned and read, the verb's own result)
+- `crates/mt-cli/tests/refusals.rs::material_on_argv_beside_an_in_file_is_warned_about_not_dropped` (the two-source warning is deleted: `encode --allow-argv-secret <hex> --in FILE` becomes the §10.10 refusal, exit 64, text of §3 item 3; assert it, and that no `--in was given too` prints). Not in the neuter list: found by the architect's ruling S3, the builder runs the full suite once after GREEN and rewrites any other row that asserts a silent stderr under `--allow-argv-secret` (it now also warns).
 
 Also changing: `crates/mt-cli/tests/refusals.toml` drops its five `§8.2f`
 entries (lines 129-133, 269-273, 282-286, 293-297, 304-308) and
@@ -197,7 +272,11 @@ entries (lines 129-133, 269-273, 282-286, 293-297, 304-308) and
 `validate.rs` unit tests on `argv_carrier`/`admitted_form` are unchanged.
 Rows that use `--allow-argv-secret` today (17 sites in `refusals.rs`, one each
 in `arg_intake.rs`, `lib_repair.rs`, `repair.rs`) pass the neuter run; under
-S3 they may change.
+ruling S3 the flag is accepted and changes nothing, so they keep their exit
+status and stdout and now also carry the warning on stderr.
+`the_argv_override_is_documented_on_every_verb` keeps passing (the help still
+names the flag, with the §4 text). Unit tests for the copied `mt1_prefixed`
+(seven rows, from the toolkit) are added in `cli.rs`.
 
 ## 7. Spec, README, help and CHANGELOG delta
 
@@ -209,7 +288,11 @@ and fixes edit it here; the engrave port is a proposed FOLLOWUP (§12).
   with a warning"; the refusal sample (2719-2737) is replaced by the warning,
   channel block and purge block of §3; "What the refusal recognises" becomes
   "What the warning recognises"; the `--allow-argv-secret` paragraphs (2888,
-  2893) per S3; the "Accept and warn" note's "still describes mt as built"
+  2893) become "accepted for compatibility; it changes nothing" (§4); the
+  two-source text (`--in` wins, the warning naming the override) is replaced by
+  the one-set rule and the encode §10.10 refusal (§3 item 3); the S4 rule (an
+  `mt1` prefix of any length, positionals of the four mt1 verbs) and the S5
+  remedy line are added; the "Accept and warn" note's "still describes mt as built"
   sentence is dropped. Line 1213 (repair: "refused before any parse (§8.2f,
   8)") becomes "used as given with the §8.2f warning". Lines 3742 and 4031
   ("never a command-line argument (§8.2f)") become "a file or stdin; a
@@ -232,28 +315,38 @@ and fixes edit it here; the engrave port is a proposed FOLLOWUP (§12).
 - `--help`: `encode --in` (cli.rs:172-174) "Never a command-line argument:
   §8.2f refuses that, because …" becomes "A transaction given as a
   command-line argument is used with a warning (§8.2f), because …"; the
-  `--allow-argv-secret` help per S3. The top-level exit-status line is the
+  `--allow-argv-secret` help of §4 (exact text). The top-level exit-status line is the
   shared table text and is unchanged.
-- Toolkit manual: none (mt has no manual chapter, ruling O1).
+- Toolkit manual: NOT in this repo and not edited here. The earlier "none (ruling
+  O1)" was wrong: toolkit master has `docs/manual/src/40-cli-reference/47-mt.md`
+  (202bd700), L33, L40-58, L92 state the refusal. The architect's replacement
+  texts go to the toolkit lane, in the toolkit PR after mt-cli 0.3.0 (tk#233
+  carries the mt chapter): L33 `From \`--in <PATH>\` or stdin. A transaction or an mt1 string given as an argument is used as given, with a warning on stderr (below).`
+  plus the rest of the cell unchanged; L40 heading `### Bearer material on argv is used, with a warning {#mt-argv-guard}`;
+  L42-53 the transcript re-captured from mt-cli 0.3.0 (`mt verify <s1>` ... `$ echo $?` `0`);
+  L55-60 `The warning never prints the argument back; it names the private channel and prints a per-shell recipe to purge the leaked line from history. \`--allow-argv-secret\` is accepted and changes nothing.`;
+  L92 `Accepted for compatibility; it changes nothing (see [above](#mt-argv-guard))`.
+  Waived until W4: the re-captured transcript needs the unreleased mt-cli 0.3.0 build.
 
 ## 8. Build order
 
-1. Commit 1 (RED): `tests/argv_accept_warn.rs` rows aw_01-aw_17 and the
-   rewritten 18 tests of §6; run §5's command and the full suite once each to
-   a file; quote "17 run, 1 passed, 16 failed" in the message.
+1. Commit 1 (RED): `tests/argv_accept_warn.rs` rows aw_01-aw_17, aw_23-25 and
+   the rewritten tests of §6; run §5's command and the full suite once each to
+   a file; quote "20 run, 1 passed, 19 failed" in the message.
 2. Commit 2 (GREEN): `validate.rs` (`argv_intake` admits without the
    override, skips option values; `command_line_guard` replaced by a
-   function returning the warnings; `argv_material_unused_warning` per S3),
-   `cli.rs` (warnings printed per §3 item 6, help texts), refusals.toml,
+   function returning the warnings; `argv_material_unused_warning` deleted),
+   `cli.rs` (warnings printed per §3 item 6, the one-set join, the encode §10.10
+   refusal, `mt1_prefixed` with its seven rows, help texts), refusals.toml,
    check-refusal-coverage.sh, SPEC, README, CHANGELOG.
 3. Gate (§10) once to a file; counts in the GREEN commit message.
 
 ## 9. Coverage map (rule -> rows)
 
-§3.1 -> aw_01-12, aw_17, aw_18-22. §3.2 -> aw_02 (several), aw_06 (elided),
+§3.1 -> aw_01-12, aw_17, aw_18-22, aw_25. §3.2 -> aw_02 (several), aw_06 (elided),
 aw_16 (lines), aw_14/15 (S4). §3.3 option value -> aw_11, aw_12; strip ->
-aw_01-10; precedence -> aw_17. §3.4 -> aw_01 (byte-identical), aw_02-05.
-§3.5 endings -> aw_02 (taken), aw_10/11/12 (not taken), aw_01/07/08/09 (S1).
+aw_01-10; one set -> aw_17, aw_25; encode two inputs -> aw_23, aw_24; override changes nothing -> aw_13. §3.4 -> aw_01 (byte-identical), aw_02-05.
+§3.5 endings -> aw_02 (taken), aw_10/11/12 (not taken), aw_01/07/08/09 (S1), aw_23/24 (refusal before any read).
 §3.6 order -> aw_10 (before clap), aw_07 (before the verb's refusal), aw_14
 (remedy last). §3.7 -> aw_02 run again with `--quiet` (one assertion in aw_02).
 §3.8 -> every row.
@@ -261,60 +354,29 @@ aw_01-10; precedence -> aw_17. §3.4 -> aw_01 (byte-identical), aw_02-05.
 ## 10. Gate
 
 `coordinator/scripts/build-gate.sh <worktree> origin/main --rows
-'binary(argv_accept_warn)' --rows-expect 22 --no-mutation` (section
+'binary(argv_accept_warn)' --rows-expect 25 --no-mutation` (section
 `[mnemonic-transaction]`: fmt, clippy, nextest, build, shells,
 refusal-coverage, refusal-mutation, journeys; exit 3 alone is a pass). Plus
 `cargo test --locked --workspace --doc` and `bash ci/docs-only.test.sh`.
-Expected nextest total: 715 + 17 new rows; 0 failed.
+Expected nextest total: 715 + 20 new rows (the five moved rows are net 0) = 735;
+0 failed.
 
-## 11. STOP points (holder-visible, not decided by §2's sources)
+## 11. The first draft's STOP points, each closed by a ruling
 
-- **S1. The ending when mt reads the token.** The toolkit never reads a
-  transaction, so it has no "taken" sentence for one. Cases: a Transaction
-  handed to `encode` (aw_01, aw_07); a Transaction handed to an mt1 verb
-  (aw_08: it reaches the mt1 reader, which rejects it); an Mt1 handed to
-  `encode` (aw_09: encode's reader rejects it as its own output).
-  Recommended: `encode` + Transaction -> new sentence "It was taken as
-  transaction or PSBT input."; mt1 verb + any token -> "It was taken as mt1
-  input."; `encode` + Mt1 -> "It was taken as transaction or PSBT input."
-  (it was, and failed). Alternative: kind-mismatch cases take the "not taken"
-  ending although the token was read.
-- **S2. mt's channel lines** under "  Use a private channel next time:".
-  Brian: "the `-` / `--in FILE` form". Recommended, one line per warned kind,
-  8 spaces, sorted, deduplicated, `<verb>` the typed verb:
-  `mt <verb> --in FILE   (or mt <verb> < FILE)`; with no verb typed (aw_10):
-  `mt encode --in FILE   (or mt encode < FILE)` for a Transaction and
-  `mt decode --in FILE   (or mt decode < FILE)` for an mt1 kind. Open: the
-  exact strings, and whether a kind-mismatched token (aw_08, aw_09) names its
-  own kind's verb instead.
-- **S3. `--allow-argv-secret`.** It governs nothing else on mt. Options:
-  (a) still accepted, changes nothing (the toolkit's ms1 rule, §3.2 item 6),
-  help rewritten; (b) as (a) and it silences the warnings; (c) hidden, or
-  removed (64). And the two-source warning (`validate.rs:815`, "--allow-argv-secret
-  admitted N bytes on argv, and --in was given too.") needs new text when no
-  override was typed. Recommended: (a); help "Accepted for compatibility; it
-  changes nothing (a bearer string on argv is used with a warning, §8.2f)";
-  two-source headline "argument N (L characters) was not read: --in was given
-  too. mt read <--in>." with today's body minus the override.
-- **S4. "An mt1 prefix of any length" on mt.** Brian's Batch 5 lists it; the
-  engrave note says the classifier is unchanged; the toolkit applies it to
-  positionals on its four HRP-routing verbs only (item 8), and
-  `mt_cli::argv::argv_carrier` is exported to the toolkit, so widening it
-  changes the toolkit too. Open: does mt warn (and read) a short positional
-  `mt1…`/`mtl…`/`mti…` (aw_15, aw_14's `mt1p`), on which verbs, positionals
-  only? Recommended: yes, positionals only, on decode/verify/inspect/repair,
-  by a rule in `cli.rs` that leaves `argv_carrier` as exported.
-- **S5. Unquoted continuation groups** (`mt repair mt1p 9h8j qq9q qqqq`).
-  Open: are later unclassified positionals (a) read as further lines of the
-  same set (the toolkit's repair, Batch 5b (2)), giving the reader's parse
-  error (2), or (b) left to clap's redacted error (64)? And the remedy line:
-  mirror "if these are groups of one string, quote them as one argument: mt
-  <verb> '<group> <group> …'" with the typed mt1 verb (`mt repair` when the
-  verb reads no mt1)? Recommended: (a), with that text, printed once, last.
-- **S6. The no-verb call** (aw_10). After the token is stripped clap prints
-  its missing-subcommand help (64). Open: confirm 64 with the help, rather
-  than routing a lone mt1 argument to a verb. Recommended: 64, as decided
-  for clap errors (§3 item 5).
+All six are ruled by the architect (`coordinator/agent-reports/architect-argv-batch5-1130.md`
+section A); no point is open. None needs Brian.
+
+| point | closed by | where it is now |
+|---|---|---|
+| S1 the ending when mt reads the token | ruling S1 (the ending names the reader; encode gets the NEW "It was taken as transaction or PSBT input.") | §3 item 5; rows aw_01, 07, 08, 09 |
+| S2 mt's channel lines | ruling S2 (three lines, verb-keyed, kind-mismatch names the reader's kind line as in §3 item 6) | §3 item 6; rows aw_01, 08, 09, 10, 14 |
+| S3 `--allow-argv-secret`, its help, the two-source warning | ruling S3 (accepted, changes nothing; exact help; two-source warning DELETED; one set on the mt1 verbs; §10.10 refusal on encode) | §3 items 3 and 9, §4; rows aw_13, 17, 23, 24, 25 |
+| S4 "an mt1 prefix of any length" | ruling S4 (`mt1_prefixed` copied into cli.rs; positionals of decode/verify/inspect/repair only; `argv_carrier` unchanged) | §3 item 2; rows aw_14, 15 |
+| S5 unquoted continuation groups, remedy verb | ruling S5 (once any positional is warned every positional except bare `-` is a line of the set; remedy line with `mt <verb>`, last) | §3 items 3 and 6; row aw_14 |
+| S6 the no-verb call | ruling S6 (64 with clap's missing-subcommand help after the warning; no routing) | §3 item 4; row aw_10 |
+
+Library exports are unchanged (`argv_carrier`, `admitted_form`,
+`dense_value`, `repair::run`; tk#239 pins them).
 
 ## 12. FOLLOWUPS (listed in the author's report, not appended here)
 
