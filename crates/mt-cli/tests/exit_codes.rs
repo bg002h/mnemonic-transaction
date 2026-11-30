@@ -505,7 +505,10 @@ fn bearer_material_on_argv_gets_the_verbs_normal_exit() {
         let (want, _, _) = run(&[verb, "--in", path], "");
         assert_eq!(code, want, "{verb}: {err}");
         assert_ne!(code, Some(REFUSED), "{verb}: {err}");
-        assert!(err.starts_with("warning: argument 2 (87 characters)"), "{verb}: {err}");
+        assert!(
+            err.starts_with("warning: argument 2 (87 characters)"),
+            "{verb}: {err}"
+        );
     }
 }
 

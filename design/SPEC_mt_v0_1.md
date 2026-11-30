@@ -1209,8 +1209,8 @@ overturned an earlier assumption and are marked.
 
    **Input** is read exactly as `verify` reads it: standard input by default,
    `--in <path>`, or `-`; split, stripped, transliterated and de-elided by
-   §1.1e's rules. Bearer material on the command line is refused before any
-   parse (§8.2f, 8), and the refusal names `mt repair`.
+   §1.1e's rules. Bearer material on the command line is used with a warning
+   before any parse (§8.2f), and the warning names `mt repair`.
 
    **stdout is the corrected strings and nothing else**: one string per chunk
    present, in chunk order, one line each. The default layout is canonical —
@@ -1266,7 +1266,7 @@ overturned an earlier assumption and are marked.
 
    | row | input | exit | stdout |
    | --- | --- | --- | --- |
-   | R0 | (before reading) argv material, the same file as input and output, a world-readable stdout file | 8 | nothing |
+   | R0 | (before reading) the same file as input and output, a world-readable stdout file | 8 | nothing |
    | R0 | (before reading) a `--separator` that is not whitespace, or holds a newline | 64 | nothing |
    | R1 | complete set, content id re-derives, at least one correction or a damaged duplicate discarded | 16 | every string |
    | R2 | complete set, re-derives, nothing corrected | 0 | every string |
@@ -1387,7 +1387,7 @@ overturned an earlier assumption and are marked.
      still leads stderr, because the note is never first. The note never
      changes the exit status, and a failed write of the note adds nothing.
    - `mt`'s argv classifier (§8.2f) is exported unchanged, as
-     `mt_cli::argv::argv_carrier`, so `mnemonic` refuses on the same tokens.
+     `mt_cli::argv::argv_carrier`, so `mnemonic` warns on the same tokens.
      `mnemonic` is stricter on two shapes and laxer on one, by design; the
      toolkit spec lists them.
    - `mr repair` is not part of this move: `mr1` is out of that cycle
@@ -2708,32 +2708,57 @@ exactly as permanent, as a machine-engraved one.
    **`mt` never refuses the bytes — it refuses to pretend it checked something
    it did not.** This supersedes the earlier PSBT-only input ruling.
 
-2f. **A PSBT or transaction passed as a COMMAND-LINE ARGUMENT** → **refuse**,
-   and tell the operator how to clean up. Operator ruling 2026-08-23.
+2f. **A PSBT, transaction or `mt1` string passed as a COMMAND-LINE ARGUMENT**
+   → **use it as given, with a WARNING** that names the private channel and the
+   history-purge recipe. Operator ruling 2026-08-23 refused it (exit 8);
+   changed by Brian's ruling 2026-11-29 (Batch 5/5b;
+   `design/FIX_mt_argv_1130.md`), which moves it to accept and warn.
 
    **A finalized transaction is a BEARER artifact** — anyone holding it can
    broadcast it, exactly like the plate it becomes. As an argument it lands in
    the shell's history file in plaintext and in `ps` output for every user on
-   the machine. `mt` reads from a **file or stdin** only.
+   the machine. `mt` prefers a **file or stdin**; an argument works, once,
+   with this warning on stderr, before anything else the call prints:
 
-       mt encode: refusing a transaction passed as a command-line argument.
+       warning: argument 2 (444 characters) looks like a bearer string (a
+       signed transaction, a PSBT or an mt1 string); it is now in your shell
+       history. It was taken as transaction or PSBT input.
+         Use a private channel next time:
+               mt encode --in FILE   (or mt encode < FILE)
 
-         It is now in your shell history and was visible in `ps` while this
-         ran. A finalized transaction is BEARER: anyone who reads it can
-         broadcast it.
-
-         Get it out of your shell history. Run the recipe for YOUR shell,
-         below, and run it in the SHELL THAT LEAKED IT.
-
-         Then re-run:  mt <verb> < file
-
-         TO PURGE WHAT ALREADY LEAKED -- match on the COMMAND, never on the
-         secret ...
+       TO PURGE WHAT ALREADY LEAKED -- match on the COMMAND, never on the
+       secret ...
              zsh:    fc -W; sed -i '/\bmt encode\b/d' "$HISTFILE"; \
                      h=$HISTSIZE; HISTSIZE=0; HISTSIZE=$h; fc -R
              bash:   history -w; sed -i '/\bmt encode\b/d' "$HISTFILE"; \
                      history -c; history -r
              fish:   history clear-session
+
+   The warning names the argument by position and length and **never prints
+   it**. The ending is "It was taken as transaction or PSBT input." (encode)
+   or "It was taken as mt1 input." when the call read the argument, and "It
+   was not taken as …; the channel below names what reads it." when it did
+   not (an option's value, a clap error, a call with no verb, a refusal
+   before any read). One warning per argument, in argument order; then one
+   channel header and one channel line per kind; then the purge block once.
+   A message that names the same value later (a `cannot read the --in value`
+   refusal, a parser error) prints without a second purge block.
+
+   **Use.** The classified tokens are removed from argv before the argument
+   parser and handed to the verb as `--in` content; a classified token that is
+   the value of an option the verb defines stays that option's value (and is
+   warned about, not taken). On `decode`, `verify`, `inspect` and `repair`
+   the arguments and any `--in` file are ONE set: once any positional is
+   warned, every positional except a bare `-` is a line of the set, and a
+   reader refusal (2) after an unwarned later positional adds `if these are
+   groups of one string, quote them as one argument: mt <verb> '<group>
+   <group> …'`. A positional beginning `mt1`, `mtl` or `mti` (any length,
+   the reader's confusables allowed) is warned about and read on those four
+   verbs. `encode` reads one transaction: argument material beside `--in` or
+   `-` is the §10.10 refusal (64, before any read), `` `--in` names a file
+   and argument N (L characters) is a transaction typed on the command line,
+   and mt reads exactly one input``. Lines read from `-` or `--in` never
+   warn. `--allow-argv-secret` is accepted and changes nothing.
 
    **EVERY shell's recipe is printed, and none is detected from `$SHELL`** —
    changed 2026-08-27, P1 row 8, when the recipes moved to the shared
@@ -2752,7 +2777,7 @@ exactly as permanent, as a machine-engraved one.
    shells on a pty, in `crates/mt-cli/tests/history_purge.rs`.
 
    The recipes match on the **command**, never on the secret, and the surface
-   is `mt` plus the verb only when one was typed — §8.2f fires before clap, so
+   is `mt` plus the verb only when one was typed — §8.2f runs before clap, so
    `mt <transaction>` leaks a line with no verb in it, and a pattern fixed at
    `mt encode` would match nothing and purge nothing.
 
@@ -2766,9 +2791,9 @@ exactly as permanent, as a machine-engraved one.
    > transaction is bearer, where it costs the money. Same shape, different
    > hazard class.
 
-   **What the refusal recognises** (C2, 2026-11-28; widened 2026-11-29 by the
+   **What the warning recognises** (C2, 2026-11-28; widened 2026-11-29 by the
    L1 review's C1 and I2). The `mt1` strings a transaction becomes are bearer
-   too, so an argument is refused when it reads as a PSBT, a raw transaction,
+   too, so an argument is warned about when it reads as a PSBT, a raw transaction,
    an `mt1` string or an elided `mt1` chunk. Each argument is classified on
    its own, with the value of a `--flag=value` (or `name=value`) argument read
    on its own, after this normalisation: every whitespace character, every
@@ -2787,7 +2812,7 @@ exactly as permanent, as a machine-engraved one.
    - a **grouped** string, as `encode --group-size` prints it, quoted as one
      argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
      in any case, with the prefix's `1` misread as `l` or `i`, and several
-     strings in one argument, is refused as an `mt1` string: `mt1` followed by
+     strings in one argument, is warned about as an `mt1` string: `mt1` followed by
      at least 37 symbols, where each piece between `mt1` prefixes (its own
      edge punctuation trimmed, so `S, S` is two strings) is in the bech32
      alphabet **or the reader's confusables** `1`, `b`, `i` and `o`, at most 4
@@ -2801,13 +2826,13 @@ exactly as permanent, as a machine-engraved one.
      `mtl-…` file names and labels out (`mt1-plates-scanned-…-at-the-bank`,
      `--to-label "MTL quarterly payment …"`): their
      words are ragged, and a plate copied with a typo keeps its grouping.
-     **What is still refused:** an unbroken name of `mt1` and 37 or more
+     **What is still warned about:** an unbroken name of `mt1` and 37 or more
      letters and digits with at most 4 of `1`, `b`, `i`, `o` and no `.`
      (`mt1strings2026augusttwentythirdcopyatthebank`). It is
      indistinguishable from a string with a typo, and the refusal is the
      safe reading; rename the file;
    - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
-     `mt1`, is refused when its normalised form is **at least 37 symbols, all
+     `mt1`, is warned about when its normalised form is **at least 37 symbols, all
      in the bech32 alphabet, and not all hexadecimal**, and the argument is
      **laid out as `mt` prints a chunk or an operator copies one**: each line
      unbroken, or split into groups of one length with the last no longer.
@@ -2815,7 +2840,7 @@ exactly as permanent, as a machine-engraved one.
      chunk but a set's last is at least 50 symbols elided (§3b's balanced
      split gives it 21 or more payload bytes); a last chunk under 37 symbols
      holds at most 12 bytes, which is not a transaction on its own, and any
-     other chunk on the same command line still refuses it. This arm takes no
+     other chunk on the same command line still warns about it. This arm takes no
      confusables, since with no prefix to anchor it that would refuse prose.
      The alphabet excludes `1`, `b`, `i`, `o` and every character a path or
      number is made of, so a filename, an `INDEX:AMOUNT`, a txid (all hex:
@@ -2885,15 +2910,15 @@ exactly as permanent, as a machine-engraved one.
    verb) is kept, and its reason (`invalid digit found in string`) is kept
    for a value under 16 characters. `--help`, `--version` and errors that
    carry no value (a missing required argument) print as the parser prints
-   them. `--allow-argv-secret` cannot admit what is not
-   classified, so the operator re-runs with the material in a file.
+   them. What the classifier does not name is not taken, so the operator
+   re-runs with the material in a file.
 
-   The guard runs on raw argv **before** the argument parser, and the refusal
-   (exit 8) names the verb, prints the length only, and carries the purge
-   recipe. `--allow-argv-secret` admits exactly the arguments this refuses,
-   grouped and elided ones included, and hands them to the verb as `--in`
+   The intake runs on raw argv **before** the argument parser, and the
+   warning prints the length only. Taken tokens go to the verb as `--in`
    content (a dash or edge punctuation read as the space it stands for, a
-   format character dropped), never back to the parser.
+   format character dropped), never back to the parser. The old
+   `--in was given too` two-source warning is gone: with `--in` and argument
+   material, the readers take one set and `encode` refuses (above).
 
 2g. **The source file is readable by anyone but its owner** → **warn loudly.**
    Operator ruling 2026-08-23. `mt` checks `mode & 0o077 == 0` — no group bits,
@@ -3739,7 +3764,7 @@ signed PSBT.
     | | |
     | --- | --- |
     | verbs | **`encode`**, `decode`, `verify`, `inspect` — matching `md` and `mk` — and `repair` (decision 1f, operator ruling 2026-11-28) |
-    | **input** | a finalized PSBT (preferred) **or a raw signed transaction** (§8.2e) — from a **file or stdin**, never a command-line argument (§8.2f) |
+    | **input** | a finalized PSBT (preferred) **or a raw signed transaction** (§8.2e) — from a **file or stdin**; a command-line argument is used with a warning (§8.2f) |
     | `mt encode` output | the **codex32 string on stdout**, lowercase, ungrouped — hand engraving |
     | stderr | every warning and refusal a human must see (§3b) |
 
@@ -3953,7 +3978,7 @@ signed PSBT.
        > **`-stdin` is not optional, and the reason is §8.2f.** Arguments go on
        > **stdin, one per line**, never on the command line: a `bitcoin-cli
        > gettxout <txid> 0 false` invocation puts the txid in `ps` for every
-       > user on the machine. That is the same leak §8.2f refuses for
+       > user on the machine. That is the same leak §8.2f warns about for
        > transactions — smaller, since a txid is not a bearer instrument, but
        > free to avoid. `bitcoin-cli`'s own help calls `-stdin` *"recommended
        > for sensitive information"*.
@@ -4028,7 +4053,7 @@ signed PSBT.
 
     | flag | takes | serves |
     | --- | --- | --- |
-    | `--in <path>` | a path; **stdin** when absent | the PSBT or raw transaction (§8.2e). Never a command-line argument (§8.2f) |
+    | `--in <path>` | a path; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10) |
     | `--from <id>` | wallet id or fingerprint | §5's `FROM` field |
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |

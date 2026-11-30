@@ -269,7 +269,11 @@ fn mt_argv_aw_05_repair_positional_set_used_and_warned() {
     let w: Vec<String> = (2..=7).map(|n| warning(n, 87, E_MT1_TAKEN)).collect();
     let h = head(&w, &[&ch_mt1("repair")], "mt repair");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
-    assert!(r.err.contains("mt repair: no correction applied — "), "{}", r.err);
+    assert!(
+        r.err.contains("mt repair: no correction applied — "),
+        "{}",
+        r.err
+    );
     for s in &fx.s {
         assert_no_echo(s, &r.err, "aw_05");
     }
@@ -283,14 +287,13 @@ fn mt_argv_aw_06_decode_elided_set_used_and_warned() {
     let r = fx.run(&args);
     assert_eq!(r.rc, OK, "{}", r.err);
     assert_eq!(lines(&r.out), 1);
-    let w: Vec<String> = fx
-        .e
-        .iter()
-        .enumerate()
-        .map(|(i, s)| warning(3 + i, s.chars().count(), E_MT1_TAKEN))
-        .collect();
-    assert_eq!(w[0].contains("(87 characters)"), true);
-    assert_eq!(w[1].contains("(76 characters)"), true);
+    let w: Vec<String> =
+        fx.e.iter()
+            .enumerate()
+            .map(|(i, s)| warning(3 + i, s.chars().count(), E_MT1_TAKEN))
+            .collect();
+    assert!(w[0].contains("(87 characters)"));
+    assert!(w[1].contains("(76 characters)"));
     let h = head(&w, &[&ch_mt1("decode")], "mt decode");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     for s in &fx.e {
@@ -386,7 +389,11 @@ fn mt_argv_aw_11_label_value_used_and_warned() {
     ]);
     assert_eq!(r.rc, OK, "{}", r.err);
     assert_eq!(lines(&r.out), 6);
-    let h = head(&[warning(8, 87, E_MT1_NOT)], &[&ch_mt1("decode")], "mt encode");
+    let h = head(
+        &[warning(8, 87, E_MT1_NOT)],
+        &[&ch_mt1("decode")],
+        "mt encode",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err.contains("argument 8"),
@@ -401,7 +408,11 @@ fn mt_argv_aw_12_in_value_used_and_warned() {
     let fx = Fx::new();
     let r = fx.run(&["decode", "--offline", "--in", &fx.s[0]]);
     assert_eq!(r.rc, IO, "{}", r.err);
-    let h = head(&[warning(4, 87, E_MT1_NOT)], &[&ch_mt1("decode")], "mt decode");
+    let h = head(
+        &[warning(4, 87, E_MT1_NOT)],
+        &[&ch_mt1("decode")],
+        "mt decode",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err
@@ -437,7 +448,11 @@ fn mt_argv_aw_14_unquoted_groups_warn_and_name_the_remedy() {
     let r = fx.run(&["repair", "mt1p", "9h8j", "qq9q", "qqqq"]);
     assert_eq!(r.rc, INVALID, "{}", r.err);
     assert_eq!(lines(&r.out), 0);
-    let h = head(&[warning(2, 4, E_MT1_TAKEN)], &[&ch_mt1("repair")], "mt repair");
+    let h = head(
+        &[warning(2, 4, E_MT1_TAKEN)],
+        &[&ch_mt1("repair")],
+        "mt repair",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err
@@ -458,7 +473,11 @@ fn mt_argv_aw_15_short_mt1_prefix_positional() {
     let fx = Fx::new();
     let r = fx.run(&["decode", "--offline", "mt1abc"]);
     assert_eq!(r.rc, INVALID, "{}", r.err);
-    let h = head(&[warning(3, 6, E_MT1_TAKEN)], &[&ch_mt1("decode")], "mt decode");
+    let h = head(
+        &[warning(3, 6, E_MT1_TAKEN)],
+        &[&ch_mt1("decode")],
+        "mt decode",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err
@@ -488,7 +507,11 @@ fn mt_argv_aw_17_in_file_and_argv_material_are_one_set() {
     let r = fx.run(&["decode", "--offline", "--in", "even.rest", &fx.s[0]]);
     assert_eq!(r.rc, OK, "{}", r.err);
     assert_eq!(lines(&r.out), 1);
-    let h = head(&[warning(5, 87, E_MT1_TAKEN)], &[&ch_mt1("decode")], "mt decode");
+    let h = head(
+        &[warning(5, 87, E_MT1_TAKEN)],
+        &[&ch_mt1("decode")],
+        "mt decode",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(!r.err.contains("--in was given too"), "{}", r.err);
     assert_no_echo(&fx.s[0], &r.err, "aw_17");
@@ -529,7 +552,7 @@ fn mt_argv_aw_18_transaction_on_argv_is_used_and_warned() {
     assert_eq!(r.rc, control.rc, "{}", r.err);
     assert_ne!(r.rc, REFUSED, "{}", r.err);
     assert_eq!(r.out, control.out);
-    let h = head(&[warning(5, 444, E_TX_NOT)], &[CH_TX], "mt encode");
+    let h = head(&[warning(6, 444, E_TX_NOT)], &[CH_TX], "mt encode");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(r.err.contains("shell history"), "{}", r.err);
     assert_no_echo(&fx.hex, &r.err, "aw_18");
@@ -543,7 +566,11 @@ fn mt_argv_aw_19_a_real_mt1_string_on_argv_still_warns() {
     let control = fx.run(&["verify", "--in", "one.mt1"]);
     assert_eq!(r.rc, control.rc, "{}", r.err);
     assert_ne!(r.rc, REFUSED, "{}", r.err);
-    let h = head(&[warning(2, 87, E_MT1_TAKEN)], &[&ch_mt1("verify")], "mt verify");
+    let h = head(
+        &[warning(2, 87, E_MT1_TAKEN)],
+        &[&ch_mt1("verify")],
+        "mt verify",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(!r.err.contains("§8.2f"), "{}", r.err);
 }
@@ -580,7 +607,11 @@ fn mt_argv_aw_20_no_spelling_of_a_bearer_argument_reaches_stderr() {
                     "{where_}: the bearer material reached stderr\n{}",
                     r.err
                 );
-                assert_ne!(r.rc, REFUSED, "{where_}: no §8.2f refusal remains\n{}", r.err);
+                assert_ne!(
+                    r.rc, REFUSED,
+                    "{where_}: no §8.2f refusal remains\n{}",
+                    r.err
+                );
             }
         }
     }
@@ -608,7 +639,10 @@ fn mt_argv_aw_21_grouped_and_elided_mt1_on_argv_warns_and_never_echoes() {
         ("grouped 4, space", vec![grouped(&full, 4, " ")]),
         ("grouped 5, tab", vec![grouped(&full, 5, "\t")]),
         ("grouped 4, dash", vec![grouped(&full, 4, "-")]),
-        ("grouped, UPPERCASE", vec![grouped(&full, 4, " ").to_uppercase()]),
+        (
+            "grouped, UPPERCASE",
+            vec![grouped(&full, 4, " ").to_uppercase()],
+        ),
         (
             "grouped, `1` read as `l`",
             vec![grouped(&full.replacen("mt1", "mtl", 1), 4, " ")],
@@ -620,8 +654,14 @@ fn mt_argv_aw_21_grouped_and_elided_mt1_on_argv_warns_and_never_echoes() {
             vec![grouped(&elided, 6, " ").to_uppercase()],
         ),
         ("the whole set, one token", vec![all.join(" ")]),
-        ("--in <grouped>", vec!["--in".into(), grouped(&full, 4, " ")]),
-        ("--in=<grouped>", vec![format!("--in={}", grouped(&full, 4, " "))]),
+        (
+            "--in <grouped>",
+            vec!["--in".into(), grouped(&full, 4, " ")],
+        ),
+        (
+            "--in=<grouped>",
+            vec![format!("--in={}", grouped(&full, 4, " "))],
+        ),
     ];
     let mut rows = 0;
     for verb in ["encode", "decode", "verify", "inspect", "repair"] {
@@ -657,7 +697,10 @@ fn mt_argv_aw_21_grouped_and_elided_mt1_on_argv_warns_and_never_echoes() {
 #[test]
 fn mt_argv_aw_22_reader_spellings_on_argv_warn_and_never_echo() {
     let mut rows = 0;
-    for sp in argv_spellings::bearer().into_iter().filter(|s| s.classified) {
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| s.classified)
+    {
         for verb in ["encode", "decode", "verify", "inspect", "repair"] {
             for allow in [false, true] {
                 rows += 1;
@@ -704,7 +747,7 @@ fn mt_argv_aw_23_encode_argv_with_in_is_two_inputs() {
         "even.hex",
         &fx.hex,
     ]);
-    assert_eq!(r.rc, USAGE, "{}", r.err);
+    assert_eq!(Some(r.rc), Some(USAGE), "{}", r.err);
     assert_eq!(lines(&r.out), 0);
     let h = head(&[warning(7, 444, E_TX_NOT)], &[CH_TX], "mt encode");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
@@ -737,7 +780,7 @@ fn mt_argv_aw_24_encode_argv_with_dash_is_two_inputs() {
         &["encode", "--offline", "--input-value", "0:50", "-", &fx.hex],
         &fx.hex,
     );
-    assert_eq!(r.rc, USAGE, "{}", r.err);
+    assert_eq!(Some(r.rc), Some(USAGE), "{}", r.err);
     assert_eq!(lines(&r.out), 0);
     let h = head(&[warning(6, 444, E_TX_NOT)], &[CH_TX], "mt encode");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
@@ -771,7 +814,11 @@ fn mt_argv_aw_25_repair_in_file_and_argv_material_are_one_set() {
     assert_eq!(lines(&r.out), 6);
     let want: Vec<&str> = fx.s.iter().map(String::as_str).collect();
     assert_eq!(r.out.lines().collect::<Vec<_>>(), want, "index order");
-    let h = head(&[warning(4, 87, E_MT1_TAKEN)], &[&ch_mt1("repair")], "mt repair");
+    let h = head(
+        &[warning(4, 87, E_MT1_TAKEN)],
+        &[&ch_mt1("repair")],
+        "mt repair",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
 }
 
@@ -780,7 +827,11 @@ fn mt_argv_aw_26_group_size_value_warns_and_is_not_a_number() {
     let fx = Fx::new();
     let r = fx.run(&["encode", "--offline", "--group-size", &fx.s[0]]);
     assert_eq!(r.rc, USAGE, "{}", r.err);
-    let h = head(&[warning(4, 87, E_MT1_NOT)], &[&ch_mt1("decode")], "mt encode");
+    let h = head(
+        &[warning(4, 87, E_MT1_NOT)],
+        &[&ch_mt1("decode")],
+        "mt encode",
+    );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err.contains(
@@ -804,7 +855,8 @@ fn mt_argv_aw_27_five_whole_strings_get_no_quote_remedy() {
     let h = head(&w, &[&ch_mt1("decode")], "mt decode");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
-        r.err.contains("mt decode: REFUSED — §1.1, the set does not verify"),
+        r.err
+            .contains("mt decode: REFUSED — §1.1, the set does not verify"),
         "{}",
         r.err
     );

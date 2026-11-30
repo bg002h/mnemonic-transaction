@@ -48,7 +48,7 @@ after this merges, not before.
   content id, mixed sets, partial-set lengths no encoder writes, a string
   whose padding does not round-trip, or an unreadable string in a partial set
   (a refusal after a correction is 2, never 18: nothing is printed); 8 for
-  argv material, `--out` onto the input, or a world-readable stdout file
+  `--out` onto the input or a world-readable stdout file
   (judged before reading; `--allow-world-readable`); 64 for a separator mt
   cannot read back and for `--json`, `--quiet`, `--transaction`,
   `--bitcoin-cli` and `--offline`, which repair does not take. `--out FILE` is
@@ -64,6 +64,19 @@ after this merges, not before.
   `verify --bitcoin-cli`.
 
 ### Changed
+- **A bearer string on argv is used with a warning, not refused** (Brian,
+  Batch 5/5b, 2026-11-29; `design/FIX_mt_argv_1130.md`; was exit 8, §8.2f). A
+  transaction, PSBT or mt1 string given as an argument is used as given: the
+  verb's normal output and exit code, plus a stderr warning that names the
+  argument by position and length (never the value), the private channel and
+  the history-purge recipe. Decode, verify, inspect and repair treat the
+  arguments and any `--in` file as one set; `encode` refuses argv material
+  beside `--in` or `-` (§10.10, 64). A positional that begins `mt1`, `mtl` or
+  `mti` is warned about and read as mt1 input on those four verbs. Lines read
+  from `-` or `--in` never warn. `--allow-argv-secret` is kept, changes
+  nothing, and has new help text; the old "--in was given too" warning is
+  gone. Library exports (`argv_carrier`, `admitted_form`, `dense_value`,
+  `split_flag_value`, `repair::run`) are unchanged.
 - **A damaged duplicate mt discards sets 16** (Brian's ruling 2026-11-26,
   exit-code spec §2b item 2; 0 before). When a set holds a clean and a damaged
   copy of one chunk, mt keeps the clean one and tells the operator to re-cut
@@ -84,8 +97,9 @@ after this merges, not before.
   - Invalid input is 2 (1 before): garbage, an invalid or uncorrectable set,
     an ms1, a pasted txid, empty input, the §8.1/§8.2b/c/d/e, §8.3, §8.6 and
     §8.7b correctness refusals.
-  - Refused is 8 (1 before): bearer material on argv (§8.2f), a world-readable
-    stdout (§8.2h), the same file in and out (§8.2i).
+  - Refused is 8 (1 before): a world-readable stdout (§8.2h), the same file in
+    and out (§8.2i). (Bearer material on argv was 8 here; it is now accepted
+    with a warning, see Changed under [Unreleased].)
   - No is 1 (unchanged): `verify --transaction` mismatch, a node-proved spent
     input (§8.5), a value that disagrees with the chain (§6a).
   - IO is 32: an input that cannot be read (1 before), and a failed stdout or

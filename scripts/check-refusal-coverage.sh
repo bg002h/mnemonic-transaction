@@ -57,6 +57,22 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "mt_argv_aw_07_encode_psbt_shape_used_and_warned":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_08_decode_positional_hex_used_and_warned":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_09_encode_positional_mt1_used_and_warned":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_14_unquoted_groups_warn_and_name_the_remedy":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_15_short_mt1_prefix_positional":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_27_five_whole_strings_get_no_quote_remedy":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "mt_argv_aw_28_verify_transaction_value_warns_with_verify_channel":
+        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+    "material_on_argv_beside_an_in_file_is_the_two_inputs_refusal":
+        "the same guard as refusals.toml entry mt_argv_aw_23_encode_argv_with_in_is_two_inputs, through the override",
     "i22_unfinalized_psbt_remedy_names_hex_field":
         "remedy-text pin; the guard is covered by refusals.toml entry refuses_an_unfinalized_psbt",
     "i22_txid_remedy_names_hex_field":
@@ -184,8 +200,11 @@ for e in entries:
 #    that they were self-consistent. §8.2b rules FOUR checks under one number
 #    (inputs>=outputs, absurd fee, no duplicate outpoints, vin non-empty), so a
 #    spec reference may carry several entries; the TEST is the unique key.
+# REMOVED 2026-11-30: "§8.2f" (design/FIX_mt_argv_1130.md). A bearer string on
+# argv is now used with a warning, not refused, so no entry claims §8.2f; its
+# rows live in tests/argv_accept_warn.rs.
 REQUIRED = [
-    "§8.1", "§8.2b", "§8.2d", "§8.2e", "§8.2f", "§8.3",
+    "§8.1", "§8.2b", "§8.2d", "§8.2e", "§8.3",
     "§8.5", "§8.6a", "§8.6b", "§8.7b", "§8.9",
     "§6a",   # normative, and OUTSIDE §8's numbering -- see the header.
     # FOUND BY WIDENING THIS GATE TO EVERY SUITE. The seeded list came from the

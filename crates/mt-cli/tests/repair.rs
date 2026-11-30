@@ -146,7 +146,11 @@ fn repair_r0_argv_material_is_warned_naming_mt_repair() {
     let o = mt().args(["repair", &s[0]]).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert_ne!(o.status.code(), Some(REFUSED), "{err}");
-    assert!(o.stdout.is_empty(), "one chunk is no set: nothing to print");
+    assert_eq!(
+        o.stdout.iter().filter(|b| **b == b'\n').count(),
+        1,
+        "the one chunk is printed back"
+    );
     assert!(
         err.starts_with("warning: argument 2 (87 characters) looks like a bearer string"),
         "{err}"

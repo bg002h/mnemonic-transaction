@@ -385,7 +385,23 @@ fn bh1119_mt_i24_refused_before_allow_argv_secret() {
         b"--in",
         b"\xff",
     ]);
-    assert_refusal(rc, &out, &err, USAGE, &u_verdict("encode", 5), U_PHRASE);
+    // FIX_mt_argv_1130: the §8.2f warning is written first (the override changes
+    // nothing), then the U1 refusal; the refusal is judged from its own line.
+    assert!(
+        err.starts_with("warning: argument 3 ("),
+        "the warning comes first:\n{err}"
+    );
+    let at = err
+        .find(&u_verdict("encode", 5))
+        .expect("U1 refusal missing");
+    assert_refusal(
+        rc,
+        &out,
+        &err[at..],
+        USAGE,
+        &u_verdict("encode", 5),
+        U_PHRASE,
+    );
     assert!(!err.contains(&raw[..16]), "material echoed:\n{err}");
 }
 
