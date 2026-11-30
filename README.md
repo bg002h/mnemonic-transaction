@@ -105,19 +105,24 @@ Criticals in a tree where all of the above already passed.
 ## Where the design lives
 
 **Not here.** The specification and implementation plan live in
-`mnemonic-engrave/design/`, and copies under `design/` are exactly that —
-copies, listed with their source commit in `design/PROVENANCE.md` and checked
-by `check-provenance.sh`. If a `§`-reference in the code disagrees with the
-spec, the spec wins.
+`mnemonic-engrave/design/`, and the files under `design/` listed in
+`design/PROVENANCE.md` are copies of them, checked by `check-provenance.sh`.
+**The spec copy has diverged:** `design/SPEC_mt_v0_1.md` was edited here by
+later fixes (node tri-state, transaction validity guards, verdict notice,
+output writes), so it is newer than its source, and `check-provenance.sh`
+reports it `DRIFTED` (FOLLOWUPS `mt-spec-copy-diverged`). If a `§`-reference in the code disagrees with the spec, the
+spec wins.
 
 Review reports persist verbatim in `design/agent-reports/`. Each was committed
 **before** the fold answering it, so `git diff <persist>..<fold>` shows exactly
 what changed in response to what — which is the only reason those diffs mean
 anything.
 
-## What v0.1 deliberately does not do
+## What mt deliberately does not do
 
-- **No `mt qr`**, and nothing QR-shaped. Deferred.
+- **No QR images.** `mt encode --qr` does not draw a QR code: it prints the
+  `tx:` record (the final transaction as lowercase hex) that `me sysw pack`
+  takes for the SeedHammer II, which engraves it as QR plates.
 - **No script evaluation.** There is no consensus engine, so `mt` recognises
   signatures **by shape** and says so. It cannot detect a bad signature; that is
   an accepted, recorded hazard.
@@ -125,7 +130,8 @@ anything.
   a lost plate is cutting a second copy, which `mt` supports on the reading side.
 - **Releases.** `mt-cli` ships signed binaries per `mt-cli-v*` tag (the
   release workflow signs `SHA256SUMS.portable` with the constellation minisign
-  key). **`mt-codec` is not on crates.io**: it has no tag scheme, and
+  key). Linux gets both glibc archives and static musl ones
+  (`*-linux-musl.tar.gz`, for Alpine and minimal or air-gapped boxes). **`mt-codec` is not on crates.io**: it has no tag scheme, and
   `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public in
   `SPEC_mt_v0_1.md` and its vectors.
 
