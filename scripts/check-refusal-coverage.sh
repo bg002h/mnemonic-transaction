@@ -58,19 +58,19 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
     "mt_argv_aw_07_encode_psbt_shape_used_and_warned":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_08_decode_positional_hex_used_and_warned":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_09_encode_positional_mt1_used_and_warned":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_14_unquoted_groups_warn_and_name_the_remedy":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_15_short_mt1_prefix_positional":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_27_five_whole_strings_get_no_quote_remedy":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_28_verify_transaction_value_warns_with_verify_channel":
-        "asserts the verb's own existing refusal after the §8.2f warning (design/FIX_mt_argv_1130.md); adds no guard",
+        "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "material_on_argv_beside_an_in_file_is_the_two_inputs_refusal":
         "the same guard as refusals.toml entry mt_argv_aw_23_encode_argv_with_in_is_two_inputs, through the override",
     "i22_unfinalized_psbt_remedy_names_hex_field":
