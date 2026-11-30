@@ -753,7 +753,7 @@ pub struct ArgvIntake {
 /// Compute the intake from raw argv. **Runs before `command_line_guard` and
 /// before clap**, and does not parse.
 ///
-/// **Declared on all four verbs, so there is no surface to spoof.** `me` has to
+/// **Declared on all five verbs, so there is no surface to spoof.** `me` has to
 /// check WHICH surface the override was typed on, because it declares the flag
 /// on 2 of its 6 and a flag value was found impersonating a subcommand word
 /// (pre-publish review, Minor 1). Every `mt` verb reads bearer material and
@@ -780,16 +780,24 @@ pub fn argv_intake(args: &[String]) -> ArgvIntake {
             continue;
         }
         // EXACTLY the tokens the guard would have refused, by construction:
-        // one recogniser, consulted the same way, on the same normalised
-        // candidate. A second predicate here would drift, and the drift would
-        // be silent in the dangerous direction -- a token the guard refuses
-        // that this does not strip is a token clap gets to echo.
-        let material = a.trim();
-        if looks_like_a_transaction(material) {
-            admitted.push(material.to_string());
+        // one recogniser, `argv_carrier`, consulted on the same raw token. A
+        // second predicate here would drift, and the drift would be silent in
+        // the dangerous direction -- a token the guard refuses that this does
+        // not strip is a token clap gets to echo.
+        let Some(carrier) = argv_carrier(a) else {
+            kept.push(a.clone());
             continue;
+        };
+        let (flag, value) = split_flag_value(a);
+        // `--in=<material>`: the material is admitted and the FLAG stays, so
+        // clap sees exactly what `--in <material>` leaves it (a flag with no
+        // value, which it refuses without echoing anything).
+        // A `name=value` with no `--` (`in=<material>`) is no flag clap
+        // knows; the whole token goes.
+        if let Some(flag) = flag.filter(|f| f.starts_with("--")) {
+            kept.push(flag.to_string());
         }
-        kept.push(a.clone());
+        admitted.push(admitted_form(carrier, value));
     }
     ArgvIntake {
         argv: kept,
@@ -809,7 +817,7 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
         format!(
             "--allow-argv-secret admitted {n} bytes on argv, and --in was given too. \
              mt read {}.",
-            path.display()
+            shown_path("--in", path)
         ),
         "Two sources were offered for one channel, and the FILE won: it is the \
          private one, and it is the one you named explicitly. Nothing from argv \
@@ -817,6 +825,12 @@ pub fn argv_material_unused_warning(n: usize, path: &std::path::Path) -> Warning
          was visible in `ps` while this ran. Drop the argument, or drop --in.",
     )
 }
+
+/// `mt`'s verbs: the allowlist the pre-clap guards name a refusal after, and
+/// the only words a purge recipe may carry besides `mt`. ONE list for both
+/// guards, so a new verb cannot reach one and miss the other (`repair` was
+/// added 2026-11-28, `SPEC_mt_v0_1.md` decision 1f).
+pub const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
 
 /// §10.10, T22 (I24): the command line is read as text, so every argument must
 /// be valid UTF-8.
@@ -843,10 +857,10 @@ pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Ref
             Ok(s) => out.push(s),
             Err(_) => {
                 // The verb as `command_line_guard` chooses it: argv[1] if it is
-                // valid UTF-8 and one of the four verbs, otherwise `encode`.
+                // valid UTF-8 and one of the verbs, otherwise `encode`.
                 let verb = out
                     .get(1)
-                    .filter(|v| matches!(v.as_str(), "encode" | "decode" | "verify" | "inspect"))
+                    .filter(|v| VERBS.contains(&v.as_str()))
                     .cloned()
                     .unwrap_or_else(|| "encode".to_string());
                 return Err(Refusal::new(
@@ -870,15 +884,22 @@ pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Ref
     Ok(out)
 }
 
+/// The command a purge recipe matches on: `mt`, plus the verb only if one
+/// of [`VERBS`] was typed as argv[1] (see `command_line_guard`). Shared with
+/// `cli::clap_error_text`, whose recipe has to match the same history line.
+pub fn purge_surface(args: &[String]) -> String {
+    match args.get(1).filter(|a| VERBS.contains(&a.as_str())) {
+        Some(v) => format!("mt {v}"),
+        None => "mt".to_string(),
+    }
+}
+
 pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // The verb, read from argv — this guard runs BEFORE clap, so nothing has
     // parsed one yet, and a refusal that says `mt mt:` tells the operator less
     // than one that names what they typed.
-    let typed_verb = args
-        .get(1)
-        .filter(|a| matches!(a.as_str(), "encode" | "decode" | "verify" | "inspect"))
-        .cloned();
-    let verb = typed_verb.clone().unwrap_or_else(|| "encode".to_string());
+    let typed_verb = args.get(1).filter(|a| VERBS.contains(&a.as_str())).cloned();
+    let verb = typed_verb.unwrap_or_else(|| "encode".to_string());
 
     // THE PURGE SURFACE: `mt`, plus the verb ONLY IF ONE WAS TYPED.
     //
@@ -888,7 +909,7 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // history a second time -- so the pattern has to match the line that
     // actually leaked, and it must be incapable of carrying material itself.
     //
-    // The words come from a four-item ALLOWLIST, which is the whole safety
+    // The words come from a five-item ALLOWLIST (`VERBS`), which is the whole safety
     // argument: deriving them instead ("the leading token, whatever it is")
     // would put a TRUNCATED or misspelt transaction straight into the pattern.
     //
@@ -901,10 +922,7 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     // reading `mt <transaction>`: a recipe that matches nothing, reports
     // success, and purges nothing. That is the exact defect this row exists to
     // remove, reintroduced by the fix for it.
-    let purge_surface = match &typed_verb {
-        Some(v) => format!("mt {v}"),
-        None => "mt".to_string(),
-    };
+    let purge_surface = purge_surface(args);
 
     for a in args.iter().skip(1) {
         // NORMALISE BEFORE CLASSIFYING -- F-274, and the ordering is the fix.
@@ -919,18 +937,25 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
         // This is not a hypothetical spelling. Copying a string off a terminal,
         // out of a note, or from a chat window brings the whitespace with it,
         // and the operator who does that is the operator §8.2f exists for.
-        let material = a.trim();
-        if !looks_like_a_transaction(material) {
+        //
+        // C2 (2026-11-28) widened "normalise" from one outer trim to the
+        // reader's own: EVERY whitespace character and `-` removed, the value
+        // of a `--flag=value` token read on its own, and an ELIDED chunk (no
+        // `mt1`) recognised -- see `argv_carrier`. A grouped string, as
+        // `encode --group-size` prints it, and strings 2..n of an
+        // `--elide-prefix` set were both unrecognised and echoed by clap.
+        let Some(carrier) = argv_carrier(a) else {
             continue;
-        }
+        };
         // NEVER echo the argument. Printing it back into the refusal would put
         // the bearer material in a SECOND place -- the same defect the refusal
         // exists to name.
-        let what = if material.to_ascii_lowercase().starts_with("mt1") {
-            "an mt1 set"
-        } else {
-            "a transaction"
+        let what = match carrier {
+            Carrier::Mt1 => "an mt1 set",
+            Carrier::ElidedMt1 => "what reads as an mt1 string with its prefix elided",
+            Carrier::Transaction => "a transaction",
         };
+        let material = squash(split_flag_value(a).1);
         return Err(Refusal::new(
             Exit::REFUSED,
             verb,
@@ -972,9 +997,256 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Recognise the shapes §8.2f is about, and nothing else.
+/// What a raw argv token carries, as §8.2f classifies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Carrier {
+    /// A PSBT (base64) or a raw transaction (hex).
+    Transaction,
+    /// An mt1 string, by its prefix (`mt1`, or the `1` misread as `l`/`i`).
+    Mt1,
+    /// A bare run of bech32 symbols long enough to be an elided mt1 chunk.
+    ElidedMt1,
+}
+
+/// `--flag=value` splits into (`Some("--flag")`, `value`), and so does
+/// `name=value` with no `--` (`in=<x>`, `-i=<x>`: a name of a letter and up
+/// to 31 letters, digits, `-` or `_`), since an operator who drops the dashes
+/// still pasted the material after the `=` (L1 review r1 C1). Anything else
+/// is (`None`, the whole token). The value is where the material would be, so
+/// it is what is classified.
+pub fn split_flag_value(a: &str) -> (Option<&str>, &str) {
+    if let Some(i) = a.find('=') {
+        let name = &a[..i];
+        let bare = name.trim_start_matches('-');
+        let named = name.starts_with("--")
+            || (name.len() - bare.len() <= 1
+                && bare.len() <= 32
+                && bare.starts_with(|c: char| c.is_ascii_alphabetic())
+                && bare
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        if named {
+            return (Some(name), &a[i + 1..]);
+        }
+    }
+    (None, a)
+}
+
+/// The dash family an operator's keyboard, word processor or chat window
+/// puts where a `-` was meant: `-`, U+2010..U+2015 (hyphen, non-breaking
+/// hyphen, figure dash, en and em dash, horizontal bar), U+2212 minus, and
+/// the small and full-width hyphen-minus.
+fn is_dash(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}'
+    )
+}
+
+/// The Unicode format (`Cf`) characters a paste carries invisibly: the soft
+/// hyphen, the Arabic letter mark, the Mongolian vowel separator, the zero
+/// width space and joiners and the direction marks, the word joiner and
+/// invisible operators, the isolates, and the byte-order mark.
+fn is_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
+}
+
+/// What a paste wraps a string in or leaves after it: quotes (straight and
+/// typographic), backticks, brackets, and sentence punctuation.
+fn is_edge(c: char) -> bool {
+    matches!(
+        c,
+        '\'' | '"'
+            | '`'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{201C}'
+            | '\u{201D}'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '<'
+            | '>'
+            | '.'
+            | ','
+            | ';'
+            | ':'
+    )
+}
+
+/// The candidate as §8.2f reads it: every whitespace character, format
+/// character and dash removed, then a leading and trailing run of edge
+/// punctuation trimmed. Wider than the reader on purpose (`read_strings`
+/// strips whitespace only, and not `-`): the guard has to catch what an
+/// operator copies, not only what mt prints. Case is kept: the PSBT stem is
+/// case-sensitive, and the mt1 arms lowercase for themselves.
+fn squash(v: &str) -> String {
+    v.chars()
+        .filter(|c| !c.is_whitespace() && !is_format(*c) && !is_dash(*c))
+        .collect::<String>()
+        .trim_matches(is_edge)
+        .to_string()
+}
+
+/// Groups of one length with the last no longer (or none, or one).
+fn even(groups: &[usize]) -> bool {
+    match groups.split_last() {
+        None => true,
+        Some((last, rest)) => {
+            rest.windows(2).all(|w| w[0] == w[1]) && rest.first().is_none_or(|n| last <= n)
+        }
+    }
+}
+
+/// The raw value's groups: split at whitespace and dashes, each trimmed of
+/// edge punctuation, format characters dropped.
+fn groups(v: &str) -> impl Iterator<Item = String> + '_ {
+    v.split(|c: char| c.is_whitespace() || is_dash(c))
+        .map(|g| {
+            g.chars()
+                .filter(|c| !is_format(*c))
+                .collect::<String>()
+                .trim_matches(is_edge)
+                .to_string()
+        })
+        .filter(|g| !g.is_empty())
+}
+
+/// I2: is the raw value laid out as mt prints an elided chunk or an operator
+/// copies one? Each line unbroken, or split at whitespace or dashes into
+/// groups of one length with the last no longer. Prose has ragged words.
+fn laid_out_as_a_chunk(v: &str) -> bool {
+    v.lines()
+        .all(|line| even(&groups(line).map(|g| g.chars().count()).collect::<Vec<_>>()))
+}
+
+/// L1 review r2 I-2: the same rule for a value holding `mt1` strings. A new
+/// string starts at each group that begins `mt1` (or `mtl`/`mti`), a group
+/// that IS the prefix is not counted (`mt1 p9h8 …`), and each string's groups
+/// must be even. A set grouped on one line passes; `mt1-plates-scanned-…`
+/// and `MTL quarterly payment …` are ragged and do not.
+fn laid_out_as_strings(v: &str) -> bool {
+    let mut strings: Vec<Vec<usize>> = Vec::new();
+    for g in groups(v) {
+        let lower = g.to_ascii_lowercase();
+        let starts = ["mt1", "mtl", "mti"].iter().any(|p| lower.starts_with(p));
+        if starts || strings.is_empty() {
+            strings.push(Vec::new());
+        }
+        if starts && g.chars().count() == 3 {
+            continue;
+        }
+        if let Some(last) = strings.last_mut() {
+            last.push(g.chars().count());
+        }
+    }
+    strings.iter().all(|s| even(s))
+}
+
+/// L1 review r2 I-1: does a value the operator typed carry a bearer-dense
+/// run? With every character but ASCII letters and digits removed, 37 or
+/// more remain (bech32 plus the confusables `1`, `b`, `i`, `o` is every
+/// letter and digit), or 100 or more hex digits. Such a value is never
+/// printed in mt's own messages, whatever separates its groups.
+pub fn dense_value(v: &str) -> bool {
+    v.chars().filter(char::is_ascii_alphanumeric).count() >= 37
+}
+
+/// How mt's own messages show a value typed for `flag`: `None` to print it
+/// as typed, or *the `--in` value (argument 3, 85 characters)* for a
+/// [`dense_value`], numbered in the process's own command line (where it was
+/// typed, so the toolkit's numbers are its own).
+pub fn dense_name(flag: &str, v: &str) -> Option<String> {
+    if !dense_value(v) {
+        return None;
+    }
+    let argv: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let n = v.chars().count();
+    let joined = format!("{flag}={v}");
+    let at = argv
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(i, a)| {
+            **a == joined || (a.as_str() == v && argv.get(i - 1).is_some_and(|f| f == flag))
+        })
+        .or_else(|| {
+            argv.iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, a)| a.as_str() == v)
+        })
+        .map(|(i, _)| i);
+    Some(match at {
+        Some(i) => format!("the {flag} value (argument {i}, {n} characters)"),
+        None => format!("the {flag} value ({n} characters)"),
+    })
+}
+
+/// How the legend shows `--from`, `--to` or `--to-label` (§8.2f): the
+/// operator's own words, so a label is printed as typed unless it is a
+/// [`dense_value`] **and** holds a word (split at whitespace and dashes) of
+/// 16 or more letters and digits, punctuation removed, that is not a hex id
+/// under 100 digits. Prose has no such word and a fingerprint or wallet id is
+/// hex. The one bearer shape it prints is a chunk split into ragged groups
+/// of under 16 by spaces or dashes, which §8.2f states.
+pub fn shown_label(flag: &str, v: &str) -> String {
+    let bearer_word = v.split(|c: char| c.is_whitespace() || is_dash(c)).any(|w| {
+        let a: String = w.chars().filter(char::is_ascii_alphanumeric).collect();
+        a.len() >= 16 && !(a.len() < 100 && a.chars().all(|c| c.is_ascii_hexdigit()))
+    });
+    match dense_name(flag, v) {
+        Some(named) if bearer_word => named,
+        _ => v.to_string(),
+    }
+}
+
+/// [`dense_name`] for a path, falling back to its display.
+pub fn shown_path(flag: &str, p: &std::path::Path) -> String {
+    let v = p.to_string_lossy();
+    dense_name(flag, &v).unwrap_or_else(|| p.display().to_string())
+}
+
+/// What `--allow-argv-secret` hands the verb for an admitted token: the bytes
+/// `--in` would have read. A transaction is squashed (whitespace, dashes and
+/// edge punctuation mean nothing in hex or base64). An mt1 string keeps its
+/// line structure, with a dash or a piece's edge punctuation read as the
+/// space it stands for and a format character dropped, so `read_strings`
+/// splits and strips it exactly as it does a file.
+pub fn admitted_form(carrier: Carrier, value: &str) -> String {
+    match carrier {
+        Carrier::Transaction => squash(value),
+        Carrier::Mt1 | Carrier::ElidedMt1 => value
+            .chars()
+            .filter(|c| !is_format(*c))
+            .map(|c| if is_dash(c) || is_edge(c) { ' ' } else { c })
+            .collect::<String>()
+            .trim()
+            .to_string(),
+    }
+}
+
+/// Recognise the shapes §8.2f is about, and nothing else, in a RAW argv token.
 ///
 /// Deliberately narrow: a false positive here refuses a legitimate flag value.
+/// What it does not name reaches clap, whose errors `cli::clap_error_text`
+/// replaces so that no argument value is printed (L1 review r1 C1): this is
+/// the refusal and the `--allow-argv-secret` admission, not the only thing
+/// between a bearer string and stderr.
 ///
 /// **`mt1` strings belong here, and the siblings are exactly why they are easy
 /// to miss.** `md verify <STRINGS>…` and `mk verify [MK1_STRINGS]…` both take
@@ -982,16 +1254,32 @@ pub fn command_line_guard(args: &[String]) -> Result<(), Refusal> {
 /// where a leak costs privacy, while an `mt1` set is the engraved transaction
 /// itself, where it costs the money. Same shape, different hazard class, and an
 /// operator carrying the habit across reaches for it first.
-fn looks_like_a_transaction(a: &str) -> bool {
-    // **The candidate arrives NORMALISED, and this asserts it rather than
-    // trusting it** -- F-274. Trimming in two places is how the two copies
-    // drift apart; trimming in neither is the defect this replaced. So there is
-    // exactly one `trim()`, in `command_line_guard`, and a second caller that
-    // forgets it fails loudly in every test and dev build rather than silently
-    // re-opening the leak.
-    debug_assert_eq!(a, a.trim(), "the candidate must be normalised first");
-    if a.starts_with(crate::input::PSBT_BASE64_STEM) {
-        return true;
+///
+/// **ONE normalisation, here, for both callers** (F-274, widened by C2 and by
+/// the L1 review's C1): the value of a `--flag=value` or `name=value` token,
+/// squashed of whitespace, format characters and dashes, edge punctuation
+/// trimmed. `argv_intake` and `command_line_guard` both call this on the raw
+/// token, so they cannot disagree about what a candidate is.
+pub fn argv_carrier(a: &str) -> Option<Carrier> {
+    const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let bech32 = |s: &str| s.chars().all(|c| ALPHABET.contains(c));
+    // The reader's confusables (`read_strings::candidates_for`): `1` and `i`
+    // read as `l`, `o` as `0`, `b` as `6` or `8`. At most 4 to a piece, BCH's
+    // t: a piece needing more is past correction, and the cap is what keeps a
+    // long `mt1…` file name out (`…-copy-for-the-bank-box` carries 7).
+    let mt1_piece = |s: &str| {
+        let s = s.trim_matches(is_edge);
+        s.chars()
+            .all(|c| ALPHABET.contains(c) || matches!(c, '1' | 'b' | 'i' | 'o'))
+            && s.chars()
+                .filter(|c| matches!(c, '1' | 'b' | 'i' | 'o'))
+                .count()
+                <= 4
+    };
+    let value = split_flag_value(a).1;
+    let s = squash(value);
+    if s.starts_with(crate::input::PSBT_BASE64_STEM) {
+        return Some(Carrier::Transaction);
     }
     // An mt1 string: the bearer artifact in the form an operator has typed off
     // steel. The shortest real one measured is 83 characters.
@@ -1006,20 +1294,90 @@ fn looks_like_a_transaction(a: &str) -> bool {
     // everything right, at the moment they are trying to recover money.
     //
     // A real mt1 string is `mt1` followed by bech32 symbols and NOTHING else.
-    // `-`, `.`, `/` and `_` — every character a filename is made of — are
-    // outside that alphabet, and `1`, `b`, `i` and `o` are absent from it too,
-    // because they are confusable when engraved.
-    let lower = a.to_ascii_lowercase();
-    if let Some(body) = lower.strip_prefix("mt1") {
-        const ALPHABET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-        if body.len() >= 37 && body.chars().all(|c| ALPHABET.contains(c)) {
-            return true;
+    // `.`, `/` and `_` are outside that alphabet (and `-` is squashed out above,
+    // which that filename survives: its `.`, `o` and `1`s are still there), and
+    // `1`, `b`, `i` and `o` are absent from it too, because they are
+    // confusable when engraved. `mtl`/`mti` are the `1` misread, which
+    // `read_strings` repairs, so the guard reads them as the prefix as well.
+    //
+    // A token may hold SEVERAL strings -- the whole set quoted as one argument,
+    // or lines pasted with their newlines -- so it is split at each `mt1`, as
+    // `read_strings` splits a line. Every piece must be bech32 or the reader's
+    // confusables (at most 4), once its own edge punctuation is trimmed: `S, S`
+    // is two strings (L1 review r1 C1). The filename above stays out: its `.`
+    // is inside a piece.
+    let mut lower = s.to_ascii_lowercase();
+    if lower.starts_with("mtl") || lower.starts_with("mti") {
+        lower.replace_range(2..3, "1");
+    }
+    let mut pieces = lower.split("mt1");
+    let head = pieces.next().unwrap_or("");
+    let bodies: Vec<&str> = pieces.collect();
+    if head.is_empty()
+        && bodies.iter().all(|b| mt1_piece(b))
+        && bodies.iter().any(|b| b.trim_matches(is_edge).len() >= 37)
+        && laid_out_as_strings(value)
+    {
+        return Some(Carrier::Mt1);
+    }
+    if bech32(head) && bodies.iter().all(|b| bech32(b)) {
+        if bodies.iter().any(|b| b.len() >= 37) && (!head.is_empty() || laid_out_as_strings(value))
+        {
+            return Some(Carrier::Mt1);
+        }
+        // AN ELIDED CHUNK (C2): `--elide-prefix` prints strings 2..n without
+        // `mt1` and the 8 invariant header symbols, so what is left is the
+        // 3-symbol index, the payload and the 13-symbol checksum, 76 symbols
+        // for a full 40-byte chunk -- and no prefix to recognise. mt takes NO
+        // material positionally, so the rule can be a shape rule:
+        //
+        //   37 or more symbols, ALL bech32, and NOT all hex.
+        //
+        // - 37 is the mt1 arm's body threshold. Every chunk but a set's last
+        //   carries at least 21 payload bytes (§3b's balanced split), so its
+        //   elided form is at least 3 + 34 + 13 = 50 symbols and always
+        //   caught. A LAST chunk can be shorter (down to 18 symbols for a
+        //   1-byte remainder); below 37 it holds at most 12 bytes of a
+        //   transaction, which is not a bearer artifact on its own, and any
+        //   other chunk on the same command line still refuses the whole
+        //   invocation.
+        // - "All bech32" is the false-positive filter, and a strong one: `1`,
+        //   `b`, `i`, `o`, `.`, `/`, `_`, `:` and every other character a
+        //   path, a number, an `INDEX:AMOUNT` or a sentence is made of are
+        //   outside it. Any HRP'd bech32 string (md1, mk1, ms1, bc1) carries a
+        //   `1`, so another format's string is never taken for an elided mt1
+        //   chunk.
+        // - "Not all hex" keeps a txid or a fingerprint out (§10.10's
+        //   business, not §8.2f's). A 37+ symbol chunk that happens to be all
+        //   hex has probability (15/32)^37, below 1e-12.
+        //
+        // - LAID OUT AS A CHUNK (L1 review r1 I2): each line unbroken, or
+        //   groups of one length with the last no longer. "the rent and the
+        //   tax payment due next week sent at dawn" is 44 letters with no `b`,
+        //   `i`, `o` or `1`, and a `--to-label` of it was refused; its words
+        //   are ragged, a chunk's groups are not.
+        //
+        // No confusables here: with no prefix to anchor it, accepting them
+        // would accept every lowercase word. What this leaves (an elided chunk
+        // with a misread in it) reaches clap, which does not echo it.
+        if head.len() >= 37
+            && !head.chars().all(|c| c.is_ascii_hexdigit())
+            && (!bodies.is_empty() || laid_out_as_a_chunk(value))
+        {
+            return Some(if bodies.is_empty() {
+                Carrier::ElidedMt1
+            } else {
+                Carrier::Mt1
+            });
         }
     }
-    let body = a.strip_prefix("0x").unwrap_or(a);
+    let body = s.strip_prefix("0x").unwrap_or(&s);
     // A raw transaction is at least a version, a counted input, an output and a
     // locktime; nothing legitimate on mt's command line is 100+ hex characters.
-    body.len() >= 100 && body.len() % 2 == 0 && body.chars().all(|c| c.is_ascii_hexdigit())
+    // Of EITHER parity (L1 review r1 C1): one character lost in the copy is
+    // still the transaction, and clap echoed it.
+    (body.len() >= 100 && body.chars().all(|c| c.is_ascii_hexdigit()))
+        .then_some(Carrier::Transaction)
 }
 
 // ── F-260 — WORDS DERIVED FROM THE MODE, not from the rule's name ────────────
@@ -1120,7 +1478,7 @@ pub fn grants_write(mode: u32) -> bool {
 #[cfg(not(unix))]
 pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     let what = match path {
-        Some(p) => p.display().to_string(),
+        Some(p) => shown_path("--in", p),
         None => "the redirected input".to_string(),
     };
     Some(Warning::new(
@@ -1142,7 +1500,7 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     use std::os::unix::io::AsRawFd;
 
     let (md, label) = match path {
-        Some(p) => (std::fs::metadata(p).ok()?, p.display().to_string()),
+        Some(p) => (std::fs::metadata(p).ok()?, shown_path("--in", p)),
         None => {
             let f = std::io::stdin();
             let md = std::fs::File::from(
@@ -1247,7 +1605,15 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
 /// `mt encode … > /dev/null`. A terminal and `/dev/null` persist nothing, so
 /// neither can leak. There are tests for the FIFO, for `/dev/null`, and for the
 /// anonymous pipe.
-pub fn world_readable_stdout_guard(allow: bool, form: crate::blocks::Form) -> Result<(), Refusal> {
+///
+/// `verb` names the refusal: `encode`'s strings or record, or `repair`'s
+/// corrected strings (`SPEC_mt_v0_1.md` decision 1f), which are as much the
+/// engraving as `encode`'s.
+pub fn world_readable_stdout_guard(
+    allow: bool,
+    form: crate::blocks::Form,
+    verb: &str,
+) -> Result<(), Refusal> {
     if allow {
         return Ok(());
     }
@@ -1292,7 +1658,7 @@ pub fn world_readable_stdout_guard(allow: bool, form: crate::blocks::Form) -> Re
         };
         return Err(Refusal::new(
             Exit::REFUSED,
-            "encode",
+            verb,
             "§8.2h",
             format!(
                 "stdout is a file of mode {mode:04o} — its permissions {}.",
@@ -1851,8 +2217,8 @@ fn thousands(n: u64) -> String {
 }
 
 /// §8.2i — the output is never one of the inputs (FIX_bh1119_mt_output_writes
-/// Q1). `output` is `encode`'s `--out` (else standard output) or the standard
-/// output of `decode` and `inspect`; `input` is `--in`, else standard input, or
+/// Q1). `output` is `encode`'s or `repair`'s `--out` (else standard output) or
+/// the standard output of `decode` and `inspect`; `input` is `--in`, else standard input, or
 /// `None` when argv material was admitted and there is no input to compare.
 /// Identity is `mnemonic_io_lib::write::same_file`'s (dev and ino, symlinks
 /// followed, hard links equal).
@@ -1869,7 +2235,10 @@ pub fn same_file_guard(
         return Ok(());
     }
     let name = |e: &Endpoint<'_>, flag: &str, std_name: &str| match e {
-        Endpoint::Path(p) => format!("{flag} {}", p.display()),
+        Endpoint::Path(p) => match dense_name(flag, &p.to_string_lossy()) {
+            Some(named) => named,
+            None => format!("{flag} {}", p.display()),
+        },
         _ => std_name.to_string(),
     };
     let out = name(&output, "--out", "standard output");
@@ -1890,7 +2259,12 @@ pub fn same_file_guard(
         format!("{out} is the same file as {inp}"),
         mechanism,
     )
-    .with_remedy("Write to a new name."))
+    .with_remedy("Write to a new name.")
+    .with_purge_if(
+        [&output, &input]
+            .iter()
+            .any(|e| matches!(e, Endpoint::Path(p) if dense_value(&p.to_string_lossy()))),
+    ))
 }
 
 #[cfg(test)]
@@ -1948,5 +2322,248 @@ mod mode_wording_tests {
         assert!(grants_read(0o644));
         assert!(!grants_write(0o644));
         assert!(!grants_read(0o600) && !grants_write(0o600));
+    }
+}
+
+#[cfg(test)]
+mod argv_carrier_tests {
+    use super::{Carrier, argv_carrier};
+
+    /// C2: the elided arm's threshold is 37 squashed symbols, its exclusions
+    /// are a `1`/`b`/`i`/`o` anywhere and an all-hex run, and the grouped forms
+    /// are read through the same squash the reader uses.
+    #[test]
+    fn c2_the_elided_arm_starts_at_37_bech32_symbols() {
+        assert_eq!(argv_carrier(&"q".repeat(36)), None);
+        assert_eq!(argv_carrier(&"q".repeat(37)), Some(Carrier::ElidedMt1));
+        // Grouped: 37 symbols across groups is the same run.
+        let g = "qqqq ".repeat(9) + "q";
+        assert_eq!(argv_carrier(&g), Some(Carrier::ElidedMt1));
+        // One symbol outside the charset anywhere and it is not a chunk.
+        for bad in ['1', 'b', 'i', 'o', '.', '/', '_'] {
+            let s = format!("{}{bad}{}", "q".repeat(20), "q".repeat(20));
+            assert_eq!(argv_carrier(&s), None, "{bad:?}");
+        }
+        // All hex (a txid, a fingerprint run): never a chunk.
+        assert_eq!(argv_carrier(&"ca5e".repeat(16)), None);
+        // An HRP'd bech32 string of another format carries a `1`.
+        assert_eq!(argv_carrier(&format!("md1{}", "q".repeat(60))), None);
+    }
+
+    #[test]
+    fn c2_grouped_prefixed_and_flag_joined_forms_are_mt1() {
+        let body = "q".repeat(40);
+        for s in [
+            format!("mt1{body}"),
+            format!("MT1 {}", "QQQQ ".repeat(10)),
+            format!("mt1-{}", "qqqq-".repeat(10)),
+            format!("mtl{body}"),
+            format!("  mt1 {body}\n"),
+            format!("--in=mt1 {body}"),
+        ] {
+            assert_eq!(argv_carrier(&s), Some(Carrier::Mt1), "{s:?}");
+        }
+        // The filename control: `.` and `1`s in the body keep it out.
+        assert_eq!(
+            argv_carrier("mt1-2026-08-23-cold-storage-transfer.txt"),
+            None
+        );
+        // A short flag value is never a carrier.
+        assert_eq!(argv_carrier("--separator= "), None);
+    }
+
+    /// L1 review r1 C1: the reader's confusables, at most 4 to a piece, in the
+    /// prefixed arm; never in the elided arm.
+    #[test]
+    fn c1_the_mt1_arm_takes_up_to_four_of_the_readers_confusables() {
+        let body = "q".repeat(40);
+        for c in ['1', 'b', 'i', 'o'] {
+            let one = format!("mt1{c}{body}");
+            assert_eq!(argv_carrier(&one), Some(Carrier::Mt1), "{c:?}");
+        }
+        let four = format!("mt1oibq{body}1");
+        assert_eq!(argv_carrier(&four), Some(Carrier::Mt1));
+        let five = format!("mt1oibq{body}11");
+        assert_eq!(argv_carrier(&five), None);
+        // Per piece: two strings with 4 each are both still strings.
+        let two = format!("mt1oooo{body} mt1bbbb{body}");
+        assert_eq!(argv_carrier(&two), Some(Carrier::Mt1));
+        // The elided arm stays strict.
+        assert_eq!(argv_carrier(&format!("o{}", "q".repeat(40))), None);
+    }
+
+    /// L1 review r1 C1: format characters and the dash family are dropped,
+    /// edge punctuation trimmed, each piece's edges too.
+    #[test]
+    fn c1_format_characters_dashes_and_edge_punctuation_are_not_material() {
+        let s = format!("mt1{}", "q".repeat(40));
+        for t in [
+            format!("{s}."),
+            format!("{s},"),
+            format!("\"{s}\""),
+            format!("'{s}'"),
+            format!("`{s}`"),
+            format!("({s})"),
+            format!("[{s}]"),
+            format!("<{s}>;"),
+            format!("\u{201C}{s}\u{201D}"),
+            format!("\u{2018}{s}\u{2019}"),
+            format!("\u{FEFF}{s}"),
+            format!("mt1{}\u{200B}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{00AD}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2011}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2013}{}", "q".repeat(20), "q".repeat(20)),
+            format!("mt1{}\u{2212}{}", "q".repeat(20), "q".repeat(20)),
+            format!("{s},{s}"),
+            format!("{s}; {s}"),
+        ] {
+            assert_eq!(argv_carrier(&t), Some(Carrier::Mt1), "{t:?}");
+        }
+        // Punctuation INSIDE a piece is not trimmed: that is a filename.
+        assert_eq!(
+            argv_carrier(&format!("mt1{}.{}", "q".repeat(20), "q".repeat(20))),
+            None
+        );
+    }
+
+    /// L1 review r1 C1: `name=value` without `--`, and odd-length hex.
+    #[test]
+    fn c1_name_equals_value_and_odd_hex_are_read() {
+        let s = format!("mt1{}", "q".repeat(40));
+        assert_eq!(argv_carrier(&format!("in={s}")), Some(Carrier::Mt1));
+        assert_eq!(argv_carrier(&format!("-i={s}")), Some(Carrier::Mt1));
+        assert_eq!(
+            super::split_flag_value(&format!("in={s}")),
+            (Some("in"), s.as_str())
+        );
+        let hex = "02".repeat(60);
+        assert_eq!(argv_carrier(&hex), Some(Carrier::Transaction));
+        assert_eq!(argv_carrier(&hex[1..]), Some(Carrier::Transaction));
+        assert_eq!(
+            argv_carrier(&format!("\"{hex}\";")),
+            Some(Carrier::Transaction)
+        );
+        assert_eq!(
+            argv_carrier(&format!("'cHNidP8{}", "A".repeat(80))),
+            Some(Carrier::Transaction)
+        );
+        // 99 hex digits is not.
+        assert_eq!(argv_carrier(&hex[..99]), None);
+    }
+
+    /// L1 review r1 I2: an elided chunk is laid out as mt prints one or an
+    /// operator copies one: unbroken, or groups of one length, the last no
+    /// longer, line by line. Prose has ragged words.
+    #[test]
+    fn i2_an_elided_chunk_must_be_laid_out_as_a_chunk() {
+        let q = "q".repeat(44);
+        let grouped = |n: usize, sep: &str| {
+            q.chars()
+                .collect::<Vec<_>>()
+                .chunks(n)
+                .map(|c| c.iter().collect::<String>())
+                .collect::<Vec<_>>()
+                .join(sep)
+        };
+        assert_eq!(argv_carrier(&q), Some(Carrier::ElidedMt1));
+        for (n, sep) in [(4, " "), (5, "\t"), (6, "-"), (7, "  ")] {
+            assert_eq!(
+                argv_carrier(&grouped(n, sep)),
+                Some(Carrier::ElidedMt1),
+                "{n} {sep:?}"
+            );
+        }
+        // Two lines, each grouped on its own.
+        let two = format!("{}\n{}", grouped(4, " "), grouped(5, " "));
+        assert_eq!(argv_carrier(&two), Some(Carrier::ElidedMt1));
+        // Ragged: prose, and a last group longer than the rest.
+        assert_eq!(
+            argv_carrier("the rent and the tax payment due next week sent at dawn"),
+            None
+        );
+        assert_eq!(
+            argv_carrier("the-rent-and-the-tax-payment-due-next-week-sent-at-dawn"),
+            None
+        );
+        let longer_last = format!("{} {}", "qqqq ".repeat(9).trim_end(), "qqqqqqqq");
+        assert_eq!(argv_carrier(&longer_last), None);
+    }
+
+    /// L1 review r2 I-2: a piece that uses a confusable must also be laid
+    /// out as a string; the one shape still refused is stated in §8.2f.
+    #[test]
+    fn i2r2_a_confusable_piece_needs_a_strings_layout() {
+        for t in [
+            "mt1-plates-scanned-twenty-third-august-at-the-bank",
+            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
+            "MTL quarterly payment and the rent due next week sent at dawn",
+            "m t 1 quarterly payment and the rent due next week sent at dawn",
+        ] {
+            assert_eq!(argv_carrier(t), None, "{t:?}");
+        }
+        // A string with a typo keeps its grouping, so it is still a string.
+        let body = "qpzr".repeat(10);
+        let typo = format!(
+            "mt1o {}",
+            body.chars()
+                .collect::<Vec<_>>()
+                .chunks(4)
+                .map(|c| c.iter().collect::<String>())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        assert_eq!(argv_carrier(&typo), Some(Carrier::Mt1), "{typo:?}");
+        // The residual: an unbroken name with at most 4 confusables.
+        assert_eq!(
+            argv_carrier("mt1strings2026augusttwentythirdcopyatthebank"),
+            Some(Carrier::Mt1)
+        );
+    }
+
+    /// L1 review r2 I-1: the one rule for showing a typed value.
+    #[test]
+    fn i1r2_a_dense_value_is_named_by_position() {
+        use super::dense_value;
+        assert!(!dense_value("/home/bcg/tx.psbt"));
+        assert!(!dense_value(" "));
+        assert!(dense_value(&format!("mt1p.{}", "qq8q.".repeat(10))));
+        assert!(dense_value(&format!("mt1p/{}", "qq8q/".repeat(10))));
+        assert!(dense_value(&"ab".repeat(19)));
+        // Under 37 letters and digits, shown as typed.
+        assert!(!dense_value(&"ab.".repeat(18)));
+    }
+
+    /// L1 review r3 I-1: the legend's label rule.
+    #[test]
+    fn i1r3_a_label_is_printed_unless_it_holds_a_bearer_word() {
+        use super::shown_label;
+        for l in [
+            "the rent and the tax payment due next week sent at dawn",
+            "the-rent-and-the-tax-payment-due-next-week-sent-at-dawn",
+            &"ab12".repeat(16),
+        ] {
+            assert_eq!(shown_label("--to-label", l), l);
+        }
+        let dotted = format!("mt1p.{}", "qq8q.".repeat(12));
+        assert!(shown_label("--to-label", &dotted).starts_with("the --to-label value ("));
+    }
+
+    /// What `--allow-argv-secret` hands the verb: dashes and edge punctuation
+    /// read as spaces, format characters dropped.
+    #[test]
+    fn c1_the_admitted_form_is_what_the_reader_reads() {
+        use super::admitted_form;
+        assert_eq!(
+            admitted_form(
+                Carrier::Mt1,
+                "\u{201C}mt1-qqqq\u{2013}pp\u{200B}pp.\u{201D}"
+            ),
+            "mt1 qqqq pppp"
+        );
+        assert_eq!(admitted_form(Carrier::Mt1, "mt1qq,mt1pp"), "mt1qq mt1pp");
+        assert_eq!(
+            admitted_form(Carrier::Transaction, "\"02 00-ab\";"),
+            "0200ab"
+        );
     }
 }

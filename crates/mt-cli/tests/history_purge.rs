@@ -226,6 +226,7 @@ fn the_emitted_zsh_recipe_purges_the_line_that_leaked_it() {
         vec!["encode", MATERIAL],
         vec![MATERIAL],
         vec!["verify", MATERIAL],
+        vec!["repair", MATERIAL],
     ] {
         let planted = format!("mt {}", argv.join(" "));
         let err = mt_stderr(&argv);
@@ -257,6 +258,9 @@ fn the_emitted_recipes_are_the_shared_crates_and_not_a_copy() {
     for (argv, surface) in [
         (vec!["encode", MATERIAL], "mt encode"),
         (vec!["verify", MATERIAL], "mt verify"),
+        // `md repair <STRINGS>` and `mk repair` take strings on argv: the
+        // likeliest habit to carry over, so its surface is `mt repair`.
+        (vec!["repair", MATERIAL], "mt repair"),
         (vec![MATERIAL], "mt"),
     ] {
         let err = mt_stderr(&argv);

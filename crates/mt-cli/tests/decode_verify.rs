@@ -1421,7 +1421,7 @@ fn a_clean_elided_set_is_unaffected_by_the_derived_full_length() {
 #[test]
 fn a_bare_dash_means_stdin_on_every_reading_verb() {
     let strings = strings_of("even").join("\n");
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let plain = mt()
             .env("PATH", "/nonexistent")
             .args([verb])
@@ -1463,7 +1463,7 @@ fn a_bare_dash_means_stdin_on_every_reading_verb() {
 #[test]
 fn a_dash_does_not_open_the_door_to_other_positionals_on_reading_verbs() {
     let strings = strings_of("even").join("\n");
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let out = mt()
             .env("PATH", "/nonexistent")
             .args([verb, "wat"])

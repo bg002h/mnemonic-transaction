@@ -89,7 +89,7 @@ fn helper_failed(reason: &dyn std::fmt::Display) {
         let _ = writeln!(
             std::io::stderr(),
             "mt: --bitcoin-cli {}: {reason}",
-            path.display()
+            crate::validate::shown_path("--bitcoin-cli", path)
         );
     }
 }

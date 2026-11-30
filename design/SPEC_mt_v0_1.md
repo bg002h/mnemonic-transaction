@@ -171,8 +171,10 @@ overturned an earlier assumption and are marked.
 
 1. **`mt` is the constellation's fourth format tool, with the same verbs as the
    others.** Operator ruling 2026-08-23: **`encode`**, plus **`decode`**,
-   **`verify`** and **`inspect`**. `md` and `mk` both carry exactly this set —
-   neither has a verb named `string`, and both call the emit path `encode`.
+   **`verify`** and **`inspect`**; operator ruling 2026-11-28 adds **`repair`**
+   (decision 1f). `md` and `mk` carry all five, `repair` included, and verbs
+   beyond them (uniformity spec section 5b); neither has a verb named `string`, and both
+   call the emit path `encode`.
 
        md encode  ->  descriptor      ->  md1 string(s)
        mk encode  ->  key card        ->  mk1 string(s)
@@ -424,6 +426,21 @@ overturned an earlier assumption and are marked.
    inventing a refusal would overrule the operator on their own plate. What
    changes is that the margin is **stated**, so re-cutting one string is a
    decision they can make rather than one they never knew was available.
+
+   **`repair` prints the corrected strings.** Operator ruling 2026-11-28 ("Find
+   incomplete command line features" thread): `mt` gets a `repair` verb that
+   prints the corrected `mt1` strings, reported as unverified. The reason is
+   recovery parity: an operator who has repaired an `md1`, `mk1` or `ms1` plate
+   reaches for the same verb on an `mt1` one. Until this ruling the only way to
+   get a corrected string out of `mt` was to re-encode the transaction, which
+   needs the transaction an operator holding only steel does not have, and
+   nothing told them so. `verify` is unchanged: it localises and stops.
+   `repair` is the step after it, specified in decision 1f.
+
+   > **The refusal of "diffing against `encode`'s original output" above is
+   > unaffected.** `repair` takes the strings typed back from the steel, as
+   > `verify` does. It never asks for a retained file, so it does not depend
+   > on keeping the bearer instrument the engraving exists to replace.
 
    **WHEN EVERY CHECKSUM HOLDS AND THE TRANSACTION STILL DOES NOT RE-DERIVE.**
    Journey C, step 3. The spec required this check from the start and stated
@@ -1177,6 +1194,204 @@ overturned an earlier assumption and are marked.
        string 9: corrected `b` -> `6` at position 16. Checksum STILL INVALID.
                  mt1qzrf8xk2v9d7b4...
                                 ^ here        <- could not resolve
+
+1f. **`mt repair` prints the corrected strings, and says they are CORRECTED, not
+   verified.** Operator ruling 2026-11-28 (§1.1's `repair` paragraph has the
+   reasoning). The exit code of a corrected complete set that re-derives its id
+   is **16**, as the exit-code spec's section 7d argues (*"So `mt` reports 16,
+   never 20"*). That was an operator card when this section was written; the
+   plan that moves `repair` to `mnemonic` (mnemonic-toolkit
+   `design/SPEC_repair_move.md`, assumption A4, 2026-11-29) records it as
+   settled, and nothing waits on it.
+
+       mt repair [--in PATH | -] [--out PATH] [--elide-prefix] [--group-size N]
+                 [--separator S] [--allow-world-readable] [--allow-argv-secret]
+
+   **Input** is read exactly as `verify` reads it: standard input by default,
+   `--in <path>`, or `-`; split, stripped, transliterated and de-elided by
+   §1.1e's rules. Bearer material on the command line is refused before any
+   parse (§8.2f, 8), and the refusal names `mt repair`.
+
+   **stdout is the corrected strings and nothing else**: one string per chunk
+   present, in chunk order, one line each. The default layout is canonical —
+   the full `mt1` string, lowercase, ungrouped — and is byte-equal to the line
+   `mt encode` printed for that chunk by default. `--elide-prefix`,
+   `--group-size` and `--separator` reproduce a drawer's layout with
+   `mt encode`'s own renderer, so a re-cut plate matches the plates beside it.
+   **Under `repair`, elision is by chunk number, not by output line**: chunk 1
+   is printed full and every other chunk elided, so a partial set without
+   chunk 1 prints every line elided. `repair`'s output is for re-cutting
+   plates, not a self-describing set. `--separator` passes `encode`'s guard
+   (whitespace only, never a newline), judged before any input is read (64).
+
+   **No `--json`, `--quiet`, `--transaction`, `--bitcoin-cli` or `--offline`**
+   (each is usage, 64). `repair` never asks a node. `decode` and `inspect`
+   offer `--json`, but `repair`'s stdout is the strings themselves, as
+   `encode`'s is. This differs on purpose from `md repair` and `mk repair`,
+   which print a "# Repair report" on stdout and offer `--json`: an `mt1`
+   string is bearer, and stdout carries what gets engraved.
+
+   **The output is bearer, like `encode`'s**, and gets `encode`'s channel
+   rules, all judged before any input is read:
+
+   - the output (`--out`, else stdout) is never the input (`--in`, else
+     stdin): refused, 8 (§8.2i). A repair written over the file of strings
+     typed from the damaged plates would destroy the record of them;
+   - a world-readable stdout file is **refused** (8) unless
+     `--allow-world-readable` (§8.2h), as `encode` refuses it and unlike
+     `decode`, which warns: the output is what gets engraved. It is judged
+     where `encode` judges it, when stdout is redirected, and before reading,
+     so it is 8 alone;
+   - `--out <PATH>` writes through `encode`'s writer: created 0600, and it
+     **overwrites** (§8.2h, the 2026-08-26 ruling; uniformity spec section 6b). A
+     failed write adds 32.
+
+   **stderr** carries the notice below, then the transliteration notices, the
+   duplicate and unreadable-string notices, and the margin report, in the
+   plate coordinates the operator typed (§1.1). When the strings went to a
+   file or a pipe (`--out`, or stdout redirected), the bearer warning follows
+   them, after the write. Under `repair` that warning's last paragraph says
+   to keep the file with the damaged plates until the plates are re-cut and
+   the transaction has confirmed, and only then to destroy it; it never says
+   "cut and verified", as `encode`'s does, because verifying a re-cut is
+   circular (below).
+
+   **Shapes and exit codes.** An `mt1` set is always chunked, so every input
+   is a set, and a set of `count = 1` is complete. REPAIRED (16) is set only
+   after every check below has passed: a refusal after a correction is 2,
+   never 18 (exit-code spec R1's `repair` exception). §1.1's duplicate rule
+   holds in complete and partial sets alike: identical copies print one line;
+   a damaged copy discarded for a clean one sets 16 (§1.1); two valid copies
+   that differ are 2.
+
+   | row | input | exit | stdout |
+   | --- | --- | --- | --- |
+   | R0 | (before reading) argv material, the same file as input and output, a world-readable stdout file | 8 | nothing |
+   | R0 | (before reading) a `--separator` that is not whitespace, or holds a newline | 64 | nothing |
+   | R1 | complete set, content id re-derives, at least one correction or a damaged duplicate discarded | 16 | every string |
+   | R2 | complete set, re-derives, nothing corrected | 0 | every string |
+   | R3 | complete set that fails reassembly (chunk lengths), does not parse as a transaction, has bytes after it, or fails the content id | 2 | nothing; stderr gets `verify`'s ranked suspect list |
+   | R4 | partial set: one set id, one count, chunk lengths some conforming encoder writes, fewer distinct chunks than the count, every string readable | 16 if corrected or a damaged duplicate discarded, else 0 | each chunk present, in chunk order |
+   | R5 | malformed: set ids or counts that disagree, valid copies of one chunk that differ, chunk lengths no conforming encoder writes (a partial set), or a string whose padding bits do not round-trip (either shape) | 2 | nothing |
+   | R6 | a string `mt` cannot read (uncorrectable, or a malformed chunk header — an unknown version or a chunk number beyond the count — which the header rejects, clean or corrected) in a set complete without it | as R1 or R2 (an unreadable spare keeps 0, Brian 2026-11-26) | the set |
+   | R7 | a string `mt` cannot read, where the rest is partial | 2 | nothing |
+   | R8 | empty input, non-UTF-8 input, a pasted txid, `ms1` material, every line elided | 2 | nothing |
+   | R9 | a failed stdout or `--out` write after a printed repair | 48 if corrected (R1 rule 2), 32 if clean | — |
+   | R10 | usage (`--json`, any flag `repair` does not take) | 64 | nothing |
+
+   A partial set's chunk lengths are checked as far as a partial set allows.
+   With `b` the length every non-final chunk present shares (they must agree)
+   and `last` the final chunk's: (a) both present: some total `L` has
+   `chunk::plan(L) == (count, b, last)`; (b) non-final chunks only: some `L`
+   has `plan(L).count == count` and `bytes_per_chunk == b`; (c) the final
+   chunk only: some `L` has `plan(L).count == count` and
+   `last_chunk_bytes == last`. A complete set is checked by `decode`'s rule.
+
+   **Padding.** A string whose padding bits are not zero is BCH-valid and no
+   conforming encoder writes it. `verify` accepts it at 0; `repair` refuses it
+   (2), because repair's output is what gets engraved and is canonical by
+   construction only if re-encoding the chunk gives the same string. After a
+   correction, non-zero padding is the likeliest sign that the correction is
+   wrong, so the refusal says so.
+
+   **What `repair` does NOT prove.** BCH corrects up to 4 symbols a string; a
+   string damaged in more than 4 places can be "corrected" into a different
+   valid string. On a complete set the content id re-derives, which shows the
+   chunks belong to the transaction they name — but the id is blind to the
+   witness (the signatures, §1.1), so a miscorrection there gives a
+   transaction that will not broadcast. On a partial set nothing is checked
+   against the transaction at all: a corrected string's chunk number, count
+   and set id are unconfirmed, because a miscorrection can keep a damaged
+   header whatever position it repaired. **Exit 0 from a partial repair means
+   no correction was applied, not that anything was checked.**
+
+   **KEEP THE DAMAGED PLATES.** The damaged original is the only evidence if a
+   correction was wrong: it can be re-read by eye. Running `mt verify` on
+   plates re-cut from repair's output proves only that the re-cut matches the
+   output — it is circular. So `repair` never tells the operator to verify the
+   re-cut, and for a partial set it never says to run `verify` now.
+
+   **The notice — NORMATIVE wording.** A corrected complete set (R1):
+
+       mt repair: CORRECTED — 14 chunks, set 0x0e17e, transaction re-derives its id.
+         These strings are CORRECTED, not verified. BCH repaired 2 chunks. A string
+         damaged in more than 4 places can be "repaired" into a different valid string,
+         and the id check does not cover the witness (the signatures).
+         KEEP the damaged plates. Do not discard or re-use them until this transaction
+         has confirmed: they are the only evidence if a correction was wrong.
+         Running mt verify on plates re-cut from these strings proves only that the
+         re-cut matches these strings.
+
+         string 3 of the input → chunk 2 of 14   (1 symbol corrected)
+         string 9 of the input → chunk 7 of 14   (4 symbols corrected)
+
+   When the only repair was a damaged duplicate discarded (no printed string
+   corrected), the second to fourth lines (the "CORRECTED, not verified …
+   witness" sentence, which is about a printed string corrected) are replaced
+   by:
+
+         No printed string needed correction. mt discarded a damaged copy of
+         chunk 7 and printed the copy that needed none: re-cut the discarded plate.
+
+   (`damaged copies of chunks 3, 7 and printed the copies that needed none:
+   re-cut the discarded plates` for more than one.) The KEEP and `mt verify`
+   sentences stay.
+
+   A partial set (R4), corrected or clean, always leads with:
+
+       mt repair: PARTIAL — chunks 2, 7 of 14, set 0x0e17e. These strings are UNCHECKED.
+         The transaction cannot be checked until every chunk is present. KEEP the
+         damaged plates. When every plate is found, run mt verify on the whole set.
+         string 1 of the input → chunk 2 of 14
+         string 2 of the input → chunk 7 of 14   (4 symbols corrected)
+         String 2 was corrected: its chunk number, count and set id are unconfirmed
+         until the set is complete.
+
+   The map has one line per chunk printed. Every corrected string gets the
+   "unconfirmed" sentence, wherever its corrections landed; when one landed
+   in the header (data-part offset below 11, the symbols after `mt1`), the
+   line `A correction in string 2 landed in its header.` follows it. A clean
+   partial set ends `No correction applied.`; a damaged duplicate discarded
+   gives the duplicate sentence above.
+
+   A clean complete set (R2):
+
+       mt repair: no correction applied — 14 chunks, set 0x0e17e, transaction re-derives its id.
+
+   followed, where they apply, by `mt read some characters differently
+   (below); the printed strings carry what mt read.`, `A duplicate copy was
+   set aside (below).` and `A string mt could not read was set aside (below);
+   the set is complete without it.` The unreadable-string notice under
+   `repair` does not say "the strings mt has just verified": it says to re-cut
+   from the string `mt` printed for that chunk.
+
+   **Verb ownership: `repair` moves to `mnemonic`** (Brian, 2026-11-28: *"work
+   on mnemonic repair and then move and update docs"*; mnemonic-toolkit
+   `design/SPEC_repair_move.md`). Under that spec's option A, which is pending
+   Brian's card:
+
+   - `mnemonic repair --mt1` takes the set from `--in FILE` or stdin. It runs
+     this section's code in process, through mt-cli's library
+     (`mt_cli::repair::run`), so its stdout, stderr and exit status are this
+     section's. Only the self-name differs: the notice's lead and each
+     refusal's header line read `mnemonic repair`, and the write-failure line
+     reads `mnemonic: cannot write the output: …` (§8.2i). Every other line,
+     `mt repair` inside a refusal's explanation included, is unchanged.
+   - `mt repair` stays and works as written here, then becomes **hidden** in
+     the release after the toolkit's: it leaves `mt --help`, still runs with
+     the same output and exit status, and prints one stderr note naming
+     `mnemonic repair --mt1`. It is removed in a later release (pending
+     Brian).
+   - **Where the note goes.** After everything above, and before the
+     write-failure line, which stays the last stderr line (§8.2i). The notice
+     still leads stderr, because the note is never first. The note never
+     changes the exit status, and a failed write of the note adds nothing.
+   - `mt`'s argv classifier (§8.2f) is exported unchanged, as
+     `mt_cli::argv::argv_carrier`, so `mnemonic` refuses on the same tokens.
+     `mnemonic` is stricter on two shapes and laxer on one, by design; the
+     toolkit spec lists them.
+   - `mr repair` is not part of this move: `mr1` is out of that cycle
+     (pending Brian).
 
 2. **Its own repository**, `mnemonic-transaction`, with **`mt-cli` and
    `mt-codec`** — matching the constellation's pattern exactly, and not a
@@ -2551,6 +2766,135 @@ exactly as permanent, as a machine-engraved one.
    > transaction is bearer, where it costs the money. Same shape, different
    > hazard class.
 
+   **What the refusal recognises** (C2, 2026-11-28; widened 2026-11-29 by the
+   L1 review's C1 and I2). The `mt1` strings a transaction becomes are bearer
+   too, so an argument is refused when it reads as a PSBT, a raw transaction,
+   an `mt1` string or an elided `mt1` chunk. Each argument is classified on
+   its own, with the value of a `--flag=value` (or `name=value`) argument read
+   on its own, after this normalisation: every whitespace character, every
+   Unicode format character (zero-width space and joiners, the byte-order
+   mark, the soft hyphen, the direction marks) and every dash (`-`, U+2010 to
+   U+2015, U+2212) removed, then a leading or trailing run of quotes,
+   backticks, brackets, `.`, `,`, `;` and `:` trimmed. This is wider than what
+   `read_strings` strips (§1.1e strips whitespace only, not `-`) on purpose:
+   the guard has to catch what an operator copies off a plate, a note or a
+   chat window, not only what `mt` prints. Case is kept for the PSBT stem and
+   folded for the `mt1` arms. So:
+
+   - a **PSBT** is an argument beginning `cHNidP`, and a **raw transaction**
+     is 100 or more hex digits of either parity (one character lost in the
+     copy leaves it the transaction);
+   - a **grouped** string, as `encode --group-size` prints it, quoted as one
+     argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
+     in any case, with the prefix's `1` misread as `l` or `i`, and several
+     strings in one argument, is refused as an `mt1` string: `mt1` followed by
+     at least 37 symbols, where each piece between `mt1` prefixes (its own
+     edge punctuation trimmed, so `S, S` is two strings) is in the bech32
+     alphabet **or the reader's confusables** `1`, `b`, `i` and `o`, at most 4
+     of them in a piece. `read_strings` repairs exactly those (`1` and `i` to
+     `l`, `o` to `0`, `b` to `6` or `8`), so a plate read with one `0` typed
+     as `o`, the input `mt repair` exists for, is a bearer string here as it
+     is there. A piece needing more than 4 is past BCH's correction. A piece
+     that uses **any** confusable must also be laid out as a string is
+     printed or copied (the elided arm's layout rule, below): unbroken, or
+     groups of one length with the last no longer. That keeps `mt1-…` and
+     `mtl-…` file names and labels out (`mt1-plates-scanned-…-at-the-bank`,
+     `--to-label "MTL quarterly payment …"`): their
+     words are ragged, and a plate copied with a typo keeps its grouping.
+     **What is still refused:** an unbroken name of `mt1` and 37 or more
+     letters and digits with at most 4 of `1`, `b`, `i`, `o` and no `.`
+     (`mt1strings2026augusttwentythirdcopyatthebank`). It is
+     indistinguishable from a string with a typo, and the refusal is the
+     safe reading; rename the file;
+   - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
+     `mt1`, is refused when its normalised form is **at least 37 symbols, all
+     in the bech32 alphabet, and not all hexadecimal**, and the argument is
+     **laid out as `mt` prints a chunk or an operator copies one**: each line
+     unbroken, or split into groups of one length with the last no longer.
+     `mt` takes no material positionally, so a shape rule is enough. Every
+     chunk but a set's last is at least 50 symbols elided (§3b's balanced
+     split gives it 21 or more payload bytes); a last chunk under 37 symbols
+     holds at most 12 bytes, which is not a transaction on its own, and any
+     other chunk on the same command line still refuses it. This arm takes no
+     confusables, since with no prefix to anchor it that would refuse prose.
+     The alphabet excludes `1`, `b`, `i`, `o` and every character a path or
+     number is made of, so a filename, an `INDEX:AMOUNT`, a txid (all hex:
+     §10.10) and any HRP'd string (md1, mk1, ms1, bc1) are not taken for a
+     chunk; and a sentence has words of ragged length, so a `--to-label`
+     with no `b`, `i` or `o` in it is not taken for one either.
+
+   **What it does not recognise, and why that leaks nothing.** A string
+   grouped with a separator other than whitespace or a dash (`.`, `/`, `_`,
+   `:`), a piece with more than 4 confusables, an elided chunk or a
+   confusable piece with ragged groups, an elided chunk with a confusable in
+   it, and two strings joined by punctuation inside a piece are not
+   classified. Two rules keep them off stderr.
+
+   *The argument parser never prints an argument back.* Every parser error
+   that would carry an argument's value (an invalid value, an unexpected
+   argument, an unrecognised subcommand, a wrong number of values) is replaced
+   by `mt`'s own usage text, exit 64:
+
+       error: argument 2 (85 characters) is not a value mt accepts for '[-]'
+
+         mt does not print the argument back. If it held a transaction or an
+         mt1 string, it is now in your shell history: purge it as below, and
+         re-run with the material in a file or on stdin.
+
+       TO PURGE WHAT ALREADY LEAKED -- …
+
+       For more information, try '--help'.
+
+   *`mt`'s own messages name a dense value by position.* Every refusal,
+   warning or error line of `mt`'s that shows a path or flag value the
+   operator typed (`cannot read <--in>`, `--separator …`, the `--out` write
+   failure and the bearer warning naming the written file, the same-file
+   refusal, the file-mode warning, `--transaction`, `--bitcoin-cli`,
+   `--input-value` and its index and amount) shows it through one rule: a value that, with every character but letters and
+   digits removed, holds 37 or more of them, or 100 or more hex digits, is
+   shown as *the `--in` value (argument 3, 85 characters)*, and a refusal
+   then carries the purge recipe; any other value is shown as typed. In
+   that alphabet every letter and digit counts (bech32 plus the confusables
+   `1`, `b`, `i`, `o` is all of them), so a path with 37 letters and digits
+   is named by position too: a long path costs the operator its name in the
+   message, never a bearer string on stderr.
+
+   The legend's `--from`, `--to` and `--to-label` are the operator's own
+   words, printed so the plate can be labelled, and prose is dense by that
+   count. They are named by position only when dense **and** some word of
+   them (split at whitespace and dashes, punctuation removed) is 16 or more
+   letters and digits that are not a hex id under 100 digits: a run no
+   sentence has and a bearer string has however `.`, `/`, `_` or `:` split
+   it. A label of ordinary words, hyphenated or not, and a fingerprint or
+   64-digit wallet id, print as typed. The one bearer shape the legend still
+   prints is an elided chunk split by spaces or dashes into ragged groups
+   all under 16 symbols, which neither arm classifies; the label is the
+   operator's to check.
+
+   It names the argument by its position on the command line and its length,
+   and the option it was given to, never its content. The purge paragraph and
+   recipe appear when the argument is 16 or more characters. An unexpected
+   argument or subcommand is still named as the parser names it (`error:
+   unexpected argument '--out' found`) only when it is shaped like a
+   mistyped option and cannot be a bearer fragment: within two edits of one
+   of `mt`'s own option or verb names, or `--` and at most 10 lowercase
+   letters and dashes (`--nosuchflag`); an unquoted group (`hcnewzkd`) or
+   `--qqpzry…` is named by position. A missing value says `a value is
+   required for '<option>' but none was supplied`. What the parser adds from
+   `mt`'s own definitions (`[possible values: …]`, a suggested option or
+   verb) is kept, and its reason (`invalid digit found in string`) is kept
+   for a value under 16 characters. `--help`, `--version` and errors that
+   carry no value (a missing required argument) print as the parser prints
+   them. `--allow-argv-secret` cannot admit what is not
+   classified, so the operator re-runs with the material in a file.
+
+   The guard runs on raw argv **before** the argument parser, and the refusal
+   (exit 8) names the verb, prints the length only, and carries the purge
+   recipe. `--allow-argv-secret` admits exactly the arguments this refuses,
+   grouped and elided ones included, and hands them to the verb as `--in`
+   content (a dash or edge punctuation read as the space it stands for, a
+   format character dropped), never back to the parser.
+
 2g. **The source file is readable by anyone but its owner** → **warn loudly.**
    Operator ruling 2026-08-23. `mt` checks `mode & 0o077 == 0` — no group bits,
    no other bits — accepting `600`, `400`, `700` and warning on `644`, `640`,
@@ -2658,8 +3002,9 @@ exactly as permanent, as a machine-engraved one.
    place) it says nothing about the disk.
 
    **It OVERWRITES**, ruled by the operator 2026-08-26, and **it is on `encode`
-   alone**: the uniformity spec's section 6b reasons entirely about the refusal this section defines,
-   and that refusal fires from `encode`.
+   and `repair` alone**: the uniformity spec's section 6b reasons entirely about the refusal this section defines,
+   and that refusal fires from `encode` and from `repair`, whose output is
+   also strings to engrave (decision 1f, 2026-11-28).
 
    The shell remedies stay, below `--out`, for an operator who cannot change the
    command line.
@@ -2729,8 +3074,8 @@ exactly as permanent, as a machine-engraved one.
    artifact to stdout.
 
 2i. **The output is one of the inputs** → **refuse**, before anything is read.
-   The output is `encode`'s `--out` (else stdout) and the stdout of `decode` and
-   `inspect`; the input is `--in` (else stdin). Same file means the same path, a
+   The output is `encode`'s and `repair`'s `--out` (else stdout) and the stdout
+   of `decode` and `inspect`; the input is `--in` (else stdin). Same file means the same path, a
    symlink or a hard link (device and inode), or two absent paths naming one
    place. `verify` writes no stdout and is not checked. Refusal text:
    FIX_bh1119_mt_output_writes section 4.
@@ -2739,7 +3084,10 @@ exactly as permanent, as a machine-engraved one.
    output; the exit code is the verb's own. Any other stdout write error, from a
    verb or from `--help`/`--version` (a full disk, a read-only stdout), prints
    `mt: cannot write the output: <error>` on stderr and adds 32 (IO) to the
-   verb's own exit status (R8). A failed stderr
+   verb's own exit status (R8). That line is the last stderr line: a hidden
+   `mt repair`'s deprecation note (decision 1f, "Verb ownership") comes just
+   before it. Under `mnemonic repair --mt1` the toolkit prints the same line
+   as `mnemonic: cannot write the output: <error>`, once. A failed stderr
    write changes nothing: `verify`'s verdict is its exit code, and `decode
    --json`'s report, which goes to stderr like the text report, is not checked;
    the hex on stdout is.
@@ -3390,14 +3738,15 @@ signed PSBT.
 
     | | |
     | --- | --- |
-    | verbs | **`encode`**, `decode`, `verify`, `inspect` — matching `md` and `mk` |
+    | verbs | **`encode`**, `decode`, `verify`, `inspect` — matching `md` and `mk` — and `repair` (decision 1f, operator ruling 2026-11-28) |
     | **input** | a finalized PSBT (preferred) **or a raw signed transaction** (§8.2e) — from a **file or stdin**, never a command-line argument (§8.2f) |
     | `mt encode` output | the **codex32 string on stdout**, lowercase, ungrouped — hand engraving |
     | stderr | every warning and refusal a human must see (§3b) |
 
     > **A `mt qr` output row sat in this table until 2026-08-23, and the table
     > CONTRADICTED ITSELF:** the `verbs` row lists `encode`, `decode`, `verify`,
-    > `inspect` — `mt qr` is not among them — while the row below described what
+    > `inspect` (and, since 2026-11-28, `repair`) — `mt qr` is not among them —
+    > while the row below described what
     > `mt qr` emits. **A CLI surface cannot describe the output of a verb it
     > does not offer.** The row moved to `design/SPEC_mt_qr_DEFERRED.md` with
     > the rest of the deferred material.
@@ -3684,9 +4033,11 @@ signed PSBT.
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |
     | `--input-value <index>:<amount>` | **repeatable, per input** | §8.2c. Per-input because a single total has two readings that differ by a whole input — deleted as a defect earlier the same day |
-    | `--group-size <n>` | count | grouping for hand engraving (§1.1e). **`md`'s spelling, unchanged** |
-    | `--separator <s>` | string | grouping separator. **`md`'s spelling, unchanged** |
-    | `--elide-prefix` | — | §3b |
+    | `--group-size <n>` | count | grouping for hand engraving (§1.1e). **`md`'s spelling, unchanged**. `encode` and `repair` |
+    | `--separator <s>` | string | grouping separator. **`md`'s spelling, unchanged**. `encode` and `repair`; whitespace only, never a newline (64) |
+    | `--elide-prefix` | — | §3b. `encode` and `repair`; under `repair`, by chunk number (decision 1f) |
+    | `--out <path>` | a path | `encode` and `repair`: write the artifact to a file created 0600, which **overwrites** (§8.2h, uniformity spec section 6b) |
+    | `--allow-world-readable` | — | `encode` and `repair`: proceed though stdout is a world-readable file (§8.2h) |
     | `--quiet` | — | suppresses the inspection report only; never warnings or refusals |
     | `--transaction <psbt\|hex>` | on `verify` | §1.1's full-txid comparison |
     | `--json` | — | machine-readable report. `md` has it |
@@ -3704,7 +4055,9 @@ signed PSBT.
     shared scheme; it replaces "the rest of the code space is implementation's").
     `0 = every check passed` is fixed in (b), and under that spec's decision 5
     it also means **no BCH correction was used**: a corrected set adds 16, summed
-    with any other bit (a corrected set that then fails a check is 17 or 18).
+    with any other bit (a corrected set that then fails a check is 17 or 18;
+    the exception is `repair`, which prints nothing on a failed check and
+    exits 2 alone, exit-code spec R1 and decision 1f).
     16 is also set whenever `mt` tells the operator to re-engrave a plate, as
     for a damaged copy it discards for a clean one (§1.1's duplicate rule;
     Brian's ruling 2026-11-26).

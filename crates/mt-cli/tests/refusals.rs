@@ -21,7 +21,7 @@ use bitcoin::consensus::{deserialize, serialize};
 use std::io::Write;
 
 mod common;
-use common::exit::{INVALID, NO, OK, REFUSED, REPAIRED, USAGE};
+use common::exit::{INVALID, IO, NO, OK, REFUSED, REPAIRED, USAGE};
 use common::{fixture_txids, node_stub};
 
 /// `mt`, offline by default: no `bitcoin-cli` on the child's `PATH`, so a
@@ -441,7 +441,7 @@ fn no_spelling_of_a_bearer_argument_reaches_stderr() {
     let raw = corpus["vectors"][0]["raw_hex"].as_str().unwrap();
 
     let mut rows = 0;
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         for (class, carrier) in [("an mt1 string", mt1), ("a raw transaction", raw)] {
             for (spelling, arg) in [
                 ("canonical", carrier.to_string()),
@@ -482,8 +482,8 @@ fn no_spelling_of_a_bearer_argument_reaches_stderr() {
         }
     }
     assert_eq!(
-        rows, 32,
-        "the cross-product is 4 verbs x 2 classes x 4 spellings"
+        rows, 40,
+        "the cross-product is 5 verbs x 2 classes x 4 spellings"
     );
 }
 
@@ -683,7 +683,7 @@ fn material_on_argv_beside_an_in_file_is_warned_about_not_dropped() {
 /// reviewer can find it; `--help` is where the operator finds it.
 #[test]
 fn the_argv_override_is_documented_on_every_verb() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let out = mt().args([verb, "--help"]).output().unwrap();
         let help = String::from_utf8_lossy(&out.stdout);
         assert!(
@@ -924,7 +924,7 @@ const MS1: &str = "ms12wxvvw3vc7g9pm7f6h20pjm9pjm9pjm9pjm9pjm9pjm9p6hmun7";
 
 #[test]
 fn refuses_ms1_without_echoing_any_of_it() {
-    for verb in ["encode", "decode", "verify", "inspect"] {
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
         let f = tmp(MS1);
         let out = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -1676,7 +1676,7 @@ fn a_pasted_txid_is_named_on_every_verb() {
     let v = base();
     let tx: bitcoin::Transaction = deserialize(&hex_to_bytes(&s(&v, "raw_hex"))).unwrap();
     let txid = tx.compute_txid().to_string();
-    for verb in ["decode", "verify", "inspect"] {
+    for verb in ["decode", "verify", "inspect", "repair"] {
         let f = tmp(&txid);
         let out = mt()
             .env("PATH", "/nonexistent")
@@ -2365,4 +2365,615 @@ fn the_input_warning_says_what_the_mode_grants_not_what_the_rule_is_called() {
         !err.contains("0600"),
         "an owner-only input says nothing: {err}"
     );
+}
+
+// ── §8.2f, C2 (2026-11-28): GROUPED and ELIDED mt1 strings on argv ──────────
+//
+// The recogniser required `mt1` followed by 37+ bech32 symbols after ONE outer
+// trim. `mt encode --group-size` prints strings with internal separators, and
+// `--elide-prefix` prints strings 2..n with no `mt1` at all, so neither shape
+// matched: each fell through to clap, whose "invalid value '<the whole string>'
+// for '[-]'" echoed the bearer material at exit 64, and `--allow-argv-secret`
+// could not admit it. Review: repair-move review-plan-r1-opus.md C2.
+
+use common::argv_spellings::leaks;
+
+/// `s` grouped every `n` characters with `sep`, as `encode --group-size` does.
+fn grouped(s: &str, n: usize, sep: &str) -> String {
+    s.chars()
+        .collect::<Vec<_>>()
+        .chunks(n)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// **Every grouped and elided spelling of an mt1 string, on every verb, is the
+/// §8.2f refusal, and none of it reaches stderr.**
+///
+/// A GENERATED CROSS-PRODUCT like F-274's: 5 verbs x 11 spellings. The
+/// spellings are the ones `mt encode` itself prints (`--group-size` with the
+/// default space, a tab, `--elide-prefix` with and without grouping), the ones
+/// an operator copying a plate types (dashes, UPPERCASE, the `1` misread as
+/// `l`), the whole set in one quoted token, and the material as a flag value
+/// (`--in <x>`, `--in=<x>`), whose "cannot read" refusal would echo it too.
+#[test]
+fn grouped_and_elided_mt1_on_argv_is_refused_and_never_echoed() {
+    let v = corpus_vector();
+    let full = v["strings"][0].as_str().unwrap().to_string();
+    let elided = v["strings_elided"][1].as_str().unwrap().to_string();
+    assert!(!elided.starts_with("mt1"), "the corpus elides strings 2..n");
+    let all: Vec<String> = v["strings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| grouped(s.as_str().unwrap(), 4, " "))
+        .collect();
+
+    let spellings: Vec<(&str, Vec<String>)> = vec![
+        ("grouped 4, space", vec![grouped(&full, 4, " ")]),
+        ("grouped 5, tab", vec![grouped(&full, 5, "\t")]),
+        ("grouped 4, dash", vec![grouped(&full, 4, "-")]),
+        (
+            "grouped, UPPERCASE",
+            vec![grouped(&full, 4, " ").to_uppercase()],
+        ),
+        (
+            "grouped, `1` read as `l`",
+            vec![grouped(&full.replacen("mt1", "mtl", 1), 4, " ")],
+        ),
+        ("elided", vec![elided.clone()]),
+        ("elided, grouped 4", vec![grouped(&elided, 4, " ")]),
+        (
+            "elided, grouped, UPPERCASE",
+            vec![grouped(&elided, 6, " ").to_uppercase()],
+        ),
+        ("the whole set, one token", vec![all.join(" ")]),
+        (
+            "--in <grouped>",
+            vec!["--in".into(), grouped(&full, 4, " ")],
+        ),
+        (
+            "--in=<grouped>",
+            vec![format!("--in={}", grouped(&full, 4, " "))],
+        ),
+    ];
+
+    let mut rows = 0;
+    for verb in ["encode", "decode", "verify", "inspect", "repair"] {
+        for (spelling, args) in &spellings {
+            rows += 1;
+            let out = mt().arg(verb).args(args).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            let where_ = format!("{verb} / {spelling}");
+            let material = args.last().unwrap();
+            assert!(
+                !leaks(material, &err),
+                "{where_}: the bearer material reached stderr\n{err}"
+            );
+            assert_eq!(
+                out.status.code(),
+                Some(REFUSED),
+                "{where_}: §8.2f is REFUSED (8), not usage (64)\n{err}"
+            );
+            assert!(
+                err.starts_with(&format!("mt {verb}: REFUSED — §8.2f")),
+                "{where_}: the refusal must name `mt {verb}`\n{err}"
+            );
+            assert!(
+                err.contains("shell history") && err.contains(&format!("mt {verb}")),
+                "{where_}: the purge remedy is missing\n{err}"
+            );
+            assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+        }
+    }
+    assert_eq!(rows, 55, "the cross-product is 5 verbs x 11 spellings");
+}
+
+/// **`--allow-argv-secret` admits the grouped and elided spellings exactly as
+/// it admits a plain mt1 string**: the same bytes `--in` would read, so stdout
+/// equals the `--in` control's, byte for byte, and nothing is echoed.
+///
+/// The set as `mt encode --group-size 4 --elide-prefix` prints it: string 1
+/// grouped, strings 2..n elided and grouped, one argv token per string.
+#[test]
+fn the_argv_override_admits_grouped_and_elided_strings() {
+    let v = corpus_vector();
+    let tokens: Vec<String> = v["strings_elided"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| grouped(s.as_str().unwrap(), 4, " "))
+        .collect();
+    for verb in ["decode", "verify", "inspect", "repair"] {
+        let f = tmp(&tokens.join("\n"));
+        let via_in = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
+        assert!(
+            via_in.status.success(),
+            "{verb}: the --in control must succeed\n{}",
+            String::from_utf8_lossy(&via_in.stderr)
+        );
+        let via_argv = mt()
+            .args([verb, "--allow-argv-secret"])
+            .args(&tokens)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&via_argv.stderr).into_owned();
+        assert_eq!(
+            via_argv.status.code(),
+            via_in.status.code(),
+            "`mt {verb} --allow-argv-secret <grouped/elided>` must proceed\n{err}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&via_argv.stdout),
+            String::from_utf8_lossy(&via_in.stdout),
+            "{verb}: the admitted material did not take the --in path"
+        );
+        for t in &tokens {
+            assert!(!leaks(t, &err), "{verb}: admitted material echoed\n{err}");
+        }
+    }
+    // A clap error AFTER the material must not echo it either.
+    let out = mt()
+        .args(["decode", "--allow-argv-secret"])
+        .args(&tokens)
+        .arg("--nosuchflag")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("--nosuchflag"), "{err}");
+    for t in &tokens {
+        assert!(!leaks(t, &err), "clap echoed admitted material\n{err}");
+    }
+}
+
+/// **The control for the elided arm: flag values that are not a chunk.**
+///
+/// The elided rule refuses a bare run of bech32 symbols, so it is checked
+/// against the values mt's flags really take: a whitespace `--separator`, a
+/// 64-hex txid with no `1` or `b` (all-hex, so §10.10's business and not
+/// §8.2f's), a hyphenated filename, prose in `--to-label`, and a 36-symbol run
+/// one short of the threshold. None may be called a bearer string.
+#[test]
+fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
+    let txid = "ca5e".repeat(16);
+    assert_eq!(txid.len(), 64);
+    let short = "qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr";
+    assert_eq!(short.len(), 36);
+    let tx = corpus_vector()["raw_hex"].as_str().unwrap().to_string();
+    // (args, a transaction on stdin, the exit, text stderr must show). Each
+    // row fails or succeeds for its own reason (L1 review r3 m-1): a label is
+    // printed in the legend as typed, a missing file is 32, a positional is
+    // clap's 64.
+    let label = |l: &'static str| (vec!["encode", "--to-label", l], true, OK, Some(l));
+    let cases: Vec<(Vec<&str>, bool, i32, Option<&str>)> = vec![
+        (
+            vec!["encode", "--group-size", "4", "--separator", "   "],
+            true,
+            OK,
+            None,
+        ),
+        (
+            vec!["inspect", &txid],
+            false,
+            USAGE,
+            Some("argument 2 (64 characters)"),
+        ),
+        (
+            vec![
+                "verify",
+                "--in",
+                "plate-set-seventeen-copy-for-the-safe-deposit-box",
+            ],
+            false,
+            IO,
+            Some("cannot read the --in value (argument 3, 49 characters)"),
+        ),
+        label("the rest goes to the cold wallet at the bank"),
+        // L1 review r1 I2: 44 letters with no `b`, `i`, `o` or `1`, which the
+        // elided arm refused before it required a chunk's layout, and ragged
+        // spellings of it.
+        label("the rent and the tax payment due next week sent at dawn"),
+        label("the-rent-and-the-tax-payment-due-next-week-sent-at-dawn"),
+        (
+            vec![
+                "encode",
+                "--to-label=the rent and the tax payment due next week sent at dawn",
+            ],
+            true,
+            OK,
+            Some("the rent and the tax payment due next week sent at dawn"),
+        ),
+        (
+            vec!["verify", short],
+            false,
+            USAGE,
+            Some("argument 2 (36 characters)"),
+        ),
+        (
+            vec!["verify", "--in", short],
+            false,
+            IO,
+            Some("cannot read qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr"),
+        ),
+        // L1 review r2 I-2: `mt1-`/`mtl-` names and labels, on `--in`,
+        // `--out` and `--to-label`.
+        (
+            vec![
+                "verify",
+                "--in",
+                "mt1-plates-scanned-twenty-third-august-at-the-bank",
+            ],
+            false,
+            IO,
+            Some("cannot read the --in value (argument 3, 50 characters)"),
+        ),
+        (
+            vec![
+                "encode",
+                "--out",
+                "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit",
+            ],
+            true,
+            OK,
+            Some("went into the --out value (argument 3, 51 characters)"),
+        ),
+        label("MTL quarterly payment and the rent due next week sent at dawn"),
+        label("mt1 quarterly payment and the rent due next week sent at dawn"),
+        label("m t 1 quarterly payment and the rent due next week sent at dawn"),
+    ];
+    for (args, with_tx, code, shows) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let stdin = if with_tx { tx.clone() } else { String::new() };
+        let out = mt()
+            .current_dir(dir.path())
+            .args(&args)
+            .write_stdin(stdin)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("§8.2f"),
+            "{args:?} was refused as a bearer string:\n{err}"
+        );
+        assert_eq!(out.status.code(), Some(code), "{args:?}\n{err}");
+        if let Some(t) = shows {
+            assert!(err.contains(t), "{args:?}: stderr must show {t:?}\n{err}");
+        }
+    }
+}
+
+// ── §8.2f, the L1 review r1 C1 (2026-11-29): what the reader reads ─────────
+//
+// `read_strings` autocorrects `1`/`i` to `l`, `o` to `0` and `b` to `6`/`8`,
+// and an operator pastes strings wrapped in quotes, with trailing punctuation,
+// zero-width characters or typographic dashes. The C2 classifier took none of
+// these, so each reached clap and was echoed whole at exit 64, and
+// `--allow-argv-secret` could not admit them. Two grids, from one table
+// (`common::argv_spellings`): what the classifier now names is REFUSED; what it
+// still does not reaches clap, whose error must not carry it.
+
+use common::argv_spellings;
+
+const VERBS: [&str; 5] = ["encode", "decode", "verify", "inspect", "repair"];
+
+/// **Every spelling the classifier names is the §8.2f refusal on every verb,
+/// and `--allow-argv-secret` admits it; none of it reaches stderr.**
+///
+/// 23 spellings x 5 verbs x {plain, with the override}.
+#[test]
+fn reader_spellings_on_argv_are_refused_and_never_echoed() {
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| s.classified)
+    {
+        for verb in VERBS {
+            for allow in [false, true] {
+                rows += 1;
+                let mut c = mt();
+                c.arg(verb);
+                if allow {
+                    c.arg("--allow-argv-secret");
+                }
+                let out = c.arg(&sp.token).output().unwrap();
+                let err = String::from_utf8_lossy(&out.stderr).into_owned();
+                let where_ = format!("{verb} / {} / override {allow}", sp.name);
+                assert!(
+                    !leaks(&sp.token, &err),
+                    "{where_}: the bearer material reached stderr\n{err}"
+                );
+                if allow {
+                    assert!(
+                        !err.contains("§8.2f") && !err.starts_with("error:"),
+                        "{where_}: the override must admit it, not refuse it or \
+                         hand it to the parser\n{err}"
+                    );
+                } else {
+                    assert_eq!(
+                        out.status.code(),
+                        Some(REFUSED),
+                        "{where_}: §8.2f is REFUSED (8)\n{err}"
+                    );
+                    assert!(
+                        err.starts_with(&format!("mt {verb}: REFUSED — §8.2f")),
+                        "{where_}: the refusal must name `mt {verb}`\n{err}"
+                    );
+                    assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+                }
+            }
+        }
+    }
+    assert_eq!(rows, 23 * 5 * 2, "the cross-product is 23 x 5 x 2");
+}
+
+/// **What the classifier does not name reaches clap, and clap's error does
+/// not carry it**: exit 64, the argument named by position and length, the
+/// purge recipe, on every verb, with and without the override.
+///
+/// 7 spellings x 5 verbs x {plain, with the override}.
+#[test]
+fn unclassified_bearer_spellings_reach_clap_and_are_never_echoed() {
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| !s.classified)
+    {
+        for verb in VERBS {
+            for allow in [false, true] {
+                rows += 1;
+                let mut c = mt();
+                c.arg(verb);
+                if allow {
+                    c.arg("--allow-argv-secret");
+                }
+                let out = c.arg(&sp.token).output().unwrap();
+                let err = String::from_utf8_lossy(&out.stderr).into_owned();
+                let where_ = format!("{verb} / {} / override {allow}", sp.name);
+                assert!(
+                    !leaks(&sp.token, &err),
+                    "{where_}: the bearer material reached stderr\n{err}"
+                );
+                assert_eq!(out.status.code(), Some(USAGE), "{where_}\n{err}");
+                assert!(
+                    !err.contains("§8.2f"),
+                    "{where_}: not a carrier the classifier names\n{err}"
+                );
+                let n = if allow { 3 } else { 2 };
+                let len = sp.token.chars().count();
+                assert!(
+                    err.starts_with("error: ")
+                        && err.contains(&format!("argument {n} ({len} characters)")),
+                    "{where_}: the argument is named by position and length\n{err}"
+                );
+                assert!(
+                    err.contains("TO PURGE WHAT ALREADY LEAKED"),
+                    "{where_}: a long argument carries the purge recipe\n{err}"
+                );
+                assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
+            }
+        }
+    }
+    assert_eq!(rows, 7 * 5 * 2, "the cross-product is 7 x 5 x 2");
+}
+
+/// **clap's errors carry no argument value, and keep their meaning.** A flag
+/// value, a second positional and a subcommand are each named by position
+/// and length; a mistyped option is still named, since it is not material;
+/// `--help` and `--version` are clap's own.
+#[test]
+fn clap_never_prints_an_argv_value() {
+    let run = |args: &[&str]| {
+        let o = mt().args(args).output().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    // A flag's value: position, length and the flag; never the value.
+    let (code, _, err) = run(&["encode", "--group-size", "zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with(
+            "error: argument 3 (6 characters) is not a value mt accepts for '--group-size"
+        ) && !err.contains("zzzzzz"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("TO PURGE"),
+        "a short value carries no recipe: {err}"
+    );
+    let (code, _, err) = run(&["encode", "--group-size=zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("argument 2 (") && !err.contains("zzzzzz"),
+        "{err}"
+    );
+    // A second positional, long: named by position and length, with the recipe.
+    let long = "xyzzo".repeat(8);
+    let (code, _, err) = run(&["verify", "-", &long]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: unexpected argument 3 (40 characters) found")
+            && !err.contains("xyzzo")
+            && err.contains("TO PURGE WHAT ALREADY LEAKED")
+            && err.contains("mt verify"),
+        "{err}"
+    );
+    // A subcommand that is not one: by position, unless it is a short word.
+    let (code, _, err) = run(&[&long]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: unrecognized subcommand: argument 1 (40 characters)")
+            && !err.contains("xyzzo"),
+        "{err}"
+    );
+    let (code, _, err) = run(&["verfy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.contains("unrecognized subcommand 'verfy'"), "{err}");
+    // A mistyped option is named, as clap names it.
+    let (code, _, err) = run(&["decode", "--nosuchflag"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--nosuchflag' found"),
+        "{err}"
+    );
+    // An option-shaped token that is not a word is not.
+    let (code, _, err) = run(&["decode", "--mt1p9h8jqq9qqqqgqqqqqqqy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(!err.contains("qqqqgqqq"), "{err}");
+    // Every message ends on clap's pointer to help.
+    assert!(
+        err.trim_end()
+            .ends_with("For more information, try '--help'."),
+        "{err}"
+    );
+    // --help and --version are untouched.
+    let (code, out, _) = run(&["--help"]);
+    assert_eq!(code, Some(OK));
+    assert!(out.contains("Usage:"), "{out}");
+    let (code, out, _) = run(&["--version"]);
+    assert_eq!(code, Some(OK));
+    assert!(out.starts_with("mt "), "{out}");
+}
+
+/// **mt's own messages never print an unclassified bearer value** (L1 review
+/// r2 I-1). The C1 spellings the classifier does not name, as the value of
+/// `--in`, `--in=`, `--separator`, `--out`, `--transaction` and
+/// `--bitcoin-cli`: `cannot read`, the separator refusal, the `--out` write
+/// failure or its bearer warning, and the helper line each showed the value
+/// whole. Run in an empty directory, so an `--out` that succeeds writes there.
+#[test]
+fn unclassified_bearer_flag_values_are_never_echoed() {
+    use argv_spellings::Stdin;
+    let v = corpus_vector();
+    let mut set = String::new();
+    for s in v["strings"].as_array().unwrap() {
+        set.push_str(s.as_str().unwrap());
+        set.push('\n');
+    }
+    let tx = v["raw_hex"].as_str().unwrap().to_string();
+    let set_file = tmp(&set);
+    let mut rows = 0;
+    for sp in argv_spellings::bearer()
+        .into_iter()
+        .filter(|s| !s.classified)
+    {
+        for pl in argv_spellings::flag_placements() {
+            rows += 1;
+            let value = format!("{}{}", pl.prefix, sp.token);
+            let dir = tempfile::tempdir().unwrap();
+            let mut c = mt();
+            c.current_dir(dir.path()).arg(pl.verb).args(pl.before);
+            if pl.joined {
+                c.arg(format!("{}={value}", pl.flag));
+            } else {
+                c.args([pl.flag, &value]);
+            }
+            if pl.with_in {
+                c.arg("--in").arg(set_file.path());
+            }
+            let stdin = match pl.stdin {
+                Stdin::Set => set.clone(),
+                Stdin::Tx => tx.clone(),
+            };
+            let out = c.write_stdin(stdin).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            let where_ = format!(
+                "{} {} / {} / joined {}",
+                pl.verb, pl.flag, sp.name, pl.joined
+            );
+            assert!(
+                !leaks(&sp.token, &err),
+                "{where_}: the bearer value reached stderr\n{err}"
+            );
+            assert!(
+                !err.contains("§8.2f"),
+                "{where_}: not a carrier the classifier names\n{err}"
+            );
+            // L1 review r3 m-1: each row ends for its own reason, and names
+            // the value by its position and length.
+            let want = match pl.flag {
+                "--in" | "--transaction" | "--bitcoin-cli" => IO,
+                "--separator" => USAGE,
+                "--out" if sp.token.contains('/') => IO,
+                "--input-value" => INVALID,
+                _ => OK,
+            };
+            assert_eq!(out.status.code(), Some(want), "{where_}\n{err}");
+            let n = 2 + pl.before.len() + usize::from(!pl.joined);
+            let phrase = format!(
+                "the {} value (argument {n}, {} characters)",
+                pl.flag,
+                value.chars().count()
+            );
+            assert!(err.contains(&phrase), "{where_}: wants {phrase:?}\n{err}");
+        }
+    }
+    assert_eq!(rows, 7 * 16, "the cross-product is 7 x 16");
+}
+
+/// L1 review r2 m1-m3, m5: what clap's replaced text keeps and names.
+#[test]
+fn clap_text_keeps_what_mt_defines_and_names_nothing_typed() {
+    let run = |args: &[&str]| {
+        let o = mt().args(args).output().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    // m1: a missing value is missing, not a 0-character value.
+    let (code, err) = run(&["encode", "--in"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.starts_with("error: a value is required for '--in <PATH>' but none was supplied"),
+        "{err}"
+    );
+    // m2: clap's reason for a short value, `1 character`, the possible
+    // values and a suggested option are mt's own words, so they stay.
+    let (code, err) = run(&["encode", "--group-size", "z"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("(1 character)") && !err.contains("1 characters"),
+        "{err}"
+    );
+    assert!(err.contains("invalid digit found in string"), "{err}");
+    let (code, err) = run(&["verify", "zzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("[possible values: -]") && !err.contains("'zzzz'"),
+        "{err}"
+    );
+    let (code, err) = run(&["encode", "--group-sise", "4"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--group-sise' found")
+            && err.contains("a similar argument exists: '--group-size'"),
+        "{err}"
+    );
+    // m3: a bech32 fragment shaped like an option or a word is not echoed.
+    let (code, err) = run(&["verify", "-", "hcnewzkd"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        !err.contains("hcnewzkd") && err.contains("argument 3 (8 characters)"),
+        "{err}"
+    );
+    let (code, err) = run(&["decode", "--qqpzrygfvdwsjnkhcemualqqpzryg"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(!err.contains("qqpzrygfvdw"), "{err}");
+    let (code, err) = run(&["decode", "--nosuchflag"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(
+        err.contains("unexpected argument '--nosuchflag' found"),
+        "{err}"
+    );
+    let (code, err) = run(&["verfy"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.contains("unrecognized subcommand 'verfy'"), "{err}");
+    // m5: the position is the flag's value, not an earlier equal argument.
+    let (code, err) = run(&["encode", "--to-label", "zzzzzz", "--group-size", "zzzzzz"]);
+    assert_eq!(code, Some(USAGE), "{err}");
+    assert!(err.starts_with("error: argument 5 (6 characters)"), "{err}");
 }

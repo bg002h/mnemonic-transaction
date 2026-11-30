@@ -14,7 +14,46 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [Unreleased]
 
+The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
+after this merges, not before.
+
 ### Added
+- **A library target, `mt_cli`** (mnemonic-toolkit `design/SPEC_repair_move.md`
+  §1.1-§1.2, for `mnemonic repair --mt1`). `mt_cli::repair::run(RepairRequest,
+  &mut RepairIo) -> RepairOutcome` runs `mt repair` once, on the streams it is
+  given: the same stdout, stderr and exit status as the binary, with the
+  caller's self-name (`"mt repair"` or `"mnemonic repair"`) leading the notice
+  and heading each refusal, set before the text is wrapped. The request is
+  taken by value and its admitted material moved, not copied; it is not
+  `Clone`, and its `Debug` shows the material's length only. Its exit bits
+  and write-error state are per call; `RepairIo::new` requires a
+  `StdoutFacts` (whether stdout is a terminal, the pre-main probe's
+  `closed_at_start`, fd 1's `read_only`), so a caller cannot omit them; the
+  caller prints the one `cannot write the output` line itself, last
+  (`RepairOutcome::write_error`; `code` already carries 32 once).
+  `mt_cli::argv` re-exports §8.2f's classifier: `argv_carrier`, `Carrier`
+  (now `#[non_exhaustive]`), `split_flag_value` and `admitted_form`.
+  The binary is `src/main.rs` (its `.init_array` probe and a call into the
+  library); the verbs moved, unchanged, to `src/cli.rs` and `src/repair.rs`,
+  and `tests/refusals.toml`'s checks name those files.
+- **`mt repair`** (Brian's ruling 2026-11-28; SPEC_mt decision 1f). Reads
+  typed `mt1` strings as `verify` does and prints the corrected strings, in
+  chunk order and in `encode`'s layout (`--group-size`, `--separator`,
+  `--elide-prefix`, elided by chunk number), so damaged plates can be re-cut.
+  stderr leads with the normative notice: the strings are CORRECTED, not
+  verified, and the damaged plates are KEPT until the transaction has
+  confirmed. A partial set prints its strings as PARTIAL and UNCHECKED. Exit:
+  0 clean; 16 only after every check has passed, when a correction was applied
+  or a damaged copy was set aside; 2 for a set that does not re-derive its
+  content id, mixed sets, partial-set lengths no encoder writes, a string
+  whose padding does not round-trip, or an unreadable string in a partial set
+  (a refusal after a correction is 2, never 18: nothing is printed); 8 for
+  argv material, `--out` onto the input, or a world-readable stdout file
+  (judged before reading; `--allow-world-readable`); 64 for a separator mt
+  cannot read back and for `--json`, `--quiet`, `--transaction`,
+  `--bitcoin-cli` and `--offline`, which repair does not take. `--out FILE` is
+  created 0600 and overwrites, as for `encode`. Seven new rows in
+  `tests/refusals.toml`.
 - **`--offline`** on `encode`, `decode` and `inspect` (Brian's ruling
   2026-11-26, exit-code spec §2b item 1): mt runs no `bitcoin-cli`, not even
   one on `PATH`, says no node was asked (`--offline: no node was asked` heads
@@ -129,7 +168,62 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
   and prints a failing step's stderr.
 
 ### Fixed
+- **§8.2f: no argument value is echoed by the argument parser** (the L1
+  review's C1). One confusable (`o` typed for `0`), wrapping quotes or
+  brackets, a trailing `.` or `,`, a zero-width or format character, a
+  typographic dash, `in=` without `--`, or odd-length hex took an `mt1` string
+  or a transaction past the classifier, and clap printed it whole at exit 64.
+  Every clap error that would carry a value is now mt's own exit-64 text,
+  naming the argument by position and length (with the purge recipe for 16 or
+  more characters); a mistyped option is still named. The classifier also
+  drops format characters and dashes, trims edge punctuation, accepts the
+  reader's confusables (at most 4 to a piece) after an `mt1` prefix, reads
+  `name=value`, and takes odd-length hex, so `--allow-argv-secret` admits
+  those spellings. An elided chunk must now be laid out as one (unbroken, or
+  groups of one length), so a punctuation-free `--to-label` sentence is no
+  longer refused (I2).
+- **mt's own messages name a dense typed value by position** (the L1
+  review r2's I-1). `cannot read <--in>`, `--transaction`, the `--separator`
+  refusals, the same-file refusal, the `--out` write failure and the bearer
+  warning naming the written file, the file-mode warning and the
+  `--bitcoin-cli` line show a value with 37 or more letters and digits as
+  `the --in value (argument N, L characters)`, and a refusal adds the purge
+  recipe. A shorter value is printed as before.
+- `--input-value` and the legend's `--from`, `--to` and `--to-label` follow
+  the same rule (r3 I-1): a dense `--input-value` is refused whole, named by
+  position, with the purge recipe; a legend field is named by position when
+  it holds a word of 16+ letters and digits that is no short hex id, and
+  printed as typed otherwise.
+- **`mt1-…` and `mtl-…` file names and labels are no longer refused** (r2
+  I-2): an `mt1` string that uses a confusable, or any `mt1` string with no
+  elided head, must be laid out as one (unbroken, or groups of one length).
+- clap's replaced text again carries `a value is required … but none was
+  supplied`, `[possible values: …]`, a suggested option or verb, and clap's
+  reason for a value under 16 characters; a mistyped option is echoed only
+  within two edits of a real name or as `--` and at most 10 letters (r2
+  m1-m3).
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
+
+## mt-codec [Unreleased]
+
+### Changed — BREAKING (the 0.X axis: the next release is 0.3.0)
+- **`DecodedChunk` is `#[non_exhaustive]`** and carries its corrected symbols
+  in a private field, read through `symbols()`, `corrected_string()`,
+  `canonical_string()` (the string a conforming encoder writes for its header
+  and payload) and `is_canonical()` (false when its padding bits are not
+  zero). Constructing a `DecodedChunk` with a struct literal outside the crate
+  no longer compiles.
+- **`Error::PartialChunkLength { index, count, found }` is a new variant of the
+  public `Error` enum,** returned by `decode_partial` for a partial set's chunk
+  lengths that no encoder writes.
+
+### Added
+- **`pipeline::decode_partial` and `PartialSet`** (re-exported from
+  `string_layer`): `decode`'s reading and grouping without requiring a
+  complete set, for `mt repair`. `decode`'s own refusals and their order are
+  unchanged.
+
+me-cli pins mt-codec at `eec7910` and is unaffected until it moves its pin.
 
 ## mt-cli [0.2.0] — 2026-11-04
 

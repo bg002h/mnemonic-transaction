@@ -27,6 +27,10 @@ pub struct Refusal {
     /// The exit-code class this refusal falls in (exit-code spec §3), chosen
     /// where the refusal is built so no refusal goes unclassified (R13).
     pub class: Exit,
+    /// The program the header names: `mt`, or the name a library caller
+    /// speaks as (`mnemonic`, for `mnemonic repair`). Set before the text is
+    /// wrapped; only the header carries it.
+    pub prog: String,
     /// The verb that refused, e.g. `encode`.
     pub verb: String,
     /// The spec reference, e.g. `§8.2b`.
@@ -45,6 +49,11 @@ pub struct Refusal {
     /// it scannable. `wrap` splits on whitespace, so it silently collapsed
     /// `chunk   4   3 of 4` into `chunk 4 3 of 4`.
     pub verbatim: Option<String>,
+    /// A value the operator typed was named by position because it may be
+    /// bearer material (`validate::dense_name`): the refusal ends with the
+    /// purge recipe for `{prog} {verb}`, built at display time so a library
+    /// caller's name is the one matched.
+    pub purge: bool,
 }
 
 impl Refusal {
@@ -58,12 +67,14 @@ impl Refusal {
     ) -> Self {
         Self {
             class,
+            prog: "mt".to_string(),
             verb: verb.into(),
             section: section.into(),
             verdict: verdict.into(),
             mechanism: mechanism.into(),
             remedy: None,
             verbatim: None,
+            purge: false,
         }
     }
 
@@ -80,7 +91,20 @@ impl Refusal {
         self.verbatim = Some(block.into());
         self
     }
+
+    /// End with the purge recipe when `dense` (a typed value was named by
+    /// position, L1 review r2 I-1).
+    #[must_use]
+    pub fn with_purge_if(mut self, dense: bool) -> Self {
+        self.purge |= dense;
+        self
+    }
 }
+
+/// What a refusal that named a typed value by position adds before the recipe.
+pub const PURGE_LEAD: &str = "mt does not print that value back. If it held a transaction or an \
+     mt1 string, it is now in your shell history: purge it as below, and re-run with the \
+     material in a file or on stdin.";
 
 /// What an internal error (exit 101) adds below its mechanism.
 const INTERNAL_REPORT: &str = "This is a bug in mt, not a problem with your input or your \
@@ -92,7 +116,8 @@ impl fmt::Display for Refusal {
         let internal = self.class == Exit::INTERNAL;
         writeln!(
             f,
-            "mt {}: {} — {}, {}",
+            "{} {}: {} — {}, {}",
+            self.prog,
             self.verb,
             if internal {
                 "INTERNAL ERROR"
@@ -121,6 +146,20 @@ impl fmt::Display for Refusal {
         if let Some(v) = &self.verbatim {
             writeln!(f)?;
             for line in v.lines() {
+                writeln!(f, "  {line}")?;
+            }
+        }
+        if self.purge {
+            writeln!(f)?;
+            for line in wrap(PURGE_LEAD, 68) {
+                writeln!(f, "  {line}")?;
+            }
+            writeln!(f)?;
+            let block = mnemonic_io_lib::remedy::history_purge_block(&format!(
+                "{} {}",
+                self.prog, self.verb
+            ));
+            for line in block.lines() {
                 writeln!(f, "  {line}")?;
             }
         }
@@ -159,7 +198,7 @@ impl fmt::Display for Warning {
     }
 }
 
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.split('\n') {
         let mut line = String::new();

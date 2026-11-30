@@ -134,3 +134,245 @@ pub mod exit {
     pub const USAGE: i32 = 64;
     pub const INTERNAL: i32 = 101;
 }
+
+/// §8.2f's argv spellings, shared by `refusals.rs` (the grids) and
+/// `lib_repair.rs` (the classifier-equals-binary property row).
+///
+/// **The L1 review's C1 table, row for row** (review-diff-l1-r1-opus.md): each
+/// is a bearer string as an operator might paste it, measured to reach clap
+/// and be echoed whole at exit 64 before the fold. `classified` says whether
+/// `argv_carrier` now names it (refused, exit 8, and admitted by
+/// `--allow-argv-secret`); the rest reach clap, which must not echo them.
+/// Public vectors only: the corpus's `even` vector and `p5_base.json`.
+pub mod argv_spellings {
+    pub struct Spelling {
+        pub name: &'static str,
+        pub token: String,
+        pub classified: bool,
+    }
+
+    fn corpus() -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(mt_codec::VECTORS_V1_JSON).unwrap()["vectors"][0]
+            .clone()
+    }
+
+    fn p5() -> serde_json::Value {
+        serde_json::from_str(include_str!("../fixtures/p5_base.json")).unwrap()
+    }
+
+    /// `s` with the first `from` at index 3 or later replaced by `to`, `n`
+    /// times: a misread past the prefix, where the reader autocorrects.
+    fn misread(s: &str, from: char, to: char, n: usize) -> String {
+        let mut c: Vec<char> = s.chars().collect();
+        let mut left = n;
+        for x in c.iter_mut().skip(3) {
+            if left > 0 && *x == from {
+                *x = to;
+                left -= 1;
+            }
+        }
+        assert_eq!(left, 0, "{s} has fewer than {n} {from:?} past the prefix");
+        c.into_iter().collect()
+    }
+
+    fn grouped(s: &str, n: usize, sep: &str) -> String {
+        s.chars()
+            .collect::<Vec<_>>()
+            .chunks(n)
+            .map(|c| c.iter().collect::<String>())
+            .collect::<Vec<_>>()
+            .join(sep)
+    }
+
+    pub fn bearer() -> Vec<Spelling> {
+        let v = corpus();
+        let s = v["strings"][0].as_str().unwrap().to_string();
+        let s2 = v["strings"][1].as_str().unwrap().to_string();
+        let e = v["strings_elided"][1].as_str().unwrap().to_string();
+        let hex = v["raw_hex"].as_str().unwrap().to_string();
+        let psbt = p5()["finalized_psbt_b64"].as_str().unwrap().to_string();
+        let mut zw = s.clone();
+        zw.insert(40, '\u{200B}');
+        let row = |name, token: String, classified| Spelling {
+            name,
+            token,
+            classified,
+        };
+        vec![
+            row("one `0` typed as `o`", misread(&s, '0', 'o', 1), true),
+            row("one `l` typed as `1`", misread(&s, 'l', '1', 1), true),
+            row("one `l` typed as `i`", misread(&s, 'l', 'i', 1), true),
+            row("one `q` typed as `b`", misread(&s, 'q', 'b', 1), true),
+            row("four confusables", misread(&s, 'q', 'o', 4), true),
+            row(
+                "UPPERCASE with an `O`",
+                misread(&s, '0', 'o', 1).to_uppercase(),
+                true,
+            ),
+            row("a trailing `.`", format!("{s}."), true),
+            row("a trailing `,`", format!("{s},"), true),
+            row("two strings joined by `,`", format!("{s},{s2}"), true),
+            row("two strings joined by `; `", format!("{s}; {s2}"), true),
+            row("curly quotes", format!("\u{201C}{s}\u{201D}"), true),
+            row("backticks", format!("`{s}`"), true),
+            row("parentheses", format!("({s})"), true),
+            row("angle brackets", format!("<{s}>"), true),
+            row("a U+200B inside", zw, true),
+            row("a U+FEFF before", format!("\u{FEFF}{s}"), true),
+            row("grouped with U+2011", grouped(&s, 4, "\u{2011}"), true),
+            row("grouped with U+2013", grouped(&s, 4, "\u{2013}"), true),
+            row("`in=` without `--`", format!("in={s}"), true),
+            row(
+                "raw hex, one character lost",
+                hex[..hex.len() - 1].to_string(),
+                true,
+            ),
+            row("raw hex, quoted", format!("\"{hex}\""), true),
+            row("raw hex and `;`", format!("{hex};"), true),
+            row("a stray quote before a PSBT", format!("'{psbt}"), true),
+            // Past the classifier: no shape rule reaches these without
+            // refusing ordinary values, so the parser must not echo them.
+            row("grouped with `.`", grouped(&s, 4, "."), false),
+            row("grouped with `/`", grouped(&s, 4, "/"), false),
+            row("grouped with `_`", grouped(&s, 4, "_"), false),
+            row("grouped with `:`", grouped(&s, 4, ":"), false),
+            row("five confusables", misread(&s, 'q', 'o', 5), false),
+            row(
+                "an elided chunk with one `o`",
+                misread(&e, '0', 'o', 1),
+                false,
+            ),
+            row(
+                "an elided chunk, ragged groups",
+                {
+                    let (a, b) = e.split_at(5);
+                    let (b, c) = b.split_at(9);
+                    format!("{a} {b} {c}")
+                },
+                false,
+            ),
+        ]
+    }
+
+    /// Values that are no carrier: none may be classified or refused.
+    pub fn controls() -> Vec<String> {
+        vec![
+            "the rent and the tax payment due next week sent at dawn".into(),
+            "the-rent-and-the-tax-payment-due-next-week-sent-at-dawn".into(),
+            "the\trent\tand\tthe\ttax\tpayment\tdue\tnext\tweek\tsent\tat\tdawn".into(),
+            "pay the rest to the cold wallet next week after the fee drops".into(),
+            "mt1-2026-08-23-cold-storage-transfer.txt".into(),
+            "mt1-2026-08-23-cold-storage-transfer-copy-for-the-bank-box".into(),
+            "plate-set-seventeen-copy-for-the-safe-deposit-box".into(),
+            "ca5e".repeat(16),
+            "qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr".into(),
+            format!("md1{}", "q".repeat(60)),
+            // L1 review r2 I-2: `mt1-`/`mtl-` names and labels with at most 4
+            // confusables, which the widened mt1 arm refused before it asked
+            // a confusable piece for a string's layout.
+            "mt1-plates-scanned-twenty-third-august-at-the-bank".into(),
+            "mtl-transfer-to-the-cold-wallet-at-the-safe-deposit".into(),
+            "MTL quarterly payment and the rent due next week sent at dawn".into(),
+            "mt1 quarterly payment and the rent due next week sent at dawn".into(),
+            "m t 1 quarterly payment and the rent due next week sent at dawn".into(),
+        ]
+    }
+
+    /// Where a flag-value row reads its input from.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Stdin {
+        /// The corpus vector's mt1 set.
+        Set,
+        /// The corpus vector's raw transaction.
+        Tx,
+    }
+
+    /// One of mt's own flags taking an unclassified spelling as its value
+    /// (L1 review r2 I-1, r3 I-1 and m-2). mt's own refusals, warnings and
+    /// legend print these values, so each must be shown by position and
+    /// length, never as typed.
+    pub struct Placement {
+        pub verb: &'static str,
+        pub before: &'static [&'static str],
+        pub flag: &'static str,
+        /// `--flag=value` rather than `--flag value`.
+        pub joined: bool,
+        /// Put in front of the spelling (`0:` for `--input-value`).
+        pub prefix: &'static str,
+        pub stdin: Stdin,
+        /// `--in <the set>` as well (for `--transaction`, `--bitcoin-cli`).
+        pub with_in: bool,
+    }
+
+    pub fn flag_placements() -> Vec<Placement> {
+        let p = |verb, before, flag, joined, prefix, stdin, with_in| Placement {
+            verb,
+            before,
+            flag,
+            joined,
+            prefix,
+            stdin,
+            with_in,
+        };
+        vec![
+            p("encode", &[], "--in", false, "", Stdin::Set, false),
+            p("verify", &[], "--in", true, "", Stdin::Set, false),
+            p("repair", &[], "--in", false, "", Stdin::Set, false),
+            p("decode", &[], "--in", true, "", Stdin::Set, false),
+            p("inspect", &[], "--in", false, "", Stdin::Set, false),
+            p(
+                "encode",
+                &["--group-size", "4"],
+                "--separator",
+                false,
+                "",
+                Stdin::Tx,
+                false,
+            ),
+            p(
+                "repair",
+                &["--group-size", "4"],
+                "--separator",
+                true,
+                "",
+                Stdin::Set,
+                false,
+            ),
+            p("repair", &[], "--out", false, "", Stdin::Set, false),
+            p("repair", &[], "--out", true, "", Stdin::Set, false),
+            p("verify", &[], "--transaction", false, "", Stdin::Set, true),
+            p("decode", &[], "--bitcoin-cli", false, "", Stdin::Set, true),
+            p(
+                "encode",
+                &[],
+                "--input-value",
+                false,
+                "0:",
+                Stdin::Tx,
+                false,
+            ),
+            p("encode", &[], "--input-value", true, "0:", Stdin::Tx, false),
+            p("encode", &[], "--to-label", false, "", Stdin::Tx, false),
+            p("encode", &[], "--from", true, "", Stdin::Tx, false),
+            p("encode", &[], "--to", false, "", Stdin::Tx, false),
+        ]
+    }
+
+    /// Lowercased with everything but ASCII letters and digits removed: the
+    /// form a leak is measured in, so an echo regrouped, reflowed or split by
+    /// any separator is still caught.
+    fn alnum(s: &str) -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase()
+    }
+
+    /// Does any 16-symbol window of `material` appear in `stderr`?
+    pub fn leaks(material: &str, stderr: &str) -> bool {
+        let m: Vec<char> = alnum(material).chars().collect();
+        let e = alnum(stderr);
+        m.windows(16)
+            .any(|w| e.contains(&w.iter().collect::<String>()))
+    }
+}

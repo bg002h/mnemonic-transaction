@@ -232,6 +232,26 @@ have "$WORK/c2.err" "pos "                "...localises each correction"
 have "$WORK/c2.err" "read "               "...and gives the BEFORE-value"
 have "$WORK/c2.err" "corrected to "       "...beside the after-value"
 
+step "\$ mt repair < mistyped.txt                 (print the strings to re-cut)"
+# SPEC_mt decision 1f: repair prints the CORRECTED strings, chunk order, in
+# encode's layout, and says they are corrected, not verified. 16, as verify.
+rc=0
+"$MT" repair --in "$WORK/mistyped.txt" >"$WORK/c4.out" 2>"$WORK/c4.err" || rc=$?
+sed 's/^/    | /' "$WORK/c4.err"
+step "assertions:"
+code "$rc" 16 "exit 16: a correction was applied (REPAIRED)"
+have "$WORK/c4.err" "mt repair: CORRECTED"            "the notice leads stderr"
+have "$WORK/c4.err" "CORRECTED, not verified"         "...and says what the strings are NOT"
+have "$WORK/c4.err" "KEEP the damaged plates"         "...and tells the operator to keep the plates"
+have "$WORK/c4.err" "string 1 of the input"           "names the plate by its place in the input"
+# Byte for byte: typed.txt is the vector's strings joined by newlines, with
+# no final newline; repair ends every line with one.
+if cmp -s "$WORK/c4.out" <(cat "$WORK/typed.txt"; echo); then
+  printf '    ok   %s\n' "stdout is the set as encode wrote it"
+else
+  printf '    FAIL %s\n' "stdout is the set as encode wrote it"; FAILED=1
+fi
+
 step "\$ mt verify < drawer-scrap.txt             (one plate damaged past t = 4)"
 rc=0
 "$MT" verify --in "$WORK/drawer-scrap.txt" >/dev/null 2>"$WORK/c3.err" || rc=$?
