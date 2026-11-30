@@ -982,7 +982,11 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
             let f = tmp(body);
             let out = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
             let err = String::from_utf8_lossy(&out.stderr).into_owned();
-            assert!(!out.status.success(), "{label}/{verb} accepted ms1:\n{err}");
+            assert_eq!(
+                out.status.code(),
+                Some(INVALID),
+                "{label}/{verb} accepted ms1:\n{err}"
+            );
             assert!(
                 err.contains("REFUSED — §8.9,"),
                 "{label}/{verb}: expected §8.9, got:\n{err}"

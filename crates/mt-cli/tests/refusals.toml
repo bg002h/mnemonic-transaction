@@ -176,6 +176,7 @@ class = "INVALID"
 spec  = "§8.9"
 test  = "bh1125_t2_ms1_anywhere_in_the_input_is_refused"
 check = "src/validate.rs::secret_guard"
+class = "INVALID"
 
 # NORMATIVE AND OUTSIDE §8's NUMBERING. §6a rules that mt compares the value
 # gettxout returns against the PSBT's own UTXO record and refuses on mismatch,

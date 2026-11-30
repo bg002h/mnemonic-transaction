@@ -397,7 +397,7 @@ fn bh1119_mt_i24_refused_before_allow_argv_secret() {
 fn secmn_mt_u1_after_command_line_guard_purge_recipe() {
     let raw = raw_hex();
     let (rc, out, err) = run_os(&[b"encode", raw.as_bytes(), b"--in", b"\xff"]);
-    assert_eq!(rc, Some(1), "stderr:\n{err}");
+    assert_eq!(rc, Some(8), "stderr:\n{err}");
     assert!(out.is_empty(), "a refusal wrote to stdout:\n{out}");
     assert!(
         !flat(&err).contains("is not valid UTF-8"),
