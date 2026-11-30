@@ -9,7 +9,8 @@
 #
 # Inputs are the public vectors in crates/mt-codec/src/test_vectors/mt1_v1.json
 # ("even"), written 0600 into a fresh directory under /scratch/cache.
-# Rows AW23-AW25 were added by fold-fix-mt-argv-b-1130 (architect rulings).
+# Rows AW23-AW25 were added by fold-fix-mt-argv-b-1130 (architect rulings);
+# AW26-AW28 by fold-fix2-mt-argv-b-1130 (review rv-fix-mt-argv-b-1130).
 # WHAT THIS DOES NOT COVER: it asserts nothing (it prints; the FIX's rows in
 # tests/argv_accept_warn.rs assert); it needs no node (every node verb runs
 # with --offline); it does not run the history_purge pty tests.
@@ -68,6 +69,9 @@ printf '%s\n' "${S[@]:1}" > even.rest
 row AW23 encode --offline --input-value 0:50 --in even.hex "$H"
 STDIN=even.hex row AW24 encode --offline --input-value 0:50 - "$H"
 row AW25 repair --in even.rest "${S[0]}"
+row AW26 encode --offline --group-size "${S[0]}"
+row AW27 decode --offline "${S[@]:0:5}"
+row AW28 verify --in even.mt1 --transaction "$H"
 printf '=== reference: file forms\n'
 row REF01 encode --offline --input-value 0:50 --in even.hex
 row REF02 decode --offline --in even.mt1
