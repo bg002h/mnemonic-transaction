@@ -389,20 +389,27 @@ fn bh1119_mt_i24_refused_before_allow_argv_secret() {
     assert!(!err.contains(&raw[..16]), "material echoed:\n{err}");
 }
 
-/// X2 (mt-u1-before-argv-guard-no-purge): the §8.2f `command_line_guard` runs on
-/// the lossy argv BEFORE the U1 non-UTF-8 refusal, so bearer material typed
-/// beside a non-UTF-8 argument still gets the purge recipe on that run.
+/// X2 (mt-u1-before-argv-guard-no-purge), as FIX_mt_argv_1130 keeps it: the
+/// §8.2f warning and its purge block are written BEFORE the U1 non-UTF-8
+/// refusal (64), so bearer material typed beside a non-UTF-8 argument still
+/// gets its purge recipe on that run.
 #[cfg(unix)]
 #[test]
 fn secmn_mt_u1_after_command_line_guard_purge_recipe() {
     let raw = raw_hex();
     let (rc, out, err) = run_os(&[b"encode", raw.as_bytes(), b"--in", b"\xff"]);
-    assert_eq!(rc, Some(8), "stderr:\n{err}");
+    assert_eq!(rc, Some(64), "stderr:\n{err}");
     assert!(out.is_empty(), "a refusal wrote to stdout:\n{out}");
     assert!(
-        !flat(&err).contains("is not valid UTF-8"),
-        "U1 ran before the guard:\n{err}"
+        err.starts_with(&format!(
+            "warning: argument 2 ({} characters) looks like a bearer string",
+            raw.chars().count()
+        )),
+        "the warning comes first:\n{err}"
     );
+    let warned = err.find("looks like a bearer string").unwrap();
+    let utf8 = err.find("is not valid UTF-8").expect("U1 refusal missing");
+    assert!(warned < utf8, "U1 ran before the warning:\n{err}");
     assert!(flat(&err).contains("history"), "no purge recipe:\n{err}");
     assert!(!err.contains(&raw[..16]), "material echoed:\n{err}");
 }
