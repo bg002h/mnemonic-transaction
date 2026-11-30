@@ -834,10 +834,12 @@ fn read_encode_file(path: &std::path::Path) -> Result<Vec<u8>, Refusal> {
 pub fn input_endpoint(
     path: Option<&std::path::Path>,
     has_argv_material: bool,
+    stdin_dash: bool,
 ) -> Option<mnemonic_io_lib::write::Endpoint<'_>> {
     match path {
         Some(p) => Some(mnemonic_io_lib::write::Endpoint::Path(p)),
-        None if has_argv_material => None,
+        // `-` typed beside argv material reads stdin too (§3 item 3).
+        None if has_argv_material && !stdin_dash => None,
         None => Some(mnemonic_io_lib::write::Endpoint::Stdin),
     }
 }
@@ -903,7 +905,11 @@ fn encode(
             Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
-        input_endpoint(args.r#in.as_deref(), argv_material.is_some()),
+        input_endpoint(
+            args.r#in.as_deref(),
+            argv_material.is_some(),
+            args.stdin_dash.is_some(),
+        ),
     )?;
 
     let raw = match (&args.r#in, argv_material) {
@@ -1787,9 +1793,10 @@ fn finding_texts(f: &validate::PsbtFinding) -> (String, String) {
 fn read_input(
     path: &Option<std::path::PathBuf>,
     argv_material: Option<Vec<u8>>,
+    stdin_dash: bool,
     verb: &str,
 ) -> Result<String, Refusal> {
-    let bytes = read_input_bytes(path, argv_material, verb)?;
+    let bytes = read_input_bytes(path, argv_material, stdin_dash, verb)?;
     input_text(bytes, verb)
 }
 
@@ -1799,11 +1806,13 @@ fn read_input(
 fn read_input_bytes(
     path: &Option<std::path::PathBuf>,
     argv_material: Option<Vec<u8>>,
+    stdin_dash: bool,
     verb: &str,
 ) -> Result<Vec<u8>, Refusal> {
     read_input_bytes_from(
         path,
         argv_material,
+        stdin_dash,
         verb,
         &mut std::io::stdin(),
         &mut std::io::stderr(),
@@ -1814,6 +1823,7 @@ fn read_input_bytes(
 pub fn read_input_bytes_from(
     path: &Option<std::path::PathBuf>,
     argv_material: Option<Vec<u8>>,
+    stdin_dash: bool,
     verb: &str,
     stdin: &mut dyn Read,
     _stderr: &mut dyn Write,
@@ -1844,6 +1854,20 @@ pub fn read_input_bytes_from(
         (Some(p), None) => read_file(p)?,
         // §6d: the admitted material arrives here, by the `--in` path, rather
         // than going back to clap as a positional.
+        // With `-` typed beside it (and no `--in`) standard input is read to
+        // the end and its lines follow the argument lines; with `-` omitted
+        // stdin is not read.
+        (None, Some(mut material)) if stdin_dash => {
+            let mut buf = Vec::new();
+            stdin.read_to_end(&mut buf).map_err(|e| {
+                Refusal::new(Exit::IO, verb, "§1.1e", "cannot read stdin", format!("{e}"))
+            })?;
+            if !material.is_empty() && !material.ends_with(b"\n") && !buf.is_empty() {
+                material.push(b'\n');
+            }
+            material.extend_from_slice(&buf);
+            material
+        }
         (None, Some(material)) => material,
         (None, None) => {
             let mut buf = Vec::new();
@@ -2241,9 +2265,18 @@ fn decode(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
     validate::same_file_guard(
         "decode",
         mnemonic_io_lib::write::Endpoint::Stdout,
-        input_endpoint(args.r#in.as_deref(), argv_material.is_some()),
+        input_endpoint(
+            args.r#in.as_deref(),
+            argv_material.is_some(),
+            args.stdin_dash.is_some(),
+        ),
     )?;
-    let text = read_input(&args.r#in, argv_material, "decode")?;
+    let text = read_input(
+        &args.r#in,
+        argv_material,
+        args.stdin_dash.is_some(),
+        "decode",
+    )?;
     let read = read_strings::read(&text, "decode")?;
     let strings = read.strings.clone();
     let set = pipeline::decode(&strings).map_err(|e| explain_failure(&strings, "decode", &e))?;
@@ -2401,7 +2434,12 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
     bitcoin_cli_unsupported_guard(node::is_named(), "verify")?;
     offline_unsupported_guard(args.offline, "verify")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "verify")?;
-    let text = read_input(&args.r#in, argv_material, "verify")?;
+    let text = read_input(
+        &args.r#in,
+        argv_material,
+        args.stdin_dash.is_some(),
+        "verify",
+    )?;
     let read = read_strings::read(&text, "verify")?;
     let strings = read.strings.clone();
     let set = pipeline::decode(&strings).map_err(|e| explain_failure(&strings, "verify", &e))?;
@@ -2706,7 +2744,11 @@ fn inspect(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal
     validate::same_file_guard(
         "inspect",
         mnemonic_io_lib::write::Endpoint::Stdout,
-        input_endpoint(args.r#in.as_deref(), argv_material.is_some()),
+        input_endpoint(
+            args.r#in.as_deref(),
+            argv_material.is_some(),
+            args.stdin_dash.is_some(),
+        ),
     )?;
     // `inspect` reads BYTES and routes on what they ARE (I5, I6), in order:
     // empty input stays on the strings path ("no strings found in the input"
@@ -2715,7 +2757,12 @@ fn inspect(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal
     // it carries `m` and `t` and never decodes to `psbt\xff`) is a transaction
     // subject; otherwise UTF-8 text that opens like a set goes to the strings
     // reader; otherwise the sniffer's own refusal, naming `inspect`.
-    let bytes = read_input_bytes(&args.r#in, argv_material, "inspect")?;
+    let bytes = read_input_bytes(
+        &args.r#in,
+        argv_material,
+        args.stdin_dash.is_some(),
+        "inspect",
+    )?;
     let text = if bytes.iter().all(|b| b.is_ascii_whitespace()) {
         input_text(bytes, "inspect")?
     } else {

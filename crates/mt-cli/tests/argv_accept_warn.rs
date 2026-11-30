@@ -88,7 +88,7 @@ fn mt_run(args: &[&str], stdin: Option<&[u8]>, dir: Option<&Path>) -> Run {
     .stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     if let Some(bytes) = stdin {
-        child.stdin.take().unwrap().write_all(bytes).unwrap();
+        let _ = child.stdin.take().unwrap().write_all(bytes);
     }
     let o = child.wait_with_output().unwrap();
     Run {
@@ -879,4 +879,39 @@ fn mt_argv_aw_28_verify_transaction_value_warns_with_verify_channel() {
     );
     assert_eq!(r.err.matches(PURGE).count(), 1, "{}", r.err);
     assert_no_echo(&fx.hex, &r.err, "aw_28");
+}
+
+// ── aw_29, aw_30: `-` beside argv material reads stdin (FIX §3 item 3) ──────
+
+#[test]
+fn mt_argv_aw_29_decode_dash_beside_argv_material_reads_stdin() {
+    let fx = Fx::new();
+    let rest = fx.s[1..].join("\n");
+    let r = fx.run_stdin(&["decode", "--offline", "-", &fx.s[0]], &rest);
+    assert_eq!(r.rc, OK, "{}", r.err);
+    assert_eq!(lines(&r.out), 1);
+    let h = head(
+        &[warning(4, 87, E_MT1_TAKEN)],
+        &[&ch_mt1("decode")],
+        "mt decode",
+    );
+    assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
+    assert_no_echo(&fx.s[0], &r.err, "aw_29");
+}
+
+#[test]
+fn mt_argv_aw_30_repair_dash_beside_argv_material_reads_stdin() {
+    let fx = Fx::new();
+    let rest = fx.s[1..].join("\n");
+    let r = fx.run_stdin(&["repair", "-", &fx.s[0]], &rest);
+    assert_eq!(r.rc, OK, "{}", r.err);
+    assert_eq!(lines(&r.out), 6);
+    let want: Vec<&str> = fx.s.iter().map(String::as_str).collect();
+    assert_eq!(r.out.lines().collect::<Vec<_>>(), want, "index order");
+    let h = head(
+        &[warning(3, 87, E_MT1_TAKEN)],
+        &[&ch_mt1("repair")],
+        "mt repair",
+    );
+    assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
 }
