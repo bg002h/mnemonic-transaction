@@ -80,6 +80,49 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
   - Every command-line (64) check runs before the §8.2i same-file refusal,
     which stats files (R2).
   - The root `--help` ends with the exit-status legend (R11).
+- **Static musl Linux binaries.** The release workflow builds
+  `x86_64-unknown-linux-musl` (natively, with `musl-gcc`) and
+  `aarch64-unknown-linux-musl` (with `cross`) and ships them as
+  `mt-<version>-x86_64-linux-musl.tar.gz` and
+  `mt-<version>-aarch64-linux-musl.tar.gz`, covered by the same signed
+  `SHA256SUMS.portable`. A new `musl test` job runs the suite on both musl
+  targets (native x86_64 and arm64 runners) and gates the release, and the
+  x86_64 build is refused if it is not static. The gnu archives are unchanged.
+
+### Changed
+- **Node answers (#17).** `bitcoin-cli` replies are read as JSON and as
+  three states: an RPC that fails or cannot be parsed is UNKNOWN, never
+  "spent". DEAD needs a synced `-txindex`. The README and spec state Bitcoin
+  Core 0.21 or newer.
+- **Transaction validity (#18).** `encode` refuses a transaction with no
+  outputs, an output above 21,000,000 BTC, outputs that total more, or an
+  input whose `non_witness_utxo` has no output at the spent index; `inspect`
+  warns on the same. Value sums are checked, so an overflow prints FEE
+  UNKNOWN instead of panicking.
+- **Set prefix (#19).** `decode` and `inspect` take the set prefix from the
+  corrected text, not the typed text. With `--elide-prefix`, `encode`'s
+  character counts are those of the printed plates, and a correction on an
+  elided line prints the plate position.
+- **Input parsing (#20).** One input is one PSBT or transaction: trailing
+  bytes or a second transaction are refused. Base64 is recognised by
+  decoding it.
+- **Decode strictness (#21).** mt-codec's decoder refuses a set that is not
+  the balanced split of §3b.
+- **Verdicts and notices (#22).** `decode --quiet` still prints warnings and
+  notices; `verify` prints OK only after the `--transaction` comparison has
+  passed.
+- **`inspect` routing (#23).** `inspect` routes on the input bytes. It
+  reports an unsigned or unfinalized PSBT (TX labelled PROVISIONAL), its
+  input values and findings, and a `non_witness_utxo` that does not hash to
+  the input's txid (fee UNVERIFIED, with a warning); `encode` still refuses
+  these. Every report JSON carries `"txid_provisional"`.
+- **Argument intake (#26).** A non-UTF-8 argument exits 64. `-` is accepted
+  as stdin on every verb and refused together with `--in`. `decode` and
+  `inspect` refuse `--transaction`. `--separator` refuses a newline.
+- **Output writes (#29).** A failed stdout write prints
+  `mt: cannot write the output: <error>` and exits 1 (before, exit 0), and
+  `encode --out` says when its write failed; mt refuses an output that is one
+  of its own input files.
 - **FIX-J: printed remedies (bh-mt-I22, I25).** The §8.1 and
   §10.10 remedies tell the operator to pass the `hex` field of `finalizepsbt`'s
   answer, not the whole answer. `scripts/live-smoke-test.sh` sets `umask 077`

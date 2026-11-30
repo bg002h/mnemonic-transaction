@@ -5,7 +5,8 @@
 # already proven for this dependency tree, and `descriptor-mnemonic` now runs the
 # same one green on all five targets.
 #
-# This repo shipped NO binaries at all, so this workflow covers all five targets.
+# This repo shipped NO binaries at all, so this workflow covers all five targets,
+# plus static musl builds for both Linux arches (`musl-test` runs the suite there).
 #
 # COMPOSES with the other tag-triggered workflows in this repo rather than
 # competing with them: it uses the same `gh release view || gh release create`
@@ -155,6 +156,69 @@ jobs:
         if: steps.docs.outputs.docs_only != 'true'
         run: cargo test --locked --workspace --doc
 
+  # THE SUITE ON MUSL. The linux-musl-* archives below are static binaries
+  # for musl hosts (Alpine, Void musl) and minimal or air-gapped boxes, so the
+  # suite runs on the musl target too, natively on both arches (an arm64
+  # runner, not cross under QEMU: cross cannot drive nextest, cross-rs#716).
+  # musl-gcc builds the only C dependency, the vendored libsecp256k1 in
+  # secp256k1-sys. crt-static stays at its musl default (ON); never pass
+  # `-Ctarget-feature=-crt-static` (rust#135244 links host glibc). Same shape
+  # as descriptor-mnemonic's `musl-check` job.
+  musl-test:
+    name: musl test (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref) || github.sha }}
+      - name: Docs-only change? (skips the steps below when every changed file is documentation)
+        if: github.event.inputs.tag == ''
+        id: docs
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CHECK_NAME: musl test (${{ matrix.target }})
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/docs-only.sh
+      - uses: dtolnay/rust-toolchain@master
+        if: steps.docs.outputs.docs_only != 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: Install musl-tools and the shells the history-purge tests drive
+        if: steps.docs.outputs.docs_only != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools zsh fish
+          /usr/bin/zsh --version
+          /usr/bin/fish --version
+      - name: Install cargo-nextest (pinned, checksum-verified)
+        if: steps.docs.outputs.docs_only != 'true'
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2.87.20
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - name: cargo nextest run (musl)
+        if: steps.docs.outputs.docs_only != 'true'
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo nextest run --locked --workspace --target ${{ matrix.target }} --no-fail-fast
+
   build:
     name: build mt (${{ matrix.name }})${{ (github.event.inputs.tag || startsWith(github.ref, 'refs/tags/')) && ' (tag)' || '' }}
     runs-on: ${{ matrix.os }}
@@ -170,7 +234,7 @@ jobs:
         # pull request whose head branch does not start with `release-` and has no
         # -alpha, -beta or -rc in it. A matrix leg cannot be skipped alone, so on a
         # draft or prerelease pull request the leg is absent.
-        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || (github.event_name == 'pull_request' && !github.event.pull_request.draft && !startsWith(github.head_ref, 'release-') && !contains(github.head_ref, '-alpha') && !contains(github.head_ref, '-beta') && !contains(github.head_ref, '-rc'))) && '[{"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","use_cross":false},{"name":"linux-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","use_cross":true},{"name":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","use_cross":false},{"name":"macos-aarch64","os":"macos-latest","target":"aarch64-apple-darwin","use_cross":false},{"name":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc","use_cross":false}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","use_cross":false},{"name":"linux-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","use_cross":true},{"name":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","use_cross":false},{"name":"macos-aarch64","os":"macos-latest","target":"aarch64-apple-darwin","use_cross":false}]') }}
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || (github.event_name == 'pull_request' && !github.event.pull_request.draft && !startsWith(github.head_ref, 'release-') && !contains(github.head_ref, '-alpha') && !contains(github.head_ref, '-beta') && !contains(github.head_ref, '-rc'))) && '[{"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","use_cross":false},{"name":"linux-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","use_cross":true},{"name":"linux-musl-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","use_cross":false,"musl_native":true},{"name":"linux-musl-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-musl","use_cross":true},{"name":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","use_cross":false},{"name":"macos-aarch64","os":"macos-latest","target":"aarch64-apple-darwin","use_cross":false},{"name":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc","use_cross":false}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","use_cross":false},{"name":"linux-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-gnu","use_cross":true},{"name":"linux-musl-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","use_cross":false,"musl_native":true},{"name":"linux-musl-aarch64","os":"ubuntu-latest","target":"aarch64-unknown-linux-musl","use_cross":true},{"name":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","use_cross":false},{"name":"macos-aarch64","os":"macos-latest","target":"aarch64-apple-darwin","use_cross":false}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -205,10 +269,18 @@ jobs:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: cross build --release --locked --target ${{ matrix.target }} -p mt-cli
 
+      # x86_64 musl builds natively and needs musl-gcc for secp256k1-sys's C;
+      # without it cc-rs falls back to the host gcc and links glibc objects.
+      # aarch64 musl builds with cross, whose image carries its own toolchain.
+      - name: Install musl-tools
+        if: matrix.musl_native && steps.docs.outputs.docs_only != 'true'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
       - name: Build (cargo)
         if: ${{ !matrix.use_cross && steps.docs.outputs.docs_only != 'true' }}
         env:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
+          CC_x86_64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked --target ${{ matrix.target }} -p mt-cli
 
       - name: Smoke-test the binary
@@ -225,6 +297,14 @@ jobs:
           "$BIN" --help >/dev/null
           "$BIN" encode --help >/dev/null
           echo "binary runs; subcommands resolve"
+          # A musl archive is only worth shipping if it is static.
+          if [ "${{ matrix.musl_native }}" = "true" ]; then
+            if readelf -lW "$BIN" | grep -q 'Requesting program interpreter'; then
+              echo "::error::$BIN has a program interpreter; the musl build is not static"
+              exit 1
+            fi
+            echo "static: no program interpreter"
+          fi
 
       - name: Stage binary
         if: steps.docs.outputs.docs_only != 'true'
@@ -248,7 +328,7 @@ jobs:
 
   assemble:
     name: assemble + release
-    needs: [test, build]
+    needs: [test, musl-test, build]
     if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.tag != '' || github.event.inputs.sign_dry_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -367,6 +447,10 @@ jobs:
 
           pack x86_64-unknown-linux-gnu     linux   amd64 ""
           pack aarch64-unknown-linux-gnu    linux   arm64 ""
+          # Static musl builds, named like the other constellation CLIs' musl
+          # assets (md-0.21.1-x86_64-linux-musl.tar.gz): "<arch>-linux" "musl".
+          pack x86_64-unknown-linux-musl    x86_64-linux  musl ""
+          pack aarch64-unknown-linux-musl   aarch64-linux musl ""
           pack x86_64-apple-darwin          macos   amd64 ""
           pack aarch64-apple-darwin         macos   arm64 ""
           pack x86_64-pc-windows-msvc       windows amd64 ".exe"

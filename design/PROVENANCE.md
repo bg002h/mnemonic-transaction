@@ -1,7 +1,17 @@
 # Provenance
 
-Every file here is COPIED from `mnemonic-engrave` and is not edited in this
-repo. The design lives there; this repo implements it.
+Every file below is COPIED from `mnemonic-engrave`. The design lives there;
+this repo implements it.
+
+**`design/SPEC_mt_v0_1.md` has diverged from its source.** It was edited in
+this repo by later fixes (node tri-state `323daa9`/`eadeef9`, transaction
+validity guards `bebedc7`, verdict notice `ea37b65`, output writes `c3b4012`)
+and the edits were not made in `mnemonic-engrave` first, so
+`scripts/check-provenance.sh` reports it `DRIFTED` and the source commit in
+the table is the copy's base, not its content. Reconciling the two is open:
+FOLLOWUPS `mt-spec-copy-diverged` (the output-writes part is also
+`mt-engrave-port-output-writes-spec`). The vector files are still identical
+to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
