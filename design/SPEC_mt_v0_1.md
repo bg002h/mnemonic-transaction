@@ -1367,10 +1367,9 @@ overturned an earlier assumption and are marked.
 
    **Verb ownership: `repair` moves to `mnemonic`** (Brian, 2026-11-28: *"work
    on mnemonic repair and then move and update docs"*; mnemonic-toolkit
-   `design/SPEC_repair_move.md`). Under that spec's option A, which is pending
-   Brian's card:
+   `design/SPEC_repair_move.md`). Under that spec's option A (decided, Brian 2026-11-29):
 
-   - `mnemonic repair --mt1` takes the set from `--in FILE` or stdin. It runs
+   - `mnemonic repair` takes an `mt1` set from positionals, `--in FILE` lines or stdin, as one set (positionals first, in argument order, then file lines); `--mt1` is optional, because an `mt1` string routes by its HRP (Brian, 2026-11-29, Batch 5b). It runs
      this section's code in process, through mt-cli's library
      (`mt_cli::repair::run`), so its stdout, stderr and exit status are this
      section's. Only the self-name differs: the notice's lead and each
@@ -1380,18 +1379,15 @@ overturned an earlier assumption and are marked.
    - `mt repair` stays and works as written here, then becomes **hidden** in
      the release after the toolkit's: it leaves `mt --help`, still runs with
      the same output and exit status, and prints one stderr note naming
-     `mnemonic repair --mt1`. It is removed in a later release (pending
-     Brian).
+     `mnemonic repair --mt1`. It is removed in `mt`'s first minor release after its hide release (Brian, 2026-11-29; mnemonic-toolkit `design/SPEC_repair_move.md` §6.4).
    - **Where the note goes.** After everything above, and before the
      write-failure line, which stays the last stderr line (§8.2i). The notice
      still leads stderr, because the note is never first. The note never
      changes the exit status, and a failed write of the note adds nothing.
    - `mt`'s argv classifier (§8.2f) is exported unchanged, as
-     `mt_cli::argv::argv_carrier`, so `mnemonic` warns on the same tokens.
-     `mnemonic` is stricter on two shapes and laxer on one, by design; the
-     toolkit spec lists them.
-   - `mr repair` is not part of this move: `mr1` is out of that cycle
-     (pending Brian).
+     `mt_cli::argv::argv_carrier`, so `mnemonic` classifies the same tokens.
+     `mnemonic` and `mt` both use what it names with a warning (Brian, 2026-11-29, Batch 5); the toolkit spec (§1.2, §3.2) lists every difference.
+   - `mr repair` is not part of this move: `mr1` is in scope (Brian, 2026-11-29: mr-codec is published in `bg002h/mnemonic-refugium-alpha`). Its design, including whether `mr repair` is hidden and removed on the same schedule, is decided in a revision of mnemonic-toolkit `design/SPEC_repair_move.md` before the mr1 build (§9 there); until then `mr repair` is unchanged.
 
 2. **Its own repository**, `mnemonic-transaction`, with **`mt-cli` and
    `mt-codec`** — matching the constellation's pattern exactly, and not a
@@ -2712,7 +2708,8 @@ exactly as permanent, as a machine-engraved one.
    → **use it as given, with a WARNING** that names the private channel and the
    history-purge recipe. Operator ruling 2026-08-23 refused it (exit 8);
    changed by Brian's ruling 2026-11-29 (Batch 5/5b;
-   `design/FIX_mt_argv_1130.md`), which moves it to accept and warn.
+   mnemonic-transaction `design/FIX_mt_argv_1130.md`), which moves it to
+   accept and warn.
 
    **A finalized transaction is a BEARER artifact** — anyone holding it can
    broadcast it, exactly like the plate it becomes. As an argument it lands in
@@ -2819,17 +2816,14 @@ exactly as permanent, as a machine-engraved one.
      of them in a piece. `read_strings` repairs exactly those (`1` and `i` to
      `l`, `o` to `0`, `b` to `6` or `8`), so a plate read with one `0` typed
      as `o`, the input `mt repair` exists for, is a bearer string here as it
-     is there. A piece needing more than 4 is past BCH's correction. A piece
-     that uses **any** confusable must also be laid out as a string is
-     printed or copied (the elided arm's layout rule, below): unbroken, or
-     groups of one length with the last no longer. That keeps `mt1-…` and
+     is there. A piece needing more than 4 is past BCH's correction. A value that begins with the prefix (no elided chunk before it) must also be laid out as strings are printed or copied, whether or not it uses a confusable: a new string starts at each group that begins `mt1`, `mtl` or `mti`, a group that is only the prefix is not counted, and each string's groups are unbroken, or of one length with the last no longer. That keeps `mt1-…` and
      `mtl-…` file names and labels out (`mt1-plates-scanned-…-at-the-bank`,
      `--to-label "MTL quarterly payment …"`): their
      words are ragged, and a plate copied with a typo keeps its grouping.
      **What is still warned about:** an unbroken name of `mt1` and 37 or more
      letters and digits with at most 4 of `1`, `b`, `i`, `o` and no `.`
      (`mt1strings2026augusttwentythirdcopyatthebank`). It is
-     indistinguishable from a string with a typo, and the refusal is the
+     indistinguishable from a string with a typo, and the warning is the
      safe reading; rename the file;
    - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
      `mt1`, is warned about when its normalised form is **at least 37 symbols, all
@@ -2841,7 +2835,7 @@ exactly as permanent, as a machine-engraved one.
      split gives it 21 or more payload bytes); a last chunk under 37 symbols
      holds at most 12 bytes, which is not a transaction on its own, and any
      other chunk on the same command line still warns about it. This arm takes no
-     confusables, since with no prefix to anchor it that would refuse prose.
+     confusables, since with no prefix to anchor it that would warn about prose.
      The alphabet excludes `1`, `b`, `i`, `o` and every character a path or
      number is made of, so a filename, an `INDEX:AMOUNT`, a txid (all hex:
      §10.10) and any HRP'd string (md1, mk1, ms1, bc1) are not taken for a
@@ -2851,8 +2845,7 @@ exactly as permanent, as a machine-engraved one.
    **What it does not recognise, and why that leaks nothing.** A string
    grouped with a separator other than whitespace or a dash (`.`, `/`, `_`,
    `:`), a piece with more than 4 confusables, an elided chunk or a
-   confusable piece with ragged groups, an elided chunk with a confusable in
-   it, and two strings joined by punctuation inside a piece are not
+   confusable piece with ragged groups, an elided chunk with a confusable in it, an `mt1` string whose groups are ragged, an `mt1` string with a confusable after an elided chunk in the same argument, and two strings joined by punctuation inside a piece are not
    classified. Two rules keep them off stderr.
 
    *The argument parser never prints an argument back.* Every parser error
@@ -2888,13 +2881,16 @@ exactly as permanent, as a machine-engraved one.
    words, printed so the plate can be labelled, and prose is dense by that
    count. They are named by position only when dense **and** some word of
    them (split at whitespace and dashes, punctuation removed) is 16 or more
-   letters and digits that are not a hex id under 100 digits: a run no
-   sentence has and a bearer string has however `.`, `/`, `_` or `:` split
-   it. A label of ordinary words, hyphenated or not, and a fingerprint or
-   64-digit wallet id, print as typed. The one bearer shape the legend still
-   prints is an elided chunk split by spaces or dashes into ragged groups
-   all under 16 symbols, which neither arm classifies; the label is the
-   operator's to check.
+   letters and digits that are not a hex id under 100 digits, as an
+   unbroken bearer string is however `.`, `/`, `_` or `:` split it (Brian,
+   2026-12-01: kept as built). A label whose words are all under 16 letters
+   and digits, hyphenated or not, and a fingerprint or 64-digit wallet id,
+   print as typed; a dense label with one longer word
+   (`Payment for the internationalization consulting retainer`) is named by
+   position. The bearer shapes the legend still prints are an `mt1` string
+   and an elided chunk split by spaces or dashes into groups all under 16
+   symbols: the ragged ones, which neither arm classifies, and the even
+   ones, which the warning names; the label is the operator's to check.
 
    It names the argument by its position on the command line and its length,
    and the option it was given to, never its content. The purge paragraph and

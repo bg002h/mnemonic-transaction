@@ -110,10 +110,7 @@ Criticals in a tree where all of the above already passed.
 **Not here.** The specification and implementation plan live in
 `mnemonic-engrave/design/`, and the files under `design/` listed in
 `design/PROVENANCE.md` are copies of them, checked by `check-provenance.sh`.
-**The spec copy has diverged:** `design/SPEC_mt_v0_1.md` was edited here by
-later fixes (node tri-state, transaction validity guards, verdict notice,
-output writes), so it is newer than its source, and `check-provenance.sh`
-reports it `DRIFTED` (FOLLOWUPS `mt-spec-copy-diverged`). If a `§`-reference in the code disagrees with the spec, the
+The spec copy is in sync with its source (`mnemonic-engrave` `37af1ce3`). If a `§`-reference in the code disagrees with the spec, the
 spec wins.
 
 Review reports persist verbatim in `design/agent-reports/`. Each was committed
