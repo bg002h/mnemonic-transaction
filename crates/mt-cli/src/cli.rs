@@ -51,13 +51,16 @@ enum Command {
     /// Report what is IN a set. Queries a local node AUTOMATICALLY if one is reachable.
     #[command(after_help = HELP_BITS_INSPECT)]
     Inspect(ReadArgs),
-    /// Print the corrected `mt1` strings: CORRECTED, not verified. Keep the damaged plates.
+    /// Deprecated: use `mnemonic repair --mt1` (it takes the same mt1 strings).
+    ///
+    /// Prints the corrected `mt1` strings: CORRECTED, not verified. Keep the
+    /// damaged plates.
     ///
     /// Reads the strings typed back from the steel, as `verify` does, and prints
     /// one string per chunk present, in chunk order, in `mt encode`'s layout.
     /// A complete set must re-derive its id first; a partial set is printed
     /// UNCHECKED. Never asks a node.
-    #[command(after_help = HELP_BITS_REPAIR)]
+    #[command(hide = true, after_help = HELP_BITS_REPAIR)]
     Repair(RepairArgs),
 }
 
@@ -807,11 +810,29 @@ fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> u8 {
     };
     let mut io = crate::repair::RepairIo::new(&mut stdin, &mut stdout, &mut stderr, facts);
     let outcome = crate::repair::run(req, &mut io);
+    // After the run (so decision 1f's notice still leads), and before the
+    // write-failure line (which stays last: out.rs S1).
+    let _ = repair_deprecation_note();
     if let Some(e) = &outcome.write_error {
         out::stderr_write(format_args!("mt: cannot write the output: {e}\n"));
     }
     outcome.code
 }
+
+/// The one stderr line `mt repair` prints once it has parsed, on success and
+/// refusal alike (mnemonic-toolkit `design/SPEC_repair_move.md` §6.1): the
+/// verb is hidden and deprecated in favour of `mnemonic repair --mt1`. A
+/// failed write of it adds nothing to the exit status. Shaped as a check so
+/// `scripts/mutate-refusals.sh` can neuter it (tests/refusals.toml).
+fn repair_deprecation_note() -> Result<(), Refusal> {
+    out::stderr_write(format_args!("{REPAIR_DEPRECATION_NOTE}\n"));
+    Ok(())
+}
+
+/// The note's text, exactly.
+pub(crate) const REPAIR_DEPRECATION_NOTE: &str = "note: `mt repair` is deprecated and will be \
+    removed in a later release; use `mnemonic repair --mt1`, which reads the same input and \
+    exits the same way.";
 
 /// `encode`'s `--in` arm, lifted so the two `--in` branches of the intake match
 /// share one reader rather than two copies of the same refusal.
