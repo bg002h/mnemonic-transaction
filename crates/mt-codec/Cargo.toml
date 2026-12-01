@@ -16,7 +16,6 @@ workspace = true
 name = "mt_codec"
 
 [dependencies]
-bitcoin = "0.32"
 thiserror = "2.0"
 
 [dev-dependencies]

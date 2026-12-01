@@ -20,12 +20,13 @@
 //! NUMS-derived target residues ([`crate::consts::MT_REGULAR_CONST`] /
 //! [`crate::consts::MT_LONG_CONST`]).
 //!
-//! This file exposes no top-level `encode_string` / `decode_string`: `mt1`'s
-//! header lives at the 5-bit symbol layer as **one 11-symbol header on every
-//! string** (`string_layer/header.rs`). An earlier version of this comment
-//! described a `SingleString`/`Chunked` split with 2- and 8-symbol headers —
-//! a shape `mt1` does not have and never shipped, since the operator's ruling
-//! removed the `chunked` bit in favour of per-field symbol alignment.
+//! This file exposes `encode_5bit_to_string` and `decode_string`, the top-level
+//! string entry points. `mt1`'s header lives at the 5-bit symbol layer as **one
+//! 11-symbol header on every string** (`string_layer/header.rs`). An earlier
+//! version of this comment described a `SingleString`/`Chunked` split with 2-
+//! and 8-symbol headers — a shape `mt1` does not have and never shipped, since
+//! the operator's ruling removed the `chunked` bit in favour of per-field symbol
+//! alignment.
 
 use super::bch_decode;
 use crate::consts::{HRP, MT_LONG_CONST, MT_REGULAR_CONST};
