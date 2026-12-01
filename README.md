@@ -6,8 +6,8 @@ nothing, signs nothing, and broadcasts nothing.
 
 > **The engraving is a BEARER instrument.** Anyone holding the plate can
 > broadcast the transaction. That single fact shapes most of this tool: what it
-> refuses, where it will and will not print things, and why it never takes a
-> transaction as a command-line argument.
+> refuses, where it will and will not print things, and why it warns when you
+> give it a transaction as a command-line argument.
 
 ## The five verbs
 
@@ -32,7 +32,7 @@ into one of its own input files.
 check passed; 64 = bad command line, nothing ran; 101 = internal error.
 Otherwise the sum (1 to 63) of: 1 a check said no (`verify --transaction` names
 another transaction, a node proves an input spent or disagrees with a value);
-2 an input is invalid; 8 refused (bearer material on the command line, a
+2 an input is invalid; 8 refused (a
 world-readable stdout, an output that is one of the inputs); 16 a correction was
 applied, or mt discarded a damaged copy of a chunk and tells you to re-cut it
 (the output is the same, and a plate is damaged); 32 a file or helper
@@ -42,9 +42,12 @@ or no `bitcoin-cli` at all, none named and none on `PATH`, is the offline path
 and stays 0). A script that accepts a corrected plate tests
 `[ $(( rc & ~16 )) -eq 0 ]`.
 
-Input comes from a **file or stdin, never an argument**: an argument lands in
-shell history and in `ps` for every user on the machine, and this material is
-bearer.
+Input should come from a **file or stdin, not an argument**: an argument lands
+in shell history and in `ps` for every user on the machine, and this material
+is bearer. mt still uses a transaction, PSBT or mt1 string you give it as an
+argument, but it warns, never prints the value back, and names the private
+channel and the history-purge recipe. `--allow-argv-secret` is accepted and
+changes nothing.
 
 `mt` keeps `encode` and `decode`. `mt repair` (Brian's ruling 2026-11-28) prints the corrected strings of a set, or of a partial set, so damaged plates can be re-cut: they are CORRECTED, not verified, and the damaged plates are kept until the transaction has confirmed. It exits 16 when it applied a correction or set aside a damaged copy, and it stays here until the toolkit's `mnemonic repair` accepts `mt1` (planned). `decode`, `verify` and `inspect` still correct substituted characters themselves. `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
 
@@ -105,19 +108,21 @@ Criticals in a tree where all of the above already passed.
 ## Where the design lives
 
 **Not here.** The specification and implementation plan live in
-`mnemonic-engrave/design/`, and copies under `design/` are exactly that —
-copies, listed with their source commit in `design/PROVENANCE.md` and checked
-by `check-provenance.sh`. If a `§`-reference in the code disagrees with the
-spec, the spec wins.
+`mnemonic-engrave/design/`, and the files under `design/` listed in
+`design/PROVENANCE.md` are copies of them, checked by `check-provenance.sh`.
+The spec copy is in sync with its source (`mnemonic-engrave` `37af1ce3`). If a `§`-reference in the code disagrees with the spec, the
+spec wins.
 
 Review reports persist verbatim in `design/agent-reports/`. Each was committed
 **before** the fold answering it, so `git diff <persist>..<fold>` shows exactly
 what changed in response to what — which is the only reason those diffs mean
 anything.
 
-## What v0.1 deliberately does not do
+## What mt deliberately does not do
 
-- **No `mt qr`**, and nothing QR-shaped. Deferred.
+- **No QR images.** `mt encode --qr` does not draw a QR code: it prints the
+  `tx:` record (the final transaction as lowercase hex) that `me sysw pack`
+  takes for the SeedHammer II, which engraves it as QR plates.
 - **No script evaluation.** There is no consensus engine, so `mt` recognises
   signatures **by shape** and says so. It cannot detect a bad signature; that is
   an accepted, recorded hazard.
@@ -125,7 +130,8 @@ anything.
   a lost plate is cutting a second copy, which `mt` supports on the reading side.
 - **Releases.** `mt-cli` ships signed binaries per `mt-cli-v*` tag (the
   release workflow signs `SHA256SUMS.portable` with the constellation minisign
-  key). **`mt-codec` is not on crates.io**: it has no tag scheme, and
+  key). Linux gets both glibc archives and static musl ones
+  (`*-linux-musl.tar.gz`, for Alpine and minimal or air-gapped boxes). **`mt-codec` is not on crates.io**: it has no tag scheme, and
   `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public in
   `SPEC_mt_v0_1.md` and its vectors.
 

@@ -12,7 +12,7 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [Unreleased]
+## mt-cli [0.3.0] — 2026-11-30
 
 The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
 after this merges, not before.
@@ -61,7 +61,7 @@ after this merges, not before.
   content id, mixed sets, partial-set lengths no encoder writes, a string
   whose padding does not round-trip, or an unreadable string in a partial set
   (a refusal after a correction is 2, never 18: nothing is printed); 8 for
-  argv material, `--out` onto the input, or a world-readable stdout file
+  `--out` onto the input or a world-readable stdout file
   (judged before reading; `--allow-world-readable`); 64 for a separator mt
   cannot read back and for `--json`, `--quiet`, `--transaction`,
   `--bitcoin-cli` and `--offline`, which repair does not take. `--out FILE` is
@@ -77,6 +77,19 @@ after this merges, not before.
   `verify --bitcoin-cli`.
 
 ### Changed
+- **A bearer string on argv is used with a warning, not refused** (Brian,
+  Batch 5/5b, 2026-11-29; `design/FIX_mt_argv_1130.md`; was exit 8, §8.2f). A
+  transaction, PSBT or mt1 string given as an argument is used as given: the
+  verb's normal output and exit code, plus a stderr warning that names the
+  argument by position and length (never the value), the private channel and
+  the history-purge recipe. Decode, verify, inspect and repair treat the
+  arguments and any `--in` file as one set; `encode` refuses argv material
+  beside `--in` or `-` (§10.10, 64). A positional that begins `mt1`, `mtl` or
+  `mti` is warned about and read as mt1 input on those four verbs. Lines read
+  from `-` or `--in` never warn. `--allow-argv-secret` is kept, changes
+  nothing, and has new help text; the old "--in was given too" warning is
+  gone. Library exports (`argv_carrier`, `admitted_form`, `dense_value`,
+  `split_flag_value`, `repair::run`) are unchanged.
 - **A damaged duplicate mt discards sets 16** (Brian's ruling 2026-11-26,
   exit-code spec §2b item 2; 0 before). When a set holds a clean and a damaged
   copy of one chunk, mt keeps the clean one and tells the operator to re-cut
@@ -97,8 +110,9 @@ after this merges, not before.
   - Invalid input is 2 (1 before): garbage, an invalid or uncorrectable set,
     an ms1, a pasted txid, empty input, the §8.1/§8.2b/c/d/e, §8.3, §8.6 and
     §8.7b correctness refusals.
-  - Refused is 8 (1 before): bearer material on argv (§8.2f), a world-readable
-    stdout (§8.2h), the same file in and out (§8.2i).
+  - Refused is 8 (1 before): a world-readable stdout (§8.2h), the same file in
+    and out (§8.2i). (Bearer material on argv was 8 here; it is now accepted
+    with a warning, see Changed under [Unreleased].)
   - No is 1 (unchanged): `verify --transaction` mismatch, a node-proved spent
     input (§8.5), a value that disagrees with the chain (§6a).
   - IO is 32: an input that cannot be read (1 before), and a failed stdout or
@@ -132,6 +146,49 @@ after this merges, not before.
   - Every command-line (64) check runs before the §8.2i same-file refusal,
     which stats files (R2).
   - The root `--help` ends with the exit-status legend (R11).
+- **Static musl Linux binaries.** The release workflow builds
+  `x86_64-unknown-linux-musl` (natively, with `musl-gcc`) and
+  `aarch64-unknown-linux-musl` (with `cross`) and ships them as
+  `mt-<version>-x86_64-linux-musl.tar.gz` and
+  `mt-<version>-aarch64-linux-musl.tar.gz`, covered by the same signed
+  `SHA256SUMS.portable`. A new `musl test` job runs the suite on both musl
+  targets (native x86_64 and arm64 runners) and gates the release, and the
+  x86_64 build is refused if it is not static. The gnu archives are unchanged.
+
+### Changed
+- **Node answers (#17).** `bitcoin-cli` replies are read as JSON and as
+  three states: an RPC that fails or cannot be parsed is UNKNOWN, never
+  "spent". DEAD needs a synced `-txindex`. The README and spec state Bitcoin
+  Core 0.21 or newer.
+- **Transaction validity (#18).** `encode` refuses a transaction with no
+  outputs, an output above 21,000,000 BTC, outputs that total more, or an
+  input whose `non_witness_utxo` has no output at the spent index; `inspect`
+  warns on the same. Value sums are checked, so an overflow prints FEE
+  UNKNOWN instead of panicking.
+- **Set prefix (#19).** `decode` and `inspect` take the set prefix from the
+  corrected text, not the typed text. With `--elide-prefix`, `encode`'s
+  character counts are those of the printed plates, and a correction on an
+  elided line prints the plate position.
+- **Input parsing (#20).** One input is one PSBT or transaction: trailing
+  bytes or a second transaction are refused. Base64 is recognised by
+  decoding it.
+- **Decode strictness (#21).** mt-codec's decoder refuses a set that is not
+  the balanced split of §3b.
+- **Verdicts and notices (#22).** `decode --quiet` still prints warnings and
+  notices; `verify` prints OK only after the `--transaction` comparison has
+  passed.
+- **`inspect` routing (#23).** `inspect` routes on the input bytes. It
+  reports an unsigned or unfinalized PSBT (TX labelled PROVISIONAL), its
+  input values and findings, and a `non_witness_utxo` that does not hash to
+  the input's txid (fee UNVERIFIED, with a warning); `encode` still refuses
+  these. Every report JSON carries `"txid_provisional"`.
+- **Argument intake (#26).** A non-UTF-8 argument exits 64. `-` is accepted
+  as stdin on every verb and refused together with `--in`. `decode` and
+  `inspect` refuse `--transaction`. `--separator` refuses a newline.
+- **Output writes (#29).** A failed stdout write prints
+  `mt: cannot write the output: <error>` and exits 1 (before, exit 0), and
+  `encode --out` says when its write failed; mt refuses an output that is one
+  of its own input files.
 - **FIX-J: printed remedies (bh-mt-I22, I25).** The §8.1 and
   §10.10 remedies tell the operator to pass the `hex` field of `finalizepsbt`'s
   answer, not the whole answer. `scripts/live-smoke-test.sh` sets `umask 077`
@@ -174,7 +231,7 @@ after this merges, not before.
   m1-m3).
 - **A closed stdout (`mt decode ... >&-`) no longer exits 0 with the output lost.** std's runtime silently reopens a closed fd 0, 1 or 2 on `/dev/null` before `main`, so a write to it "succeeded". `mt` now notes a closed fd 1 before that and plugs each closed standard fd itself (so a file `mt` opens later, such as an `--out` file, cannot become stdout); a verb that writes to stdout (and `--help`/`--version`) prints `mt: cannot write the output: Bad file descriptor (os error 9)` and adds 32 to the exit status (R8), as for a read-only stdout. `encode --out` with stdout closed is unaffected (exit-code survey 2026-11-26, Defect 1). On Unix targets the probe does not list, std's own plug applies as before.
 
-## mt-codec [Unreleased]
+## mt-codec [0.3.0] — 2026-11-30
 
 ### Changed — BREAKING (the 0.X axis: the next release is 0.3.0)
 - **`DecodedChunk` is `#[non_exhaustive]`** and carries its corrected symbols

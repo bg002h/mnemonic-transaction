@@ -711,7 +711,7 @@ overturned an earlier assumption and are marked.
    | `TX` | **always** | the **txid** — double-SHA-256 of the decoded transaction **with marker, flag and witnesses stripped**. Needs no node and no network. **Not** a hash of the engraved bytes; see the note below |
    | `OUT` | **always** | the transaction itself |
    | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when any input's value is neither chain-fetched nor txid-bound |
-   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection. **Wording is §8.4's five normative spellings, by reference — this row may not invent a sixth** |
+   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` line per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
    | `INPUTS` | **always**; the value and provenance columns need a node | outpoints from the transaction, values from `gettxout` |
    | `STATUS` | **always** — `UNKNOWN` with no node | the liveness table above: `SPENT — ALREADY CONFIRMED` first, then LIVE / DEAD / PENDING / UNKNOWN |
 
@@ -719,10 +719,13 @@ overturned an earlier assumption and are marked.
    > is the same drift as I-8 in the opposite direction.** The `LOCKTIME` row
    > ended `— PASSED`, which is not among §8.4's five permitted spellings, and
    > §8.4 exists to establish that **`mt` cannot make a claim about
-   > spendability at all**: a BIP-68 relative timelock lives in `OP_CSV` inside
-   > the witness script, a relative-locked spend carries `nLockTime = 0`, and
-   > reading it means evaluating the sending wallet's script — out of scope by
-   > ruling.
+   > spendability at all**: it reads the lock fields and evaluates no script,
+   > and whether a transaction is spendable depends on scripts, fees and
+   > unspent inputs. *(Amended 2026-11-25, bug hunt E2: this note said a BIP-68
+   > relative timelock "lives in `OP_CSV` inside the witness script" and that
+   > reading it means evaluating the sending wallet's script. That was wrong —
+   > BIP-68 is a rule on each input's `nSequence` field, and §8.4 now reads
+   > it.)*
    >
    > **This project's own RCW fixture has exactly such a leaf** (`OP_CSV`,
    > 32,768 blocks, ~7 months). A transaction spending it with `nLockTime` at a
@@ -1206,8 +1209,8 @@ overturned an earlier assumption and are marked.
 
    **Input** is read exactly as `verify` reads it: standard input by default,
    `--in <path>`, or `-`; split, stripped, transliterated and de-elided by
-   §1.1e's rules. Bearer material on the command line is refused before any
-   parse (§8.2f, 8), and the refusal names `mt repair`.
+   §1.1e's rules. Bearer material on the command line is used with a warning
+   before any parse (§8.2f), and the warning names `mt repair`.
 
    **stdout is the corrected strings and nothing else**: one string per chunk
    present, in chunk order, one line each. The default layout is canonical —
@@ -1263,7 +1266,7 @@ overturned an earlier assumption and are marked.
 
    | row | input | exit | stdout |
    | --- | --- | --- | --- |
-   | R0 | (before reading) argv material, the same file as input and output, a world-readable stdout file | 8 | nothing |
+   | R0 | (before reading) the same file as input and output, a world-readable stdout file | 8 | nothing |
    | R0 | (before reading) a `--separator` that is not whitespace, or holds a newline | 64 | nothing |
    | R1 | complete set, content id re-derives, at least one correction or a damaged duplicate discarded | 16 | every string |
    | R2 | complete set, re-derives, nothing corrected | 0 | every string |
@@ -1364,10 +1367,9 @@ overturned an earlier assumption and are marked.
 
    **Verb ownership: `repair` moves to `mnemonic`** (Brian, 2026-11-28: *"work
    on mnemonic repair and then move and update docs"*; mnemonic-toolkit
-   `design/SPEC_repair_move.md`). Under that spec's option A, which is pending
-   Brian's card:
+   `design/SPEC_repair_move.md`). Under that spec's option A (decided, Brian 2026-11-29):
 
-   - `mnemonic repair --mt1` takes the set from `--in FILE` or stdin. It runs
+   - `mnemonic repair` takes an `mt1` set from positionals, `--in FILE` lines or stdin, as one set (positionals first, in argument order, then file lines); `--mt1` is optional, because an `mt1` string routes by its HRP (Brian, 2026-11-29, Batch 5b). It runs
      this section's code in process, through mt-cli's library
      (`mt_cli::repair::run`), so its stdout, stderr and exit status are this
      section's. Only the self-name differs: the notice's lead and each
@@ -1377,18 +1379,15 @@ overturned an earlier assumption and are marked.
    - `mt repair` stays and works as written here, then becomes **hidden** in
      the release after the toolkit's: it leaves `mt --help`, still runs with
      the same output and exit status, and prints one stderr note naming
-     `mnemonic repair --mt1`. It is removed in a later release (pending
-     Brian).
+     `mnemonic repair --mt1`. It is removed in `mt`'s first minor release after its hide release (Brian, 2026-11-29; mnemonic-toolkit `design/SPEC_repair_move.md` §6.4).
    - **Where the note goes.** After everything above, and before the
      write-failure line, which stays the last stderr line (§8.2i). The notice
      still leads stderr, because the note is never first. The note never
      changes the exit status, and a failed write of the note adds nothing.
    - `mt`'s argv classifier (§8.2f) is exported unchanged, as
-     `mt_cli::argv::argv_carrier`, so `mnemonic` refuses on the same tokens.
-     `mnemonic` is stricter on two shapes and laxer on one, by design; the
-     toolkit spec lists them.
-   - `mr repair` is not part of this move: `mr1` is out of that cycle
-     (pending Brian).
+     `mt_cli::argv::argv_carrier`, so `mnemonic` classifies the same tokens.
+     `mnemonic` and `mt` both use what it names with a warning (Brian, 2026-11-29, Batch 5); the toolkit spec (§1.2, §3.2) lists every difference.
+   - `mr repair` is not part of this move: `mr1` is in scope (Brian, 2026-11-29: mr-codec is published in `bg002h/mnemonic-refugium-alpha`). Its design, including whether `mr repair` is hidden and removed on the same schedule, is decided in a revision of mnemonic-toolkit `design/SPEC_repair_move.md` before the mr1 build (§9 there); until then `mr repair` is unchanged.
 
 2. **Its own repository**, `mnemonic-transaction`, with **`mt-cli` and
    `mt-codec`** — matching the constellation's pattern exactly, and not a
@@ -2003,7 +2002,7 @@ fields, **152 characters**, 6 lines — measured,
 > (`RESULTS_legend_budget_2026-08-22.txt`), so §4's reservation does not move.
 
 | `FROM WALLET <8 hex>` | 20 | wallet id or seed fingerprint. The transaction does **not** say what it spends *from* (§6). **Optional — loudly warned when absent** (§10.4) |
-| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime`. **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
+| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime` **and no input carries a BIP-68 relative lock**; each relative-locked input adds a `RELATIVE LOCK <n> BLOCKS ON INPUT <i>` / `RELATIVE LOCK <s> SECONDS ON INPUT <i>` line, and `NO TIMELOCK` is then not printed (§8.4, amended 2026-11-25). **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
 | `TO <wallet id, fp or label>  <amount>` | 34 | names the destination **wallet**, not one truncated address — operator ruling, §10.4. **Optional — loudly warned when blank.** A free-text label is allowed **only behind an explicit flag**, since nothing can check it against the transaction |
 
 > **`PLATE n OF m` WAS A FIELD HERE AND IS DELETED — R8 coverage C-3.** §0a had
@@ -2705,32 +2704,58 @@ exactly as permanent, as a machine-engraved one.
    **`mt` never refuses the bytes — it refuses to pretend it checked something
    it did not.** This supersedes the earlier PSBT-only input ruling.
 
-2f. **A PSBT or transaction passed as a COMMAND-LINE ARGUMENT** → **refuse**,
-   and tell the operator how to clean up. Operator ruling 2026-08-23.
+2f. **A PSBT, transaction or `mt1` string passed as a COMMAND-LINE ARGUMENT**
+   → **use it as given, with a WARNING** that names the private channel and the
+   history-purge recipe. Operator ruling 2026-08-23 refused it (exit 8);
+   changed by Brian's ruling 2026-11-29 (Batch 5/5b;
+   mnemonic-transaction `design/FIX_mt_argv_1130.md`), which moves it to
+   accept and warn.
 
    **A finalized transaction is a BEARER artifact** — anyone holding it can
    broadcast it, exactly like the plate it becomes. As an argument it lands in
    the shell's history file in plaintext and in `ps` output for every user on
-   the machine. `mt` reads from a **file or stdin** only.
+   the machine. `mt` prefers a **file or stdin**; an argument works, once,
+   with this warning on stderr, before anything else the call prints:
 
-       mt encode: refusing a transaction passed as a command-line argument.
+       warning: argument 2 (444 characters) looks like a bearer string (a
+       signed transaction, a PSBT or an mt1 string); it is now in your shell
+       history. It was taken as transaction or PSBT input.
+         Use a private channel next time:
+               mt encode --in FILE   (or mt encode < FILE)
 
-         It is now in your shell history and was visible in `ps` while this
-         ran. A finalized transaction is BEARER: anyone who reads it can
-         broadcast it.
-
-         Get it out of your shell history. Run the recipe for YOUR shell,
-         below, and run it in the SHELL THAT LEAKED IT.
-
-         Then re-run:  mt <verb> < file
-
-         TO PURGE WHAT ALREADY LEAKED -- match on the COMMAND, never on the
-         secret ...
+       TO PURGE WHAT ALREADY LEAKED -- match on the COMMAND, never on the
+       secret ...
              zsh:    fc -W; sed -i '/\bmt encode\b/d' "$HISTFILE"; \
                      h=$HISTSIZE; HISTSIZE=0; HISTSIZE=$h; fc -R
              bash:   history -w; sed -i '/\bmt encode\b/d' "$HISTFILE"; \
                      history -c; history -r
              fish:   history clear-session
+
+   The warning names the argument by position and length and **never prints
+   it**. The ending is "It was taken as transaction or PSBT input." (encode)
+   or "It was taken as mt1 input." when the call read the argument, and "It
+   was not taken as …; the channel below names what reads it." when it did
+   not (an option's value, a clap error, a call with no verb, a refusal
+   before any read). One warning per argument, in argument order; then one
+   channel header and one channel line per kind; then the purge block once.
+   A message that names the same value later (a `cannot read the --in value`
+   refusal, a parser error) prints without a second purge block.
+
+   **Use.** The classified tokens are removed from argv before the argument
+   parser and handed to the verb as `--in` content; a classified token that is
+   the value of an option the verb defines stays that option's value (and is
+   warned about, not taken). On `decode`, `verify`, `inspect` and `repair`
+   the arguments and any `--in` file are ONE set: once any positional is
+   warned, every positional except a bare `-` is a line of the set, and a
+   reader refusal (2) after an unwarned later positional adds `if these are
+   groups of one string, quote them as one argument: mt <verb> '<group>
+   <group> …'`. A positional beginning `mt1`, `mtl` or `mti` (any length,
+   the reader's confusables allowed) is warned about and read on those four
+   verbs. `encode` reads one transaction: argument material beside `--in` or
+   `-` is the §10.10 refusal (64, before any read), `` `--in` names a file
+   and argument N (L characters) is a transaction typed on the command line,
+   and mt reads exactly one input``. Lines read from `-` or `--in` never
+   warn. `--allow-argv-secret` is accepted and changes nothing.
 
    **EVERY shell's recipe is printed, and none is detected from `$SHELL`** —
    changed 2026-08-27, P1 row 8, when the recipes moved to the shared
@@ -2749,7 +2774,7 @@ exactly as permanent, as a machine-engraved one.
    shells on a pty, in `crates/mt-cli/tests/history_purge.rs`.
 
    The recipes match on the **command**, never on the secret, and the surface
-   is `mt` plus the verb only when one was typed — §8.2f fires before clap, so
+   is `mt` plus the verb only when one was typed — §8.2f runs before clap, so
    `mt <transaction>` leaks a line with no verb in it, and a pattern fixed at
    `mt encode` would match nothing and purge nothing.
 
@@ -2763,9 +2788,9 @@ exactly as permanent, as a machine-engraved one.
    > transaction is bearer, where it costs the money. Same shape, different
    > hazard class.
 
-   **What the refusal recognises** (C2, 2026-11-28; widened 2026-11-29 by the
+   **What the warning recognises** (C2, 2026-11-28; widened 2026-11-29 by the
    L1 review's C1 and I2). The `mt1` strings a transaction becomes are bearer
-   too, so an argument is refused when it reads as a PSBT, a raw transaction,
+   too, so an argument is warned about when it reads as a PSBT, a raw transaction,
    an `mt1` string or an elided `mt1` chunk. Each argument is classified on
    its own, with the value of a `--flag=value` (or `name=value`) argument read
    on its own, after this normalisation: every whitespace character, every
@@ -2784,27 +2809,24 @@ exactly as permanent, as a machine-engraved one.
    - a **grouped** string, as `encode --group-size` prints it, quoted as one
      argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
      in any case, with the prefix's `1` misread as `l` or `i`, and several
-     strings in one argument, is refused as an `mt1` string: `mt1` followed by
+     strings in one argument, is warned about as an `mt1` string: `mt1` followed by
      at least 37 symbols, where each piece between `mt1` prefixes (its own
      edge punctuation trimmed, so `S, S` is two strings) is in the bech32
      alphabet **or the reader's confusables** `1`, `b`, `i` and `o`, at most 4
      of them in a piece. `read_strings` repairs exactly those (`1` and `i` to
      `l`, `o` to `0`, `b` to `6` or `8`), so a plate read with one `0` typed
      as `o`, the input `mt repair` exists for, is a bearer string here as it
-     is there. A piece needing more than 4 is past BCH's correction. A piece
-     that uses **any** confusable must also be laid out as a string is
-     printed or copied (the elided arm's layout rule, below): unbroken, or
-     groups of one length with the last no longer. That keeps `mt1-…` and
+     is there. A piece needing more than 4 is past BCH's correction. A value that begins with the prefix (no elided chunk before it) must also be laid out as strings are printed or copied, whether or not it uses a confusable: a new string starts at each group that begins `mt1`, `mtl` or `mti`, a group that is only the prefix is not counted, and each string's groups are unbroken, or of one length with the last no longer. That keeps `mt1-…` and
      `mtl-…` file names and labels out (`mt1-plates-scanned-…-at-the-bank`,
      `--to-label "MTL quarterly payment …"`): their
      words are ragged, and a plate copied with a typo keeps its grouping.
-     **What is still refused:** an unbroken name of `mt1` and 37 or more
+     **What is still warned about:** an unbroken name of `mt1` and 37 or more
      letters and digits with at most 4 of `1`, `b`, `i`, `o` and no `.`
      (`mt1strings2026augusttwentythirdcopyatthebank`). It is
-     indistinguishable from a string with a typo, and the refusal is the
+     indistinguishable from a string with a typo, and the warning is the
      safe reading; rename the file;
    - an **elided** chunk, as `--elide-prefix` prints strings 2..n with no
-     `mt1`, is refused when its normalised form is **at least 37 symbols, all
+     `mt1`, is warned about when its normalised form is **at least 37 symbols, all
      in the bech32 alphabet, and not all hexadecimal**, and the argument is
      **laid out as `mt` prints a chunk or an operator copies one**: each line
      unbroken, or split into groups of one length with the last no longer.
@@ -2812,8 +2834,8 @@ exactly as permanent, as a machine-engraved one.
      chunk but a set's last is at least 50 symbols elided (§3b's balanced
      split gives it 21 or more payload bytes); a last chunk under 37 symbols
      holds at most 12 bytes, which is not a transaction on its own, and any
-     other chunk on the same command line still refuses it. This arm takes no
-     confusables, since with no prefix to anchor it that would refuse prose.
+     other chunk on the same command line still warns about it. This arm takes no
+     confusables, since with no prefix to anchor it that would warn about prose.
      The alphabet excludes `1`, `b`, `i`, `o` and every character a path or
      number is made of, so a filename, an `INDEX:AMOUNT`, a txid (all hex:
      §10.10) and any HRP'd string (md1, mk1, ms1, bc1) are not taken for a
@@ -2823,8 +2845,7 @@ exactly as permanent, as a machine-engraved one.
    **What it does not recognise, and why that leaks nothing.** A string
    grouped with a separator other than whitespace or a dash (`.`, `/`, `_`,
    `:`), a piece with more than 4 confusables, an elided chunk or a
-   confusable piece with ragged groups, an elided chunk with a confusable in
-   it, and two strings joined by punctuation inside a piece are not
+   confusable piece with ragged groups, an elided chunk with a confusable in it, an `mt1` string whose groups are ragged, an `mt1` string with a confusable after an elided chunk in the same argument, and two strings joined by punctuation inside a piece are not
    classified. Two rules keep them off stderr.
 
    *The argument parser never prints an argument back.* Every parser error
@@ -2860,13 +2881,16 @@ exactly as permanent, as a machine-engraved one.
    words, printed so the plate can be labelled, and prose is dense by that
    count. They are named by position only when dense **and** some word of
    them (split at whitespace and dashes, punctuation removed) is 16 or more
-   letters and digits that are not a hex id under 100 digits: a run no
-   sentence has and a bearer string has however `.`, `/`, `_` or `:` split
-   it. A label of ordinary words, hyphenated or not, and a fingerprint or
-   64-digit wallet id, print as typed. The one bearer shape the legend still
-   prints is an elided chunk split by spaces or dashes into ragged groups
-   all under 16 symbols, which neither arm classifies; the label is the
-   operator's to check.
+   letters and digits that are not a hex id under 100 digits, as an
+   unbroken bearer string is however `.`, `/`, `_` or `:` split it (Brian,
+   2026-12-01: kept as built). A label whose words are all under 16 letters
+   and digits, hyphenated or not, and a fingerprint or 64-digit wallet id,
+   print as typed; a dense label with one longer word
+   (`Payment for the internationalization consulting retainer`) is named by
+   position. The bearer shapes the legend still prints are an `mt1` string
+   and an elided chunk split by spaces or dashes into groups all under 16
+   symbols: the ragged ones, which neither arm classifies, and the even
+   ones, which the warning names; the label is the operator's to check.
 
    It names the argument by its position on the command line and its length,
    and the option it was given to, never its content. The purge paragraph and
@@ -2882,15 +2906,15 @@ exactly as permanent, as a machine-engraved one.
    verb) is kept, and its reason (`invalid digit found in string`) is kept
    for a value under 16 characters. `--help`, `--version` and errors that
    carry no value (a missing required argument) print as the parser prints
-   them. `--allow-argv-secret` cannot admit what is not
-   classified, so the operator re-runs with the material in a file.
+   them. What the classifier does not name is not taken, so the operator
+   re-runs with the material in a file.
 
-   The guard runs on raw argv **before** the argument parser, and the refusal
-   (exit 8) names the verb, prints the length only, and carries the purge
-   recipe. `--allow-argv-secret` admits exactly the arguments this refuses,
-   grouped and elided ones included, and hands them to the verb as `--in`
+   The intake runs on raw argv **before** the argument parser, and the
+   warning prints the length only. Taken tokens go to the verb as `--in`
    content (a dash or edge punctuation read as the space it stands for, a
-   format character dropped), never back to the parser.
+   format character dropped), never back to the parser. The old
+   `--in was given too` two-source warning is gone: with `--in` and argument
+   material, the readers take one set and `encode` refuses (above).
 
 2g. **The source file is readable by anyone but its owner** → **warn loudly.**
    Operator ruling 2026-08-23. `mt` checks `mode & 0o077 == 0` — no group bits,
@@ -3108,6 +3132,7 @@ exactly as permanent, as a machine-engraved one.
    | --- | --- | --- |
    | `nLockTime` | transaction field | **yes** |
    | `nSequence`, per input | transaction field | **yes** |
+   | `nVersion` (decides whether BIP-68 applies) | transaction field | **yes** |
    | current block height | `bitcoind` if reachable, else absent | yes when present |
 
    **`nLockTime` IS NOT ALWAYS A BLOCK HEIGHT, and an earlier version of this
@@ -3142,6 +3167,15 @@ exactly as permanent, as a machine-engraved one.
        NO TIMELOCK                      current height 963663
        nLockTime 900000 present but NOT ENFORCED (all inputs final)
        LOCKED TO BLOCK 900000           current height unknown (no node)
+
+   plus, after the `nLockTime` line, one line per input carrying a BIP-68
+   relative lock (the amendment at the end of this section):
+
+       RELATIVE LOCK 32768 BLOCKS ON INPUT 0   counted from the block that confirms the coin it spends
+       RELATIVE LOCK 51200 SECONDS ON INPUT 1   counted from the block that confirms the coin it spends
+
+   When `nLockTime` locks nothing (`nLockTime = 0`), the `RELATIVE LOCK` lines
+   replace the `NO TIMELOCK` line rather than follow it.
 
    > **THESE FIVE ARE THE `stderr` REPORT'S SPELLINGS. THE LEGEND'S ARE
    > DIFFERENT, AND THIS SECTION NEVER SAID SO — F-239.** Forty lines below,
@@ -3227,7 +3261,12 @@ exactly as permanent, as a machine-engraved one.
 
    - **Legend:** `LOCKED TO BLOCK <n> ~<SEASON> <year>` for a height,
      **`LOCKED UNTIL <time>`** for a timestamp, or **`NO TIMELOCK`** — that exact
-     spelling, 11 characters, normative everywhere.
+     spelling, 11 characters, normative everywhere. Then one line per
+     relative-locked input, **`RELATIVE LOCK <n> BLOCKS ON INPUT <i>`** or
+     **`RELATIVE LOCK <s> SECONDS ON INPUT <i>`** (`<s>` = the 16-bit value
+     × 512, `<i>` counting from 0); `NO TIMELOCK` is never engraved beside one,
+     so with `nLockTime = 0` those lines are the whole lock legend (amended
+     2026-11-25, below).
 
      > **This string existed in TWO spellings across four sites — `NO TIMELOCK`
      > and `NO BLOCK TIMELOCK`, 11 versus 17 characters — and §8.4 contradicted
@@ -3299,7 +3338,8 @@ exactly as permanent, as a machine-engraved one.
 
    **The legend keeps `LOCKED TO BLOCK <n>` and OMITS the `~<SEASON> <year>`
    estimate.** `NO TIMELOCK` is reserved for a transaction with `nLockTime = 0`
-   or with all inputs final.
+   or with all inputs final, **and no input carrying a BIP-68 relative lock**
+   (amended 2026-11-25).
 
    > **This section said `NO TIMELOCK`, and §8.4 forty lines away said `LOCKED
    > TO BLOCK 900000, current height 963663` — for the same transaction — R6
@@ -3372,25 +3412,92 @@ exactly as permanent, as a machine-engraved one.
    a script read, so it stays in scope. `nSequence` appeared nowhere in the
    534-line draft that first specified this rule.
 
-   > **What `mt` therefore CANNOT see, disclosed rather than glossed.** A BIP-68
-   > **relative** timelock lives in the witness script as `OP_CSV`, and a
-   > relative-locked spend has **`nLockTime = 0`**. Reading it means evaluating
-   > the sending wallet's script, which is out of scope by ruling. One of the
-   > RCW's own taproot leaves is exactly this — `OP_CSV` with `008000` = 32,768
-   > blocks, roughly seven months (`RESULTS_rcw_2026-08-22.txt`).
-   >
-   > **`mt` will therefore OVER-WARN on such transactions**, which is the safe
-   > direction: it says a plate might be spendable when it is not, and the
-   > operator — who chose the wallet — can disregard it. The unsafe direction,
-   > false reassurance, is closed by the `nSequence` rule above.
-   >
-   > **This is why the legend states an OBSERVATION, not a conclusion.** An
-   > earlier draft engraved `IMMEDIATELY SPENDABLE`, which is a positive claim
-   > about spendability that `mt` can no longer substantiate — engrave it on a
-   > `OP_CSV`-locked transaction and the steel permanently asserts something
-   > false. A `stderr` warning is disposable; a legend line is forever. The
-   > legend now reads **`NO TIMELOCK`**: precisely true about the fields
-   > `mt` read, and silent about scripts it did not.
+   **AMENDED 2026-11-25 (bug hunt E2; mnemonic-transaction T1) — `mt` READS
+   BIP-68 RELATIVE LOCKS, because they are FIELDS.** The note this replaces said
+   a BIP-68 relative timelock "lives in the witness script as `OP_CSV`", that
+   reading it "means evaluating the sending wallet's script, which is out of
+   scope by ruling", and that the legend `NO TIMELOCK` was therefore "precisely
+   true about the fields `mt` read". **The protocol fact was wrong.** Checked
+   against the authoritative text:
+
+   - **BIP-68, Specification:** the rule applies to "transactions with an
+     nVersion greater than or equal to 2"; "If bit (1 << 31) of the sequence
+     number is not set, then the sequence number is interpreted as an encoded
+     relative lock-time"; bit (1 << 22) selects "units of 512 seconds
+     granularity", otherwise "a number of blocks"; "a mask of 0x0000ffff MUST be
+     applied to the sequence field"; the lock counts from "the mining date of
+     the output it is spending"; "A relative … lock-time of zero indicates an
+     input which can be included in any block"; and the rules "are not applied
+     to the nSequence field of the input of the coinbase transaction".
+   - **Bitcoin Core, `CalculateSequenceLocks`
+     (`src/consensus/tx_verify.cpp`):** BIP-68 is enforced when `tx.version >=
+     2` with the version unsigned (`static_cast<uint32_t>` in releases where
+     the field was signed), and an input with `SEQUENCE_LOCKTIME_DISABLE_FLAG`
+     set is skipped.
+   - **BIP-112:** `OP_CHECKSEQUENCEVERIFY` only makes a script FAIL unless the
+     spending input's `nSequence` already encodes at least the lock. The lock
+     is enforced on the field; the opcode only forces the spender to set it.
+
+   So a relative lock is a **field read, the same class as the `nSequence`
+   finality rule above** that this section already calls in scope, and `mt`
+   reads every input's `nSequence` already. The old text produced exactly the
+   failure this section exists to close. A pre-signed recovery or inheritance
+   spend through an `older(N)` path — the shape this tool is most often used
+   for, and the shape of this project's own RCW leaf (`OP_CSV` with `008000` =
+   32,768 blocks, `RESULTS_rcw_2026-08-22.txt`) — has `nLockTime = 0` and
+   `nSequence = N`. `mt` printed `LOCKTIME  NO TIMELOCK` and suggested
+   engraving **`NO TIMELOCK`** beside it. A recoverer who trusts the plate
+   broadcasts early, is refused `non-BIP68-final`, and has nothing on the steel
+   that says when the transaction becomes valid. It never over-warned, as the
+   old note claimed; it engraved something false.
+
+   **The rule.** For a transaction whose `nVersion`, read as an unsigned 32-bit
+   integer, is 2 or more, every non-coinbase input whose `nSequence` has bit 31
+   clear and a non-zero low 16 bits carries a relative lock of that value — in
+   blocks, or in units of 512 seconds when bit 22 is set. Bits 16–21 and 23–30
+   are ignored, as BIP-68 masks them. `mt` reports each such input, in input
+   order:
+
+   | surface | spelling |
+   | --- | --- |
+   | the `stderr` REPORT | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>   counted from the block that confirms the coin it spends`, or `… <s> SECONDS …` |
+   | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>`, or `RELATIVE LOCK <s> SECONDS ON INPUT <i>` |
+
+   `<n>` is the 16-bit value; `<s>` is the value × 512, so the plate states
+   seconds rather than a unit a stranger must look up; `<i>` counts from 0, as
+   every input index `mt` prints does. The `nLockTime` line keeps its five
+   spellings and comes first; **`NO TIMELOCK` is never printed or engraved
+   beside a relative lock**, so with `nLockTime = 0` the `RELATIVE LOCK` lines
+   are the whole lock report and legend. A relative row carries **no `current
+   height` clause and no season estimate**: the lock counts from the block that
+   confirmed the coin each input spends, which the transaction does not
+   contain, so the chain height alone says nothing about it (§8.4 compares like
+   with like). The negative-subtraction warning above does not say "Treat it as
+   spendable now" when a relative lock is present; it says the relative lock
+   still binds. With no node, the "has the locktime passed?" line reads
+   `UNKNOWN`, not `N/A`, when a relative lock is present.
+
+   **What `mt` still does not see.** It evaluates no script, so it does not
+   check that a relative lock matches what the spending script demands, nor
+   that an `OP_CLTV` in a script matches `nLockTime`. Those decide whether the
+   transaction is valid at all, not when, and a transaction that fails them is
+   one no node accepts at any height. That is the scope ruling above,
+   unchanged.
+
+   **This is why the legend states an OBSERVATION, not a conclusion.** An
+   earlier draft engraved `IMMEDIATELY SPENDABLE`, which is a positive claim
+   about spendability that `mt` cannot substantiate. A `stderr` warning is
+   disposable; a legend line is forever. The lock lines state what the fields
+   say and nothing else.
+
+   **Cost.** A `RELATIVE LOCK` line is 37 characters for the RCW leaf
+   (`RELATIVE LOCK 32768 BLOCKS ON INPUT 0`), against `NO TIMELOCK`'s 11, and a
+   transaction with several relative-locked inputs gets one line each. The
+   legend budget figures (`RESULTS_legend_budget_2026-08-22.txt`) measure a
+   legend with one lock line and were not re-measured for this amendment; the
+   legend is a suggestion and the device chooses the plate layout. The mt1
+   strings and their wire format do not change: the legend is cut beside the
+   strings, not encoded in them.
 5. **`gettxout` returns `null` for any input, AND the parent is confirmed, AND
    the node reported a synced `-txindex` before `mt` asked about this
    transaction (§6a)** → refuse, when a node is reachable; otherwise `mt` warns
@@ -3653,7 +3760,7 @@ signed PSBT.
     | | |
     | --- | --- |
     | verbs | **`encode`**, `decode`, `verify`, `inspect` — matching `md` and `mk` — and `repair` (decision 1f, operator ruling 2026-11-28) |
-    | **input** | a finalized PSBT (preferred) **or a raw signed transaction** (§8.2e) — from a **file or stdin**, never a command-line argument (§8.2f) |
+    | **input** | a finalized PSBT (preferred) **or a raw signed transaction** (§8.2e) — from a **file or stdin**; a command-line argument is used with a warning (§8.2f) |
     | `mt encode` output | the **codex32 string on stdout**, lowercase, ungrouped — hand engraving |
     | stderr | every warning and refusal a human must see (§3b) |
 
@@ -3867,7 +3974,7 @@ signed PSBT.
        > **`-stdin` is not optional, and the reason is §8.2f.** Arguments go on
        > **stdin, one per line**, never on the command line: a `bitcoin-cli
        > gettxout <txid> 0 false` invocation puts the txid in `ps` for every
-       > user on the machine. That is the same leak §8.2f refuses for
+       > user on the machine. That is the same leak §8.2f warns about for
        > transactions — smaller, since a txid is not a bearer instrument, but
        > free to avoid. `bitcoin-cli`'s own help calls `-stdin` *"recommended
        > for sensitive information"*.
@@ -3942,7 +4049,7 @@ signed PSBT.
 
     | flag | takes | serves |
     | --- | --- | --- |
-    | `--in <path>` | a path; **stdin** when absent | the PSBT or raw transaction (§8.2e). Never a command-line argument (§8.2f) |
+    | `--in <path>` | a path; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10) |
     | `--from <id>` | wallet id or fingerprint | §5's `FROM` field |
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |

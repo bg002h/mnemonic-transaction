@@ -1,11 +1,15 @@
 # Provenance
 
-Every file here is COPIED from `mnemonic-engrave` and is not edited in this
-repo. The design lives there; this repo implements it.
+Every file below is COPIED from `mnemonic-engrave`. The design lives there;
+this repo implements it.
+
+`design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
+master `37af1ce3` (engrave-first; Brian 12-01 ruling) and is in sync again.
+The vector files are identical to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `1182a0b8a017750771e1b954b0596cf8fce8b6b8` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `37af1ce3e503540f2639619e6ae61e3dfe39b6c1` |
 | `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 | `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 
