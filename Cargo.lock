@@ -429,7 +429,6 @@ dependencies = [
 name = "mt-codec"
 version = "0.3.0"
 dependencies = [
- "bitcoin",
  "hex",
  "serde_json",
  "sha2",
