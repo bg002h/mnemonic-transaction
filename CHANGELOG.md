@@ -12,10 +12,16 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [0.3.0] — 2026-11-30
+## mt-cli [0.4.0] — 2026-12-02
 
-The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
-after this merges, not before.
+Both crates are at 0.4.0 (`mt-cli-v0.4.0`); the tag is cut after this merges.
+
+### Added
+- **`mt gui-schema`**, a hidden verb for mnemonic-gui's mt tab (mnemonic-gui
+  `design/SPEC_gui_mr_mt_me_tabs.md` §6). It prints the flag surface as one
+  line of JSON, schema version 5, and exits 0. It is not in `mt --help` or in
+  the verb list of `SPEC_mt_v0_1.md` §10 item 10, and its output does not list
+  `gui-schema` or `repair`.
 
 ### Changed
 - **`mt repair` is hidden and deprecated** in favour of `mnemonic repair
@@ -27,8 +33,14 @@ after this merges, not before.
   removed in a later release; use \`mnemonic repair --mt1\`, which reads the
   same input and exits the same way.`, after decision 1f's notice (never
   first) and before the write-failure line, which stays last. A usage error
-  prints its error alone. Not to merge before a toolkit release carries T1
-  (§6.2); this branch sits on PR #36's.
+  prints its error alone.
+- **`mt-codec` no longer depends on `bitcoin`** (it was unused); `mt-cli` is
+  unchanged in this respect.
+
+## mt-cli [0.3.0] — 2026-11-30
+
+The manifests say 0.3.0 for both crates; the tags (`mt-cli-v0.3.0`) are cut
+after this merges, not before.
 
 ### Added
 - **A library target, `mt_cli`** (mnemonic-toolkit `design/SPEC_repair_move.md`
