@@ -3764,6 +3764,8 @@ signed PSBT.
     | `mt encode` output | the **codex32 string on stdout**, lowercase, ungrouped — hand engraving |
     | stderr | every warning and refusal a human must see (§3b) |
 
+    `mt` also has a hidden `gui-schema` verb (GUI tabs spec §6, Brian 2026-12-02): it prints the CLI's flag surface as one line of JSON for mnemonic-gui, is not in the verb list above, is not shown in `--help`, and is not a verb a person runs.
+
     > **A `mt qr` output row sat in this table until 2026-08-23, and the table
     > CONTRADICTED ITSELF:** the `verbs` row lists `encode`, `decode`, `verify`,
     > `inspect` (and, since 2026-11-28, `repair`) — `mt qr` is not among them —

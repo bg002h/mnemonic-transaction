@@ -4,12 +4,12 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `37af1ce3` (engrave-first; Brian 12-01 ruling) and is in sync again.
+master `d7c7aea6` (engrave-first; Brian 12-01 ruling; engrave#81 records `mt gui-schema`) and is in sync again.
 The vector files are identical to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `37af1ce3e503540f2639619e6ae61e3dfe39b6c1` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `d7c7aea67515609132477434c225e829c3e56210` |
 | `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 | `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 

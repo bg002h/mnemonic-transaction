@@ -25,6 +25,7 @@
 
 mod blocks;
 mod exit;
+mod gui_schema;
 mod input;
 mod locktime;
 mod node;

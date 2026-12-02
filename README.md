@@ -110,7 +110,7 @@ Criticals in a tree where all of the above already passed.
 **Not here.** The specification and implementation plan live in
 `mnemonic-engrave/design/`, and the files under `design/` listed in
 `design/PROVENANCE.md` are copies of them, checked by `check-provenance.sh`.
-The spec copy is in sync with its source (`mnemonic-engrave` `37af1ce3`). If a `§`-reference in the code disagrees with the spec, the
+The spec copy is in sync with its source (`mnemonic-engrave` `d7c7aea6`). If a `§`-reference in the code disagrees with the spec, the
 spec wins.
 
 Review reports persist verbatim in `design/agent-reports/`. Each was committed
