@@ -62,6 +62,12 @@ enum Command {
     /// UNCHECKED. Never asks a node.
     #[command(hide = true, after_help = HELP_BITS_REPAIR)]
     Repair(RepairArgs),
+    /// Print the flag surface as one line of JSON, for mnemonic-gui.
+    ///
+    /// Hidden (GUI tabs spec §6): not a verb a person runs, and not in the verb
+    /// list of `SPEC_mt_v0_1.md` §10 item 10.
+    #[command(name = "gui-schema", hide = true)]
+    GuiSchema,
 }
 
 // R11: each verb's help states only the bits that verb can set. The root help
@@ -707,6 +713,12 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
         Command::Verify(args) => run(verify(args, intake.material)),
         Command::Inspect(args) => run(inspect(args, intake.material)),
         Command::Repair(args) => repair(args, intake.material),
+        Command::GuiSchema => {
+            let line = serde_json::to_string(&crate::gui_schema::build_schema(&Cli::command()))
+                .unwrap_or_default();
+            out::stdout_write(&format!("{line}\n"));
+            out::exit_code(Exit::OK)
+        }
     };
     // Ruling S5, last of all: the reader refused (2) a call that holds a warned
     // positional and a later one that was not.
