@@ -413,7 +413,7 @@ checksum = "538140eb6e130ca135ddf4848c3fb0f47431d07d3d330be1001c15201263b2b7"
 
 [[package]]
 name = "mt-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "assert_cmd",
  "bitcoin",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "mt-codec"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "hex",
  "serde_json",

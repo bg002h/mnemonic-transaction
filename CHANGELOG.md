@@ -12,6 +12,20 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
+## mt-cli [0.4.1] — 2026-12-04
+
+Both crates are at 0.4.1 (`mt-cli-v0.4.1`); the tag is cut after this merges.
+`mt-codec` has no change since 0.4.0 and moves with `mt-cli` to keep the two
+versions in lockstep.
+
+### Fixed
+- **`mt ... | other` is no longer refused on macOS** as a world-readable
+  output. `mnemonic-io-lib` 0.1.3 -> 0.1.5 exempts an unnamed FIFO
+  (`st_nlink` 0) from the stdout mode guard: the anonymous pipe behind `|` is
+  0600 on Linux, which already passed, and 0660 on macOS, which was refused.
+  No flag or output changes. A test covers the unnamed-FIFO case, and the spec
+  and code comments now describe it.
+
 ## mt-cli [0.4.0] — 2026-12-02
 
 Both crates are at 0.4.0 (`mt-cli-v0.4.0`); the tag is cut after this merges.
