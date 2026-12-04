@@ -1811,8 +1811,8 @@ fn does_not_refuse_an_owner_only_stdout() {
     assert!(written > 0, "the strings must actually be written");
 }
 
-/// `mt encode … | anything` has no file mode at all -- `S_ISFIFO`, not
-/// `S_ISREG`. Refusing here would break every pipeline `mt` exists to serve,
+/// `mt encode … | anything` has no file mode that matters -- `S_ISFIFO`, not
+/// `S_ISREG`, and no name to open. Refusing here would break every pipeline `mt` exists to serve,
 /// including the `stdout is the artifact` contract itself.
 #[test]
 fn does_not_refuse_a_pipe() {
@@ -1829,7 +1829,8 @@ fn does_not_refuse_a_pipe() {
 // The first §8.2h guard keyed on `is_file()`, and §8.2h's own text claimed a
 // FIFO "is not a file whose mode means anything". MEASURED FALSE: a NAMED fifo
 // carries a mode (0666 from mkfifo) and a third party reading it really does
-// receive the bytes. Only the ANONYMOUS pipe behind `|` is 0600.
+// receive the bytes. The ANONYMOUS pipe behind `|` has no name: 0600 on Linux,
+// 0660 with st_nlink 0 on macOS (exempt, see does_not_refuse_an_unnamed_fifo).
 
 #[cfg(unix)]
 fn encode_to_sink(body: &str, extra: &[&str], sink: std::fs::File) -> (String, Option<i32>) {
@@ -1874,6 +1875,36 @@ fn refuses_a_world_readable_named_fifo() {
         rc,
         Some(REFUSED),
         "a 0666 named FIFO is readable by others and really leaks: {err}"
+    );
+}
+
+/// A FIFO with no name has no path a third party can open: every anonymous
+/// pipe on macOS (st_nlink 0, mode 0660; the 2026-12-04 toolkit nightly) and a
+/// named fifo unlinked after it was opened, which is how Linux makes one here.
+#[test]
+#[cfg(unix)]
+fn does_not_refuse_an_unnamed_fifo() {
+    use std::os::unix::fs::PermissionsExt;
+    let v = base();
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("gone");
+    std::process::Command::new("mkfifo")
+        .arg(&p)
+        .status()
+        .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let sink = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&p)
+        .unwrap();
+    std::fs::remove_file(&p).unwrap();
+
+    let (err, rc) = encode_to_sink(&s(&v, "finalized_psbt_b64"), &[], sink);
+    assert_eq!(
+        rc,
+        Some(OK),
+        "a fifo nobody can open by name cannot leak: {err}"
     );
 }
 

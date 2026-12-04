@@ -3040,7 +3040,8 @@ exactly as permanent, as a machine-engraved one.
    >
    > | destination | mode | leaks? |
    > | --- | --- | --- |
-   > | anonymous pipe (`\|`) | **0600** | no — the mode test passes it unaided |
+   > | anonymous pipe (`\|`) | 0600 on Linux; 0660 with st_nlink 0 on macOS | no — it has no name: Linux passes the mode test, and io-lib exempts a FIFO with st_nlink 0 |
+   > | named FIFO unlinked after open | its mode, st_nlink 0 | no — no path to open; exempt |
    > | **named FIFO** (`mkfifo`) | **0666** | **yes — a third party reading it receives the bytes, verified** |
    > | `/dev/null` | **0666** | no — character device, persists nothing |
    > | regular file | umask-dependent | yes when group/other-readable |
@@ -3085,8 +3086,8 @@ exactly as permanent, as a machine-engraved one.
    The exit code is **0, asserted unchanged**, and the artifact is asserted
    byte-for-byte against a 0600 control — so a refusal smuggled in as a warning
    is a test failure rather than a shipped regression. A **0600 control emits
-   nothing**, and an anonymous pipe is 0600, so the documented pipeline gets no
-   mode warning. The wording is derived from the mode exactly as at the two `encode`
+   nothing**, and an anonymous pipe has no name (0600 on Linux; 0660 with st_nlink 0 on
+   macOS, exempt), so the documented pipeline gets no mode warning. The wording is derived from the mode exactly as at the two `encode`
    sites; under `--json` it becomes an entry in the `warnings` array rather than
    prose printed beside the document. `--quiet` does not suppress it: warnings
    are never suppressed, on any verb.
