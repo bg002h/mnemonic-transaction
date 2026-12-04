@@ -1610,8 +1610,9 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     // saying "a FIFO or a TTY is not a file whose mode means anything here" --
     // and §8.2h's comment, a few dozen lines below, records the measurement that
     // contradicts it: a NAMED fifo carries a mode (`mkfifo` gives 0666) and a
-    // third party reading it really does receive the bytes. Only the ANONYMOUS
-    // pipe behind `|` is 0600, which the mode test passes on its own. The
+    // third party reading it really does receive the bytes. The ANONYMOUS pipe
+    // behind `|` has no name, so nobody can open it: Linux gives it 0600 and
+    // passes the mode test, macOS gives 0660 with st_nlink 0 and io-lib exempts it. The
     // correction was made to the refusal at R0 round 0 and never to the warning
     // that shares its mask; this is that ruling reaching its second site.
     //
@@ -1681,8 +1682,9 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
 /// first version asked `is_file()`, and this comment claimed a FIFO "is not a
 /// file whose mode means anything". **Measured false:** a NAMED fifo carries a
 /// mode (`mkfifo` gives 0666) and a third party reading it really does receive
-/// the bytes. Only the ANONYMOUS pipe behind `|` is 0600, which the mode test
-/// passes on its own.
+/// the bytes. The ANONYMOUS pipe behind `|` has no name, so nobody can open it:
+/// Linux gives it 0600 and the mode test passes it; macOS gives 0660 with
+/// st_nlink 0 and io-lib exempts a FIFO with st_nlink 0.
 ///
 /// **CHARACTER DEVICES ARE EXEMPT, and that exemption is load-bearing:**
 /// `/dev/null` is mode **0666**, so a mode-only check would refuse
@@ -1808,8 +1810,9 @@ pub fn world_readable_stdout_guard(
 ///
 /// The mode is taken from [`mnemonic_io_lib::fd::stdout_mode`], so the char
 /// device exemption and the fail-open on a failed `fstat` are the shared ones —
-/// a terminal and `/dev/null` persist nothing, and an ANONYMOUS pipe is 0600, so
-/// the documented pipeline stays silent.
+/// a terminal and `/dev/null` persist nothing, and an ANONYMOUS pipe has no name
+/// (0600 on Linux; 0660 with st_nlink 0 on macOS, exempt), so the documented
+/// pipeline stays silent.
 ///
 /// The wording is DERIVED (F-260), so this new site does not reintroduce the
 /// defect the other two just lost.
