@@ -12,6 +12,14 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
+## mt-cli [Unreleased]
+
+### Fixed
+
+- **`--in -` and `--transaction -` read stdin** (§6j J1). `--in -` on encode, decode, verify, inspect and repair
+is the standard input, as `-` is; `mt verify --transaction -` reads the transaction from stdin. Both used to open
+a file named `-` and exit 32. A file named `-` is `./-`.
+
 ## mt-cli [0.4.1] — 2026-12-04
 
 Both crates are at 0.4.1 (`mt-cli-v0.4.1`); the tag is cut after this merges.

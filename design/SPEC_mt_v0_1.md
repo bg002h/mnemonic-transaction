@@ -1208,7 +1208,7 @@ overturned an earlier assumption and are marked.
                  [--separator S] [--allow-world-readable] [--allow-argv-secret]
 
    **Input** is read exactly as `verify` reads it: standard input by default,
-   `--in <path>`, or `-`; split, stripped, transliterated and de-elided by
+   `--in <path>`, `--in -` or `-`; split, stripped, transliterated and de-elided by
    §1.1e's rules. Bearer material on the command line is used with a warning
    before any parse (§8.2f), and the warning names `mt repair`.
 
@@ -2754,7 +2754,7 @@ exactly as permanent, as a machine-engraved one.
    verbs. `encode` reads one transaction: argument material beside `--in` or
    `-` is the §10.10 refusal (64, before any read), `` `--in` names a file
    and argument N (L characters) is a transaction typed on the command line,
-   and mt reads exactly one input``. Lines read from `-` or `--in` never
+   and mt reads exactly one input`` (with `--in -`: `` `--in -` names standard input``, D1a). Lines read from `-` or `--in` never
    warn. `--allow-argv-secret` is accepted and changes nothing.
 
    **EVERY shell's recipe is printed, and none is detected from `$SHELL`** —
@@ -4052,7 +4052,7 @@ signed PSBT.
 
     | flag | takes | serves |
     | --- | --- | --- |
-    | `--in <path>` | a path; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10) |
+    | `--in <path>` | a path, or `-` for stdin; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10) |
     | `--from <id>` | wallet id or fingerprint | §5's `FROM` field |
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |
@@ -4063,7 +4063,7 @@ signed PSBT.
     | `--out <path>` | a path | `encode` and `repair`: write the artifact to a file created 0600, which **overwrites** (§8.2h, uniformity spec section 6b) |
     | `--allow-world-readable` | — | `encode` and `repair`: proceed though stdout is a world-readable file (§8.2h) |
     | `--quiet` | — | suppresses the inspection report only; never warnings or refusals |
-    | `--transaction <psbt\|hex>` | on `verify` | §1.1's full-txid comparison |
+    | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's full-txid comparison |
     | `--json` | — | machine-readable report. `md` has it |
     | `--bitcoin-cli <path>` | a path | only for a binary not on `PATH` — see (b1) |
     | `--offline` | — | `encode`, `decode`, `inspect`: never run `bitcoin-cli` — see (b1). Refused with `--bitcoin-cli`, and on `verify` (64) |

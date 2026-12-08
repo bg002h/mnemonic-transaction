@@ -94,7 +94,7 @@ const ARGV_SECRET_HELP: &str = "Accepted for compatibility; it changes nothing. 
 /// Arguments shared by the two reading verbs.
 #[derive(clap::Args)]
 struct ReadArgs {
-    /// Read the strings from a file. Defaults to stdin.
+    /// Read the strings from a file. Defaults to stdin. `-` reads stdin; a file named `-` is `./-`.
     #[arg(long, value_name = "PATH")]
     r#in: Option<std::path::PathBuf>,
 
@@ -120,7 +120,7 @@ struct ReadArgs {
     #[arg(long, help = ARGV_SECRET_HELP, long_help = ARGV_SECRET_HELP)]
     allow_argv_secret: bool,
 
-    /// Compare against a transaction, by FULL txid. Takes a **PATH**.
+    /// Compare against a transaction, by FULL txid. Takes a **PATH**. `-` reads stdin; a file named `-` is `./-`.
     ///
     /// `verify` only; `decode` and `inspect` refuse it. Comparing against the
     /// 20-bit set id would report a match for any transaction sharing those
@@ -165,7 +165,7 @@ struct ReadArgs {
 
 #[derive(clap::Args)]
 struct EncodeArgs {
-    /// Read the transaction from a file. Defaults to stdin.
+    /// Read the transaction from a file. Defaults to stdin. `-` reads stdin; a file named `-` is `./-`.
     ///
     /// A transaction given as a command-line argument is used with a warning
     /// (§8.2f), because a finalized transaction is a bearer artifact and an
@@ -334,7 +334,7 @@ struct EncodeArgs {
 /// output flags are `encode`'s, because the output is what gets engraved.
 #[derive(clap::Args)]
 struct RepairArgs {
-    /// Read the strings from a file. Defaults to stdin.
+    /// Read the strings from a file. Defaults to stdin. `-` reads stdin; a file named `-` is `./-`.
     #[arg(long, value_name = "PATH")]
     r#in: Option<std::path::PathBuf>,
 
@@ -882,6 +882,7 @@ pub fn input_endpoint(
 /// of the first token taken as input.
 fn argv_two_inputs_guard(
     has_in: bool,
+    in_was_dash: bool,
     dash: bool,
     material: bool,
     first: Option<(usize, usize)>,
@@ -889,7 +890,14 @@ fn argv_two_inputs_guard(
     let (true, Some((n, l))) = (material && (has_in || dash), first) else {
         return Ok(());
     };
-    let (head_s, shown, d, f) = if has_in {
+    let (head_s, shown, d, f) = if in_was_dash {
+        (
+            "`--in -`",
+            "`--in -`",
+            "`--in -` names standard input",
+            "standard input",
+        )
+    } else if has_in {
         ("--in", "--in", "`--in` names a file", "the file")
     } else {
         ("`-`", "`-`", "`-` names standard input", "standard input")
@@ -913,7 +921,7 @@ fn argv_two_inputs_guard(
 }
 
 fn encode(
-    args: EncodeArgs,
+    mut args: EncodeArgs,
     argv_material: Option<Vec<u8>>,
     first_taken: Option<(usize, usize)>,
 ) -> Result<(), Refusal> {
@@ -924,12 +932,19 @@ fn encode(
     // read (exit-code spec R2).
     separator_guard(&args.separator, "encode")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "encode")?;
+    // D1a: the guard learns that `--in` was `-` before D1's rewrite.
+    let in_was_dash = args.r#in.as_deref() == Some(std::path::Path::new("-"));
     argv_two_inputs_guard(
         args.r#in.is_some(),
+        in_was_dash,
         args.stdin_dash.is_some(),
         argv_material.is_some(),
         first_taken,
     )?;
+    let mut dash = args.stdin_dash.is_some();
+    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+        args.stdin_dash = Some("-".into());
+    }
     // §8.2i: the output is never one of the inputs (Q1c: before any read).
     // After every command-line check: it stats files (R2).
     validate::same_file_guard(
@@ -2289,11 +2304,15 @@ pub fn set_notices(
     }
 }
 
-fn decode(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
+fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
     json_quiet_guard(args.json, args.quiet, "decode")?;
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "decode")?;
     transaction_unsupported_guard(args.transaction.as_deref(), "decode")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "decode")?;
+    let mut dash = args.stdin_dash.is_some();
+    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+        args.stdin_dash = Some("-".into());
+    }
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
         "decode",
@@ -2461,12 +2480,16 @@ fn decode(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
     Ok(())
 }
 
-fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
+fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
     quiet_unsupported_guard(args.quiet, "verify")?;
     json_unsupported_guard(args.json, "verify")?;
     bitcoin_cli_unsupported_guard(node::is_named(), "verify")?;
     offline_unsupported_guard(args.offline, "verify")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "verify")?;
+    let mut dash = args.stdin_dash.is_some();
+    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+        args.stdin_dash = Some("-".into());
+    }
     let text = read_input(
         &args.r#in,
         argv_material,
@@ -2492,19 +2515,35 @@ fn verify(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal>
     // air-gapped machine.
     let compared: Result<bool, Refusal> = (|| {
         if let Some(path) = &args.transaction {
-            let supplied = std::fs::read(path).map_err(|e| {
-                Refusal::new(
-                    Exit::IO,
-                    "verify",
-                    "§1.1",
-                    format!(
-                        "cannot read {}",
-                        validate::shown_path("--transaction", path)
-                    ),
-                    format!("{e}"),
-                )
-                .with_purge_if(validate::dense_value(&path.to_string_lossy()))
-            })?;
+            // §6j J1 / FIX_in_dash_stdin D3: `--transaction -` is stdin, read
+            // after the strings; any other value (`./-` included) is a path.
+            let supplied = if path.as_os_str() == "-" {
+                let mut buf = Vec::new();
+                std::io::stdin().read_to_end(&mut buf).map_err(|e| {
+                    Refusal::new(
+                        Exit::IO,
+                        "verify",
+                        "§1.1",
+                        "cannot read stdin",
+                        format!("{e}"),
+                    )
+                })?;
+                buf
+            } else {
+                std::fs::read(path).map_err(|e| {
+                    Refusal::new(
+                        Exit::IO,
+                        "verify",
+                        "§1.1",
+                        format!(
+                            "cannot read {}",
+                            validate::shown_path("--transaction", path)
+                        ),
+                        format!("{e}"),
+                    )
+                    .with_purge_if(validate::dense_value(&path.to_string_lossy()))
+                })?
+            };
             // §1.1 rules `--transaction <psbt|hex>`, and a supplied PSBT is compared
             // against its EXTRACTED transaction (§10.13 c) -- so the flag accepted
             // half of its own ruling and refused the other half. The PSBT is the
@@ -2768,11 +2807,15 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     Ok(())
 }
 
-fn inspect(args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
+fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
     quiet_unsupported_guard(args.quiet, "inspect")?;
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "inspect")?;
     transaction_unsupported_guard(args.transaction.as_deref(), "inspect")?;
     in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "inspect")?;
+    let mut dash = args.stdin_dash.is_some();
+    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+        args.stdin_dash = Some("-".into());
+    }
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
         "inspect",
@@ -3341,6 +3384,21 @@ fn offline_unsupported_guard(offline: bool, verb: &str) -> Result<(), Refusal> {
         ),
     )
     .with_remedy(format!("Drop `--offline`: `mt {verb}` never asks a node.")))
+}
+
+/// §6j J1 / FIX_in_dash_stdin D1: `--in -` (exactly `-`) is the standard-input
+/// channel, so it is rewritten to "no `--in`, `-` given" and every rule of the
+/// `-` form applies. Any other value, `./-` included, is a path. Runs right
+/// after `in_with_dash_guard`, so `--in - -` stays the §10.10 refusal (D2).
+/// Returns true when it rewrote.
+pub fn in_dash_to_stdin(path: &mut Option<std::path::PathBuf>, stdin_dash: &mut bool) -> bool {
+    if path.as_deref() == Some(std::path::Path::new("-")) {
+        *path = None;
+        *stdin_dash = true;
+        true
+    } else {
+        false
+    }
 }
 
 /// §10.10, T13 (I12): `--in <path>` together with the positional `-` names two
