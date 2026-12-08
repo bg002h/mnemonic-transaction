@@ -17,8 +17,8 @@ refused with J2's exit-64 text; deviation row 11) goes to the later `design/FIX_
 and J9. §2 D3/D4 say what those commands do meanwhile.
 
 Spec copy: mt `CLAUDE.md` — "Design files are copies… Change the design there [mnemonic-engrave], then re-sync the
-copies here". §3.3's three rows are applied by hand to mnemonic-engrave `design/SPEC_mt_v0_1.md` (the me FIX doc,
-§3.4) and, in this change, the same three rows by hand to this repo's copy. Do not copy the file over: the copies
+copies here". §3.3's four rows are applied by hand to mnemonic-engrave `design/SPEC_mt_v0_1.md` (the me FIX doc,
+§3.4) and, in this change, the same four rows by hand to this repo's copy. Do not copy the file over: the copies
 already differ (below).
 
 Toolchain: `$HOME/.cargo/bin` first in PATH, the `rust-toolchain.toml` pin, `--locked`, `cargo nextest run`,
