@@ -17,8 +17,9 @@ refused with J2's exit-64 text; deviation row 11) goes to the later `design/FIX_
 and J9. §2 D3/D4 say what those commands do meanwhile.
 
 Spec copy: mt `CLAUDE.md` — "Design files are copies… Change the design there [mnemonic-engrave], then re-sync the
-copies here". §3.3's delta is applied to mnemonic-engrave `design/SPEC_mt_v0_1.md` (listed in the me FIX doc of
-this fix, mnemonic-engrave `design/FIX_in_dash_stdin.md` §3.4) and then copied here in the same change.
+copies here". §3.3's three rows are applied by hand to mnemonic-engrave `design/SPEC_mt_v0_1.md` (the me FIX doc,
+§3.4) and, in this change, the same three rows by hand to this repo's copy. Do not copy the file over: the copies
+already differ (below).
 
 Toolchain: `$HOME/.cargo/bin` first in PATH, the `rust-toolchain.toml` pin, `--locked`, `cargo nextest run`,
 never `--release`.
@@ -43,14 +44,20 @@ D1. `--in -` (exactly `-`) is the standard-input channel. Right after each verb'
     input file"), the output-is-input guard (`input_endpoint` gives `Endpoint::Stdin`), and every text (R1-R5).
     Empty stdin: `mt decode: REFUSED — §1.1e, no strings found in the input` …, exit 2, as with no input named
     (R8). Any other value, `./-` included, is a path (R9).
+D1a. `mt encode --in - <argument>` stays the §10.10 refusal (exit 64, before any read), with a third label
+    in `argv_two_inputs_guard`: when `--in` was `-` (pass that fact in before D1's rewrite), head
+    "`--in -` and argument N name two different inputs", body "`--in -` names standard input and argument N
+    (L characters) is a transaction typed on the command line, …" (the rest unchanged), remedy "Drop argument
+    N to read standard input, or drop `--in -` to read argument N." (W2). Following either half runs.
 D2. `--in -` beside the hidden positional `-` stays the §10.10 refusal, unchanged (exit 64, before any read; R7).
     It runs before D1's rewrite. Its text ("`--in` names a file and `-` names standard input") is re-worded by
     J2's FIX, which gives this pair J2's text at the same exit 64.
 D3. `mt verify --transaction -` reads the transaction from stdin (the same `read_to_end` of stdin as the strings'
-    reader; a read failure is `mt verify: REFUSED — §1.1, cannot read stdin` with the error). It is read after the
-    strings, as a file is today (R6).
+    reader). A read failure is exit 32 (`Exit::IO`): headline `mt verify: REFUSED — §1.1, cannot read stdin`,
+    body the OS error alone (`format!("{e}")`, as the file arm prints), no purge block (R12). It is read after
+    the strings, as a file is today (R6).
 D4. `--transaction -` while the strings also come from stdin (no `--in FILE`): the strings' read takes stdin and
-    the transaction's read finds it empty, so verify refuses with today's empty-transaction text, exit 2: `mt
+    the transaction's read finds it empty (on a pipe or file; at a terminal the second read waits for a second Ctrl-D-ended input until J2), so verify refuses with today's empty-transaction text, exit 2: `mt
     verify: REFUSED — §8.2e, input is not a PSBT or a raw transaction (0 bytes)` (R10 = O10, which gives
     `--transaction /dev/null`). Nothing is compared, so no verdict comes from an empty read. J2 replaces this with
     the exit-64 refusal.
@@ -81,11 +88,15 @@ D5. Help: one sentence added to four doc comments (§3.2).
   stripped" -> new "`--in <path>`, `--in -` or `-`; split, stripped".
 - the encode flag table: old "| `--in <path>` | a path; **stdin** when absent |" -> new "| `--in <path>` | a path,
   or `-` for stdin; **stdin** when absent |".
+- §8.2f **Use.**: old "and mt reads exactly one input``. Lines read from `-` or `--in` never" -> new "and mt
+  reads exactly one input`` (with `--in -`: `` `--in -` names standard input``, D1a). Lines read from `-` or
+  `--in` never".
 - the verify flag table: old "| `--transaction <psbt\|hex>` | on `verify` |" -> new "| `--transaction <psbt\|hex>` |
   on `verify`; a path, or `-` for stdin |".
 
-The two copies differ today in one unrelated row (`diff` of me `origin/master` and mt `27d2dfe`: the anonymous
-pipe mode row near line 3043, +1 line in mt); this fix does not touch it (recorded in the author report).
+The two copies differ today in two unrelated hunks (`diff` of me `origin/master` and mt `27d2dfe`: mt 3043-3044,
+the anonymous-pipe and unlinked-FIFO rows, and mt 3089-3090, the pipe-mode sentence; mt holds the newer macOS
+text). This fix touches neither (FOLLOWUPS `spec-mt-copy-drift`).
 
 ### 3.4 CHANGELOG (`CHANGELOG.md`, a new `## mt-cli [Unreleased]` heading above `## mt-cli [0.4.1]`, `### Fixed`)
 
@@ -125,6 +136,8 @@ standard-input form; its R row equals it after the fix (stdout, stderr, exit).
 | R8 | `mt decode --offline --in - < /dev/null` | exit 32 | = O8 (exit 2, `no strings found in the input`) |
 | R9 | `… > ./-; chmod 600 ./-; mt decode --offline --in ./- \| head -c 64` | exit 0 (pin) | unchanged |
 | R10 | `… \| mt verify --transaction -` | exit 32 | = O10 (exit 2, `REFUSED — §8.2e, input is not a PSBT or a raw transaction (0 bytes)`) |
+| R11 | `H=<hex>; mt encode --in - "$H" < /dev/null 2>&1 >/dev/null \| tr "\n" " " \| tr -s " " \| /usr/bin/grep -c "or drop \`--in -\` to read argument 4"` | 0 (rc 64, the `--in` names a file text) | 1 (rc 64) |
+| R12 | `… > s.txt; chmod 600 s.txt; mt verify --in s.txt --transaction - < / \| cat` | exit 32, `REFUSED — §1.1, cannot read -` / `No such file or directory (os error 2)` | exit 32, `mt verify: REFUSED — §1.1, cannot read stdin` / `Is a directory (os error 21)` |
 
 RED rows run: 10 R rows plus 9 O rows (19), as printed, on 27d2dfe. Output in the appendix.
 
@@ -134,9 +147,14 @@ New file `crates/mt-cli/tests/in_dash_stdin.rs`, one test per row, named exactly
 `in_dash_r2_verify_reads_stdin`, `in_dash_r3_inspect_reads_stdin`, `in_dash_r4_repair_reads_stdin`,
 `in_dash_r5_encode_reads_stdin`, `in_dash_r6_transaction_dash_reads_stdin`,
 `in_dash_r7_in_dash_and_dash_still_refused`, `in_dash_r8_empty_stdin_text`, `in_dash_r9_dot_slash_dash_is_a_file`,
-`in_dash_r10_transaction_dash_after_stdin_strings_refused`. Each runs the R and O commands with stdout as a pipe.
+`in_dash_r10_transaction_dash_after_stdin_strings_refused`, `in_dash_r11_encode_in_dash_beside_argument_remedy`,
+`in_dash_r12_transaction_dash_read_failure`. Each runs the R and O commands with stdout as a pipe.
 Tests that change: none (`grep -rn '"--in", "-"' crates/mt-cli/tests`: 0 lines; the §10.10 rows in
-`tests/refusals.toml` use `--in FILE -`, unchanged).
+`tests/refusals.toml` use `--in FILE -`, unchanged). refusals.toml gets no entry. Every new test whose body holds
+the text `REFUSED — §` (at least R7, R8 and R10's, and R11/R12 if added) gets one line in the `EXEMPT` dict of
+`scripts/check-refusal-coverage.sh`, directly after the line `EXEMPT = {` (line 59):
+`    "<test name>":` then `        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",`
+Then `./scripts/check-refusal-coverage.sh` exits 0.
 
 ## 7. Manual lockstep
 
@@ -145,7 +163,7 @@ Tests that change: none (`grep -rn '"--in", "-"' crates/mt-cli/tests`: 0 lines; 
 
 ## 8. Records
 
-WORDING_REVIEW (to log): W1 the shared help sentence. No other new wording (D3's `cannot read stdin` is the
+WORDING_REVIEW (to log): W1 the shared help sentence. W2 the `--in -` arm of encode's §10.10 argv refusal (D1a). No other new wording (D3's `cannot read stdin` is the
 strings' reader's existing headline).
 
 FOLLOWUPS: none new.
