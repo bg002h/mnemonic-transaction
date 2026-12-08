@@ -57,6 +57,16 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "in_dash_r7_in_dash_and_dash_still_refused":
+        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
+    "in_dash_r8_empty_stdin_text":
+        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
+    "in_dash_r10_transaction_dash_after_stdin_strings_refused":
+        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
+    "in_dash_r11_encode_in_dash_beside_argument_remedy":
+        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
+    "in_dash_r12_transaction_dash_read_failure":
+        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
     "mt_argv_aw_07_encode_psbt_shape_used_and_warned":
         "asserts the verb's own existing refusal after the §8.2f warning (the 11-30 argv fix); adds no guard",
     "mt_argv_aw_08_decode_positional_hex_used_and_warned":
