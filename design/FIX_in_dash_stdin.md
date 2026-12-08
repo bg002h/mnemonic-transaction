@@ -69,6 +69,8 @@ D5. Help: one sentence added to four doc comments (§3.2).
 
 - `crates/mt-cli/src/cli.rs` encode, decode, verify, inspect, and `crates/mt-cli/src/repair.rs` (its `req.input`):
   the D1 rewrite after `in_with_dash_guard`.
+- `crates/mt-cli/src/cli.rs:883` `argv_two_inputs_guard` and its encode call (`cli.rs:926`): pass "`--in` was `-`" in before D1's
+  rewrite and print the third label of D1a (W2).
 - `crates/mt-cli/src/cli.rs:2493-2505` (`--transaction`): `path == "-"` reads stdin (D3).
 - `crates/mt-cli/src/cli.rs:3348` `in_with_dash_guard`: unchanged (D2).
 
@@ -111,6 +113,8 @@ a file named `-` and exit 32. A file named `-` is `./-`."
 | `mt {encode,decode,verify,inspect,repair} --in -` | exit 32, `REFUSED — §1.1e/§8.2e, cannot read -` | as `-` / no input named (D1) |
 | `mt verify --in FILE --transaction -` | exit 32, `REFUSED — §1.1, cannot read -` | reads the transaction from stdin (D3) |
 | `mt verify --transaction -` (strings on stdin) | exit 32 | exit 2, the 0-byte refusal (D4) |
+| `mt verify --in FILE --transaction -`, stdin unreadable | exit 32, `REFUSED — §1.1, cannot read -` / `No such file or directory (os error 2)` | exit 32, `REFUSED — §1.1, cannot read stdin` / the OS error (D3, R12) |
+| `mt encode --in - <transaction argument>` | exit 64, §10.10, the "`--in` names a file" text | exit 64, §10.10 with the `--in -` label; remedy "Drop argument N to read standard input, or drop `--in -` to read argument N." (D1a, R11) |
 | `mt <verb> --in - -` | exit 64, §10.10 | unchanged (D2) |
 | `--help` (four flags) | §3.2 old | §3.2 new |
 
@@ -139,7 +143,7 @@ standard-input form; its R row equals it after the fix (stdout, stderr, exit).
 | R11 | `H=<hex>; mt encode --in - "$H" < /dev/null 2>&1 >/dev/null \| tr "\n" " " \| tr -s " " \| /usr/bin/grep -c "or drop \`--in -\` to read argument 4"` | 0 (rc 64, the `--in` names a file text) | 1 (rc 64) |
 | R12 | `… > s.txt; chmod 600 s.txt; mt verify --in s.txt --transaction - < / \| cat` | exit 32, `REFUSED — §1.1, cannot read -` / `No such file or directory (os error 2)` | exit 32, `mt verify: REFUSED — §1.1, cannot read stdin` / `Is a directory (os error 21)` |
 
-RED rows run: 10 R rows plus 9 O rows (19), as printed, on 27d2dfe. Output in the appendix.
+RED rows run: 12 R rows plus 9 O rows (21), as printed, on 27d2dfe (R11 and R12 on the ef323e06 base code). Output in the appendix.
 
 ## 6. Tests
 
@@ -151,7 +155,7 @@ New file `crates/mt-cli/tests/in_dash_stdin.rs`, one test per row, named exactly
 `in_dash_r12_transaction_dash_read_failure`. Each runs the R and O commands with stdout as a pipe.
 Tests that change: none (`grep -rn '"--in", "-"' crates/mt-cli/tests`: 0 lines; the §10.10 rows in
 `tests/refusals.toml` use `--in FILE -`, unchanged). refusals.toml gets no entry. Every new test whose body holds
-the text `REFUSED — §` (at least R7, R8 and R10's, and R11/R12 if added) gets one line in the `EXEMPT` dict of
+the text `REFUSED — §` or calls `assert_refused(` (the R7, R8, R10, R11 and R12 tests, and any other new one) gets one entry in the `EXEMPT` dict of
 `scripts/check-refusal-coverage.sh`, directly after the line `EXEMPT = {` (line 59):
 `    "<test name>":` then `        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",`
 Then `./scripts/check-refusal-coverage.sh` exits 0.
@@ -174,7 +178,7 @@ new.
 
 ## 9. Gate
 
-The repo's full CI on the GREEN head (fmt, clippy, nextest `--locked`, docs and mutation jobs), plus the 10 rows
+The repo's full CI on the GREEN head (fmt, clippy, nextest `--locked`, docs and mutation jobs), plus the 12 rows
 re-run on the GREEN binary.
 
 ## Appendix: RED run at 27d2dfe (verbatim runner output; each stream capped at 12 lines)
@@ -421,4 +425,18 @@ mt verify: REFUSED — §8.2e, input is not a PSBT or a raw transaction (0 bytes
   begins and matches none of them.
 
   Check the file is the one you meant, and pass it with --in.
+### R11
+$ H=020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000; mt encode --in - "$H" < /dev/null 2>&1 >/dev/null | tr "\n" " " | tr -s " " | /usr/bin/grep -c 'or drop `--in -` to read argument 4'
+exit=1
+--- stdout
+0
+--- stderr
+### R12
+$ set -o pipefail; printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > s.txt; chmod 600 s.txt; mt verify --in s.txt --transaction - < / | cat
+exit=32
+--- stdout
+--- stderr
+mt verify: REFUSED — §1.1, cannot read -
+
+  No such file or directory (os error 2)
 ```
