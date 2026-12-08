@@ -267,6 +267,10 @@ fn repair(
     const VERB: &str = "repair";
     separator_guard(&req.separator, VERB)?;
     in_with_dash_guard(req.input.is_some(), req.stdin_dash, VERB)?;
+    // §6j J1 / FIX_in_dash_stdin D1: `--in -` is the `-` form from here on.
+    let mut input = req.input.clone();
+    let mut stdin_dash = req.stdin_dash;
+    crate::cli::in_dash_to_stdin(&mut input, &mut stdin_dash);
     // §8.2i: writing over the typed strings would destroy the record of the
     // damaged plates, which is the evidence if a correction was wrong.
     validate::same_file_guard(
@@ -275,7 +279,7 @@ fn repair(
             Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
-        input_endpoint(req.input.as_deref(), material.is_some(), req.stdin_dash),
+        input_endpoint(input.as_deref(), material.is_some(), stdin_dash),
     )?;
     // §8.2h where `encode` judges it (stdout redirected), but BEFORE reading,
     // so it is 8 alone.
@@ -290,9 +294,9 @@ fn repair(
     }
 
     let bytes = read_input_bytes_from(
-        &req.input,
+        &input,
         material,
-        req.stdin_dash,
+        stdin_dash,
         VERB,
         &mut *call.io.stdin,
         &mut *call.io.stderr,
