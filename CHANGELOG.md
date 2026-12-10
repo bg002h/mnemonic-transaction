@@ -16,6 +16,15 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ### Fixed
 
+- **stdin, `--out` and file names follow the constellation script contract** (§6j J2, J3, J6, J8, J9). Two stdin
+readers in one command (`mt decode - -`, `mt decode --in - -`, `mt verify --transaction -` with the strings on stdin)
+are refused, exit 64, with `… both read stdin, and stdin can be read once`, where clap refused the second `-` or the
+transaction read found stdin empty (exit 2). `decode`, `verify` and `inspect` at a terminal first print one line
+naming what they read, for example `mt: reading the mt1 strings, one per line, from stdin — end with Ctrl-D. (Or give
+it with --in FILE.)`; what is typed stays visible. `mt encode --out -` and `mt repair --out -` are stdout (they wrote
+a file named `-`). Replacing an existing `--out` file prints `mt: replaced <FILE>` on stderr. A file that cannot be
+read is named `the --in file` or `the --transaction file`, never by its path. `mt encode --out F < F` now replaces `F`
+(stdin is never the same file as `--out`); `mt repair` still refuses it.
 - **`--in -` and `--transaction -` read stdin** (§6j J1). `--in -` on encode, decode, verify, inspect and repair
 is the standard input, as `-` is; `mt verify --transaction -` reads the transaction from stdin. Both used to open
 a file named `-` and exit 32. A file named `-` is `./-`.
