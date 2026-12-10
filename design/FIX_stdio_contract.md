@@ -669,8 +669,8 @@ origin/master `471fe0ed`.
   replaced <PATH>` on stderr. `--out -` is stdout, with stdout's checks; a file named `-` is `./-`."
 - line 84 (`mt encode` flags, `--out`), old "instead of stdout. It overwrites an existing file |" -> new "instead of
   stdout. It overwrites an existing file and prints `mt: replaced <PATH>` on stderr. `--out -` is stdout; a file
-  named `-` is `./-`. Stdin is never the same file as `--out`: `mt encode --out t.hex < t.hex` replaces `t.hex`, and
-  `--in t.hex --out t.hex` is refused (`8`) |"
+  named `-` is `./-`. Stdin is never the same file as `--out` (a stream name such as `/dev/stdin` is still
+  refused): `mt encode --out t.hex < t.hex` replaces `t.hex`, and `--in t.hex --out t.hex` is refused (`8`) |"
 - line 354 (`mt repair` flags, `--out`), old "instead of stdout. It OVERWRITES, as `encode --out` does |" -> new
   "instead of stdout. It OVERWRITES, as `encode --out` does, and prints `mt: replaced <PATH>` on stderr. `--out -` is
   stdout; a file named `-` is `./-` |"
