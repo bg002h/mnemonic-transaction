@@ -114,7 +114,7 @@ struct ReadArgs {
     /// positional — a mistyped argument is still an error, and bearer material
     /// is used as given with a warning before clap runs (§8.2f).
     #[arg(value_name = "-", value_parser = ["-"], hide = true)]
-    stdin_dash: Option<String>,
+    stdin_dash: Vec<String>,
 
     /// Accepted for compatibility; it changes nothing.
     #[arg(long, help = ARGV_SECRET_HELP, long_help = ARGV_SECRET_HELP)]
@@ -175,7 +175,8 @@ struct EncodeArgs {
     r#in: Option<std::path::PathBuf>,
 
     /// Write the artifact to a FILE, **created owner-only (0600)**, instead of
-    /// stdout.
+    /// stdout. `--out -` is stdout; a file named `-` is `./-`. Replacing an existing
+    /// file prints `mt: replaced PATH` on stderr.
     ///
     /// §6b. It exists for F-244 and for nothing else: a shell redirect cannot
     /// create a file 0600 — `>` obeys the umask, which is 022 on a default
@@ -285,7 +286,7 @@ struct EncodeArgs {
     /// bearer material is taken out of argv BEFORE clap (§8.2f, used as given
     /// with a warning), so it is unaffected by what is declared here.
     #[arg(value_name = "-", value_parser = ["-"], hide = true)]
-    stdin_dash: Option<String>,
+    stdin_dash: Vec<String>,
 
     /// Accepted for compatibility; it changes nothing.
     #[arg(long, help = ARGV_SECRET_HELP, long_help = ARGV_SECRET_HELP)]
@@ -341,10 +342,11 @@ struct RepairArgs {
     /// Accepted alone; refused together with `--in`: `-` means stdin, which is
     /// already the default. Admits the literal `-` and nothing else.
     #[arg(value_name = "-", value_parser = ["-"], hide = true)]
-    stdin_dash: Option<String>,
+    stdin_dash: Vec<String>,
 
     /// Write the corrected strings to a FILE, **created owner-only (0600)**,
-    /// instead of stdout. It OVERWRITES, as `encode --out` does.
+    /// instead of stdout. It OVERWRITES, as `encode --out` does, and prints
+    /// `mt: replaced PATH` on stderr. `--out -` is stdout; a file named `-` is `./-`.
     ///
     /// Never the input file: the typed record of the damaged plates is the
     /// evidence if a correction was wrong, and mt refuses to write over it.
@@ -679,11 +681,33 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
     // §10.10 two-inputs refusal, before any read, so the warning is "not taken".
     let two_inputs = match &cli.command {
         Command::Encode(a) => {
-            intake.material.is_some() && (a.r#in.is_some() || a.stdin_dash.is_some())
+            intake.material.is_some() && (a.r#in.is_some() || !a.stdin_dash.is_empty())
         }
         _ => false,
     };
-    print_warnings(!two_inputs);
+    // §6j J2 (FIX_stdio_contract D3): two stdin readers are refused before any
+    // read too, so the warning is "not taken" then as well. A path `--in` with
+    // `-` is the older §10.10 text (and `repair`'s library keeps it).
+    let j2_refused = {
+        let material = intake.material.is_some();
+        let (verb, in_flag, transaction, dash) = match &cli.command {
+            Command::Encode(a) => ("encode", a.r#in.as_deref(), None, !a.stdin_dash.is_empty()),
+            Command::Decode(a) => ("decode", a.r#in.as_deref(), None, !a.stdin_dash.is_empty()),
+            Command::Verify(a) => (
+                "verify",
+                a.r#in.as_deref(),
+                a.transaction.as_deref(),
+                !a.stdin_dash.is_empty(),
+            ),
+            Command::Inspect(a) => ("inspect", a.r#in.as_deref(), None, !a.stdin_dash.is_empty()),
+            Command::Repair(a) => ("repair", a.r#in.as_deref(), None, !a.stdin_dash.is_empty()),
+            Command::GuiSchema => ("", None, None, false),
+        };
+        let names_path = in_flag.is_some_and(|p| p != std::path::Path::new("-"));
+        !(verb.is_empty() || names_path && dash)
+            && j2_places(verb, in_flag, transaction, material, &argv).len() >= 2
+    };
+    print_warnings(!two_inputs && !j2_refused);
     // R9: a `--bitcoin-cli` the operator NAMED is a helper they asked for, so
     // its failure, absence included, is IO (32). The default is not: its
     // absence is the offline path.
@@ -802,10 +826,31 @@ fn run(r: Result<(), Refusal>) -> u8 {
 /// `mt repair`: the library's [`crate::repair::run`] on the process's own
 /// streams, with the probe's facts, then the write-failure line, last.
 fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> u8 {
+    // §6j J2 (FIX_stdio_contract D3): stdin is read once. Only when `--in` is
+    // absent or exactly `-`; with `--in FILE` the library keeps its §10.10
+    // two-inputs text. A refusal is printed, then the deprecation note, as for
+    // every other `mt repair` ending.
+    if !in_names_path(&args.r#in) {
+        let places = j2_places(
+            "repair",
+            args.r#in.as_deref(),
+            None,
+            material.is_some(),
+            &process_argv(),
+        );
+        if let Err(refusal) = stdin_once_guard("repair", &places) {
+            out::stderr_write(format_args!("{refusal}"));
+            let _ = repair_deprecation_note();
+            return out::exit_code(refusal.class);
+        }
+    }
     let mut req = crate::repair::RepairRequest::new(crate::repair::MT_REPAIR);
     req.input = args.r#in;
-    req.stdin_dash = args.stdin_dash.is_some();
-    req.out = args.out;
+    req.stdin_dash = !args.stdin_dash.is_empty();
+    // §6j J6 (D8): `--out -` is stdout.
+    req.out = args
+        .out
+        .filter(|p| p.as_path() != std::path::Path::new("-"));
     req.elide_prefix = args.elide_prefix;
     req.group_size = args.group_size;
     req.separator = args.separator;
@@ -854,7 +899,8 @@ fn read_encode_file(path: &std::path::Path) -> Result<Vec<u8>, Refusal> {
             Exit::IO,
             "encode",
             "§8.2e",
-            format!("cannot read {}", validate::shown_path("--in", path)),
+            // §6j J9 (FIX_stdio_contract D16): named by its flag, never by its path.
+            "cannot read the --in file",
             format!("The file could not be opened: {e}."),
         )
         .with_purge_if(validate::dense_value(&path.to_string_lossy()))
@@ -926,38 +972,73 @@ fn encode(
     first_taken: Option<(usize, usize)>,
 ) -> Result<(), Refusal> {
     let mut stderr = std::io::stderr();
+    // §6j J6 (FIX_stdio_contract D8): `--out -` is "no `--out`", so it is
+    // stdout, judged as stdout is (§8.2h). A file named `-` is `./-`.
+    if args.out.as_deref() == Some(std::path::Path::new("-")) {
+        args.out = None;
+    }
     json_unsupported_guard(args.json, "encode")?;
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "encode")?;
     // A setting, judged from the command line alone, so before any input is
     // read (exit-code spec R2).
     separator_guard(&args.separator, "encode")?;
-    in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "encode")?;
+    in_with_dash_guard(
+        in_names_path(&args.r#in),
+        !args.stdin_dash.is_empty(),
+        "encode",
+    )?;
+    // §6j J2 (D3): before `argv_two_inputs_guard`.
+    stdin_once_guard(
+        "encode",
+        &j2_places(
+            "encode",
+            args.r#in.as_deref(),
+            None,
+            argv_material.is_some(),
+            &process_argv(),
+        ),
+    )?;
     // D1a: the guard learns that `--in` was `-` before D1's rewrite.
     let in_was_dash = args.r#in.as_deref() == Some(std::path::Path::new("-"));
     argv_two_inputs_guard(
         args.r#in.is_some(),
         in_was_dash,
-        args.stdin_dash.is_some(),
+        !args.stdin_dash.is_empty(),
         argv_material.is_some(),
         first_taken,
     )?;
-    let mut dash = args.stdin_dash.is_some();
+    let mut dash = !args.stdin_dash.is_empty();
     if in_dash_to_stdin(&mut args.r#in, &mut dash) {
-        args.stdin_dash = Some("-".into());
+        args.stdin_dash = vec!["-".into()];
     }
     // §8.2i: the output is never one of the inputs (Q1c: before any read).
     // After every command-line check: it stats files (R2).
+    //
+    // §6j J8 (FIX_stdio_contract D17, Q1 ruled B): on `encode`, stdin is never
+    // the same file as an `--out` FILE: stdin is read to its end before the
+    // write, and the write is a temp file and a rename. An `--out` that names a
+    // standard stream (`/dev/stdin`, `/dev/fd/N`) is still compared. `repair`
+    // keeps its comparison (decision 1f): `same_file_guard` itself is unchanged.
+    let input = input_endpoint(
+        args.r#in.as_deref(),
+        argv_material.is_some(),
+        !args.stdin_dash.is_empty(),
+    );
+    let input = match (args.out.as_deref(), input) {
+        (Some(p), Some(mnemonic_io_lib::write::Endpoint::Stdin))
+            if crate::stdio_contract::stdio_alias_of(p).is_none() =>
+        {
+            None
+        }
+        (_, i) => i,
+    };
     validate::same_file_guard(
         "encode",
         match args.out.as_deref() {
             Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
-        input_endpoint(
-            args.r#in.as_deref(),
-            argv_material.is_some(),
-            args.stdin_dash.is_some(),
-        ),
+        input,
     )?;
 
     let raw = match (&args.r#in, argv_material) {
@@ -1522,10 +1603,25 @@ pub fn write_out_file_to(
     stderr: &mut dyn Write,
 ) -> Result<(), String> {
     let before = TargetState::look(path);
+    // A standard-stream name is written through, never replaced (D11).
+    let is_stream = crate::stdio_contract::stdio_alias_of(path).is_some();
     match mnemonic_io_lib::write::write_private(path, body.as_bytes()) {
         // W2: the warning names the file, so it is printed only now that the
         // write has returned Ok.
         Ok(()) => {
+            // §6j J8 (FIX_stdio_contract D11-D13): an existing regular file
+            // was replaced. The line comes right after the write, above the
+            // `went into` warning.
+            if matches!(before, TargetState::Regular(_)) && !is_stream {
+                let prog = surface.split_whitespace().next().unwrap_or("mt");
+                let name = if validate::dense_value(&path.to_string_lossy()) {
+                    validate::shown_path("--out", path)
+                } else {
+                    crate::stdio_contract::shell_word(path)
+                        .unwrap_or_else(|| "the --out file".to_string())
+                };
+                let _ = writeln!(stderr, "{prog}: replaced {name}");
+            }
             let _ = writeln!(
                 stderr,
                 "{}",
@@ -1857,6 +1953,18 @@ fn read_input_bytes(
     stdin_dash: bool,
     verb: &str,
 ) -> Result<Vec<u8>, Refusal> {
+    // §6j J3 (FIX_stdio_contract D5): the strings come from stdin when there is
+    // no `--in` file and either no argument material or a `-`. At a terminal,
+    // one stderr line says what is read. Here and not in `read_input_bytes_from`,
+    // which `repair::run` calls too (D6: `repair` gets no hint).
+    if path.is_none() && (argv_material.is_none() || stdin_dash) {
+        let what = if verb == "inspect" {
+            "the mt1 strings, one per line, or a transaction"
+        } else {
+            "the mt1 strings, one per line,"
+        };
+        crate::stdio_contract::stdin_hint(what, "--in");
+    }
     read_input_bytes_from(
         path,
         argv_material,
@@ -1882,7 +1990,8 @@ pub fn read_input_bytes_from(
                 Exit::IO,
                 verb,
                 "§1.1e",
-                format!("cannot read {}", validate::shown_path("--in", p)),
+                // §6j J9 (FIX_stdio_contract D16): named by its flag, never by its path.
+                "cannot read the --in file",
                 format!("The file could not be opened: {e}."),
             )
             .with_purge_if(validate::dense_value(&p.to_string_lossy()))
@@ -2308,10 +2417,18 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     json_quiet_guard(args.json, args.quiet, "decode")?;
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "decode")?;
     transaction_unsupported_guard(args.transaction.as_deref(), "decode")?;
-    in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "decode")?;
-    let mut dash = args.stdin_dash.is_some();
+    in_with_dash_guard(
+        in_names_path(&args.r#in),
+        !args.stdin_dash.is_empty(),
+        "decode",
+    )?;
+    stdin_once_guard(
+        "decode",
+        &read_args_places("decode", &args, argv_material.is_some()),
+    )?;
+    let mut dash = !args.stdin_dash.is_empty();
     if in_dash_to_stdin(&mut args.r#in, &mut dash) {
-        args.stdin_dash = Some("-".into());
+        args.stdin_dash = vec!["-".into()];
     }
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
@@ -2320,13 +2437,13 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         input_endpoint(
             args.r#in.as_deref(),
             argv_material.is_some(),
-            args.stdin_dash.is_some(),
+            !args.stdin_dash.is_empty(),
         ),
     )?;
     let text = read_input(
         &args.r#in,
         argv_material,
-        args.stdin_dash.is_some(),
+        !args.stdin_dash.is_empty(),
         "decode",
     )?;
     let read = read_strings::read(&text, "decode")?;
@@ -2485,15 +2602,23 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     json_unsupported_guard(args.json, "verify")?;
     bitcoin_cli_unsupported_guard(node::is_named(), "verify")?;
     offline_unsupported_guard(args.offline, "verify")?;
-    in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "verify")?;
-    let mut dash = args.stdin_dash.is_some();
+    in_with_dash_guard(
+        in_names_path(&args.r#in),
+        !args.stdin_dash.is_empty(),
+        "verify",
+    )?;
+    stdin_once_guard(
+        "verify",
+        &read_args_places("verify", &args, argv_material.is_some()),
+    )?;
+    let mut dash = !args.stdin_dash.is_empty();
     if in_dash_to_stdin(&mut args.r#in, &mut dash) {
-        args.stdin_dash = Some("-".into());
+        args.stdin_dash = vec!["-".into()];
     }
     let text = read_input(
         &args.r#in,
         argv_material,
-        args.stdin_dash.is_some(),
+        !args.stdin_dash.is_empty(),
         "verify",
     )?;
     let read = read_strings::read(&text, "verify")?;
@@ -2518,6 +2643,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // §6j J1 / FIX_in_dash_stdin D3: `--transaction -` is stdin, read
             // after the strings; any other value (`./-` included) is a path.
             let supplied = if path.as_os_str() == "-" {
+                // §6j J3 (FIX_stdio_contract D5): at a terminal, say what is read.
+                crate::stdio_contract::stdin_hint("the transaction", "--transaction");
                 let mut buf = Vec::new();
                 std::io::stdin().read_to_end(&mut buf).map_err(|e| {
                     Refusal::new(
@@ -2535,10 +2662,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                         Exit::IO,
                         "verify",
                         "§1.1",
-                        format!(
-                            "cannot read {}",
-                            validate::shown_path("--transaction", path)
-                        ),
+                        // §6j J9 (FIX_stdio_contract D16): named by its flag.
+                        "cannot read the --transaction file",
                         format!("{e}"),
                     )
                     .with_purge_if(validate::dense_value(&path.to_string_lossy()))
@@ -2811,10 +2936,18 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     quiet_unsupported_guard(args.quiet, "inspect")?;
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "inspect")?;
     transaction_unsupported_guard(args.transaction.as_deref(), "inspect")?;
-    in_with_dash_guard(args.r#in.is_some(), args.stdin_dash.is_some(), "inspect")?;
-    let mut dash = args.stdin_dash.is_some();
+    in_with_dash_guard(
+        in_names_path(&args.r#in),
+        !args.stdin_dash.is_empty(),
+        "inspect",
+    )?;
+    stdin_once_guard(
+        "inspect",
+        &read_args_places("inspect", &args, argv_material.is_some()),
+    )?;
+    let mut dash = !args.stdin_dash.is_empty();
     if in_dash_to_stdin(&mut args.r#in, &mut dash) {
-        args.stdin_dash = Some("-".into());
+        args.stdin_dash = vec!["-".into()];
     }
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
@@ -2823,7 +2956,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         input_endpoint(
             args.r#in.as_deref(),
             argv_material.is_some(),
-            args.stdin_dash.is_some(),
+            !args.stdin_dash.is_empty(),
         ),
     )?;
     // `inspect` reads BYTES and routes on what they ARE (I5, I6), in order:
@@ -2836,7 +2969,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     let bytes = read_input_bytes(
         &args.r#in,
         argv_material,
-        args.stdin_dash.is_some(),
+        !args.stdin_dash.is_empty(),
         "inspect",
     )?;
     let text = if bytes.iter().all(|b| b.is_ascii_whitespace()) {
@@ -3386,10 +3519,99 @@ fn offline_unsupported_guard(offline: bool, verb: &str) -> Result<(), Refusal> {
     .with_remedy(format!("Drop `--offline`: `mt {verb}` never asks a node.")))
 }
 
+/// FIX_stdio_contract D3: `--in` names a path, meaning it is present and not
+/// exactly `-` (`--in -` is stdin, and `--in - -` is `stdin_once_guard`'s).
+fn in_names_path(path: &Option<std::path::PathBuf>) -> bool {
+    path.as_deref()
+        .is_some_and(|p| p != std::path::Path::new("-"))
+}
+
+/// FIX_stdio_contract D1: the stdin places of a command (`--in -`, each
+/// positional `-`, the implied input, `--transaction -`), judged from the
+/// parsed flags and the raw `argv` (for the positional ordinals).
+/// `transaction` is passed for `verify` only.
+fn j2_places(
+    verb: &str,
+    in_flag: Option<&std::path::Path>,
+    transaction: Option<&std::path::Path>,
+    has_material: bool,
+    argv: &[String],
+) -> Vec<String> {
+    let dash = std::path::Path::new("-");
+    let ordinals = crate::stdio_contract::positional_dash_ordinals(
+        argv.get(2..).unwrap_or_default(),
+        &value_options(verb),
+    );
+    let transaction_dash = transaction == Some(dash);
+    // The strings come from stdin by default only when nothing else names
+    // them: no `--in`, no positional `-`, no argument material.
+    let implicit = transaction_dash && in_flag.is_none() && ordinals.is_empty() && !has_material;
+    crate::stdio_contract::stdin_places(
+        in_flag == Some(dash),
+        &ordinals,
+        implicit,
+        transaction_dash,
+    )
+}
+
+/// The process's own argv, converted lossily (as `main` reads it).
+fn process_argv() -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// `j2_places` for the three reading verbs, which share `ReadArgs`.
+fn read_args_places(verb: &str, a: &ReadArgs, has_material: bool) -> Vec<String> {
+    j2_places(
+        verb,
+        a.r#in.as_deref(),
+        if verb == "verify" {
+            a.transaction.as_deref()
+        } else {
+            None
+        },
+        has_material,
+        &process_argv(),
+    )
+}
+
+/// §10.10, §6j J2 (FIX_stdio_contract D1-D3): stdin is read once. Two or more
+/// stdin places in one command are refused (64) before anything is read. The
+/// first two are named; the texts hold flag names, ordinals and `-` only.
+fn stdin_once_guard(verb: &str, places: &[String]) -> Result<(), Refusal> {
+    let [a, b, ..] = places else {
+        return Ok(());
+    };
+    let (mechanism, remedy) = if b == "--transaction" {
+        (
+            "The strings and the transaction would both come from standard input, and mt \
+             reads standard input once, to its end: the second reader would find it empty.",
+            "Name one of them as a file: --in FILE for the strings, with no `-` beside it, \
+             or --transaction FILE for the transaction.",
+        )
+    } else {
+        (
+            "Both name standard input, and mt reads standard input once, to its end: a \
+             second reader would find it empty.",
+            "Give `-` once.",
+        )
+    };
+    Err(Refusal::new(
+        Exit::USAGE,
+        verb,
+        "§10.10",
+        format!("{a} and {b} both read stdin, and stdin can be read once"),
+        mechanism,
+    )
+    .with_remedy(remedy))
+}
+
 /// §6j J1 / FIX_in_dash_stdin D1: `--in -` (exactly `-`) is the standard-input
 /// channel, so it is rewritten to "no `--in`, `-` given" and every rule of the
 /// `-` form applies. Any other value, `./-` included, is a path. Runs right
-/// after `in_with_dash_guard`, so `--in - -` stays the §10.10 refusal (D2).
+/// after `in_with_dash_guard` and `stdin_once_guard` (FIX_stdio_contract D3:
+/// `--in - -` is two stdin readers, the latter's refusal, not the former's).
 /// Returns true when it rewrote.
 pub fn in_dash_to_stdin(path: &mut Option<std::path::PathBuf>, stdin_dash: &mut bool) -> bool {
     if path.as_deref() == Some(std::path::Path::new("-")) {
@@ -3781,7 +4003,54 @@ fn parse_btc(v: &str) -> Result<u64, Refusal> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mt1_prefixed, strings_subject};
+    use super::{blocks, mt1_prefixed, strings_subject, write_out_file_to};
+
+    /// FIX_stdio_contract D11: the replace line's program name is the first
+    /// word of the surface. Only the prefixes are asserted: under a long TMPDIR
+    /// an absolute tempdir path is a dense value, which D12 names by position.
+    #[test]
+    fn replaced_line_prefix_follows_surface() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("r.txt");
+        std::fs::write(&p, "old").unwrap();
+        let mut err = Vec::new();
+        write_out_file_to(
+            &p,
+            "x\n",
+            blocks::Form::Strings,
+            blocks::Writer::Encode,
+            "mt encode",
+            &mut err,
+        )
+        .unwrap();
+        let s = String::from_utf8(err).unwrap();
+        assert!(s.starts_with("mt: replaced "), "{s}");
+        let mut err = Vec::new();
+        write_out_file_to(
+            &p,
+            "x\n",
+            blocks::Form::Strings,
+            blocks::Writer::Repair,
+            "mnemonic repair",
+            &mut err,
+        )
+        .unwrap();
+        let s = String::from_utf8(err).unwrap();
+        assert!(s.starts_with("mnemonic: replaced "), "{s}");
+        let q = d.path().join("new.txt");
+        let mut err = Vec::new();
+        write_out_file_to(
+            &q,
+            "x\n",
+            blocks::Form::Strings,
+            blocks::Writer::Encode,
+            "mt encode",
+            &mut err,
+        )
+        .unwrap();
+        let s = String::from_utf8(err).unwrap();
+        assert!(!s.contains(": replaced "), "{s}");
+    }
 
     /// §3.2 item 8: the copied toolkit predicate, its seven rows.
     #[test]

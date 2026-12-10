@@ -57,12 +57,38 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
-    "in_dash_r7_in_dash_and_dash_still_refused":
-        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
     "in_dash_r8_empty_stdin_text":
         "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
-    "in_dash_r10_transaction_dash_after_stdin_strings_refused":
-        "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
+    "stdio_r15_in_file_and_dash_still_two_inputs":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r16_in_file_before_j2":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r18_transaction_unsupported_before_j2":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r19_repair_in_file_and_dash_dash_two_inputs":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r31_out_dash_world_readable_refused":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r34_encode_json_out_dash_refused":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r52_in_equals_out_still_refused":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r53_out_dev_stdin_still_refused":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r54_stdout_same_as_stdin_still_refused":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r61_decode_cannot_read_the_in_file":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r62_encode_cannot_read_the_in_file":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r63_verify_cannot_read_the_transaction_file":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r64_verify_inspect_repair_cannot_read_the_in_file":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r65_dense_in_named_by_flag":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
+    "stdio_r66_dot_slash_dash_cannot_read_the_in_file":
+        "pins or re-words an existing refusal (FIX_stdio_contract); adds no guard",
     "in_dash_r11_encode_in_dash_beside_argument_remedy":
         "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
     "in_dash_r12_transaction_dash_read_failure":

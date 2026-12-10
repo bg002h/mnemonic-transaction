@@ -33,6 +33,7 @@ mod out;
 mod read_strings;
 mod refusal;
 mod report;
+mod stdio_contract;
 mod validate;
 
 mod cli;
