@@ -294,6 +294,27 @@ fn stdio_r24_tty_hint_transaction_dash() {
     assert_eq!(r.out, "1\n", "{}", r.err);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn stdio_r24b_tty_no_strings_hint_with_in_file() {
+    let r = row("R24b");
+    assert_eq!(r.out, "0\n", "{}", r.err);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdio_r24c_tty_no_stdin_hint_decode_with_in_file() {
+    let r = row("R24c");
+    assert_eq!(r.out, "0\n", "{}", r.err);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdio_r24d_tty_no_strings_hint_with_argv_strings() {
+    let r = row("R24d");
+    assert_eq!(r.out, "0\n", "{}", r.err);
+}
+
 #[test]
 fn stdio_r25_no_hint_off_a_terminal() {
     let r = row("R25");

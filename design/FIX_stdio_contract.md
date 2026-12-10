@@ -475,6 +475,9 @@ Fixtures are public test data (mt1 v1 test vector 0, "even", `design/vectors/mt1
 | R22 | `mt verify --in -` at a pty | `0` | `1` (R21's line) |
 | R23 | `mt inspect --offline` at a pty | `0` | `1` (`mt: reading the mt1 strings, one per line, or a transaction from stdin — end with Ctrl-D. (Or give it with --in FILE.)`) |
 | R24 | `mt verify --in v0.txt --transaction -` at a pty | `0` | `1` (`mt: reading the transaction from stdin — end with Ctrl-D. (Or give it with --transaction FILE.)`) |
+| R24b | `mt verify --in v0.txt --transaction -` at a pty, grep `reading the mt1 strings` (pin; D5 negative half) | `0` | unchanged |
+| R24c | `mt decode --in v0.txt` at a pty, grep `from stdin` (pin; D5 negative half) | `0` | unchanged |
+| R24d | `mt verify <the strings on argv> --transaction -` at a pty, grep `reading the mt1 strings` (pin; D5 negative half) | `0` | unchanged |
 | R25 | `mt decode --offline < v0.txt`, grep `from stdin` (pin) | `0` | `0` |
 | R26 | a typed mt1 string at a pty is shown (pin, ruling 3) | `1` | `1` |
 | R27 | `mt decode - -` at a pty | `0` | `1` (the J2 headline only; no hint) |
@@ -515,7 +518,7 @@ Fixtures are public test data (mt1 v1 test vector 0, "even", `design/vectors/mt1
 
 Counts, all run on the base binary (appendix): 64 rows, made up of R0, 41 RED rows, 20 pins, 2 oracles and no waiting rows.
 - RED: R1-R11, R16, R18, R19, R20-R24, R27, R30, R31, R33, Q55, Q56, R40, R41, R43-R48, R51, R60-R66.
-- Pins: R12-R15, R17, R25, R26, R28, R29, R32, R34, R35, R42, R49, R52-R54, Q57-Q59.
+- Pins: R12-R15, R17, R24b-R24d, R25, R26, R28, R29, R32, R34, R35, R42, R49, R52-R54, Q57-Q59.
 - Oracles: O30, O33.
 
 ## 6. Tests
@@ -533,7 +536,9 @@ A new file, `crates/mt-cli/tests/stdio_contract.rs`, has one test per R row (R1-
     `stdio_r16_in_file_before_j2`, `stdio_r17_argv_strings_and_transaction_dash_run`,
     `stdio_r18_transaction_unsupported_before_j2`, `stdio_r19_repair_in_file_and_dash_dash_two_inputs`.
 - J3: `stdio_r20_tty_hint_spec_row`, `stdio_r21_tty_hint_decode`, `stdio_r22_tty_hint_verify_in_dash`,
-  `stdio_r23_tty_hint_inspect`, `stdio_r24_tty_hint_transaction_dash`, `stdio_r25_no_hint_off_a_terminal`,
+  `stdio_r23_tty_hint_inspect`, `stdio_r24_tty_hint_transaction_dash`,
+  `stdio_r24b_tty_no_strings_hint_with_in_file`, `stdio_r24c_tty_no_stdin_hint_decode_with_in_file`,
+  `stdio_r24d_tty_no_strings_hint_with_argv_strings`, `stdio_r25_no_hint_off_a_terminal`,
   `stdio_r26_typed_mt1_is_shown`, `stdio_r27_dash_dash_refused_before_hint`, `stdio_r28_encode_welcome_kept`,
   `stdio_r29_repair_no_hint`.
 - J6: `stdio_r30_out_dash_is_stdout`, `stdio_r31_out_dash_world_readable_refused`,
@@ -901,7 +906,7 @@ exit=0
 error: unexpected argument 4 (1 character) found
 --- stderr
 ### R17
-$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; mt verify $(cat v0.txt) --transaction - < tx.hex 2>&1 | grep -c -e 'both read stdin' -e '^mt verify: OK'
+$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; mt verify $(cat v0.txt) --transaction - < tx.hex 2>&1 | grep -c -e '^mt verify: OK'
 exit=0
 --- stdout
 1
