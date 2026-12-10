@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod common;
-use common::exit::{INVALID, IO, REFUSED, USAGE};
+use common::exit::{INVALID, IO, OK, REFUSED, USAGE};
 
 /// Offline: no `--bitcoin-cli`, and no `bitcoin-cli` on the child's `PATH`
 /// (a NAMED path that is missing adds 32, exit-code spec R9).
@@ -612,22 +612,23 @@ fn bh1119_mt_i4_encode_out_symlink_to_in_refused() {
 }
 
 #[test]
-fn bh1119_mt_i4_encode_out_equals_stdin_refused() {
+fn bh1119_mt_i4_encode_out_equals_stdin_replaced() {
+    // FIX_stdio_contract D17 (Q1 ruled B; §6j J8, `-` is never the same file as
+    // an output): `encode` reads stdin to its end before it writes, and the
+    // write is a temp file and a rename, so the file it read is replaced.
     let (_d, tx) = even_hex_file();
     let o = run(mt()
         .env("PATH", NO_NODE_PATH)
         .args(["encode", "--out"])
         .arg(&tx)
         .stdin(read_from(&tx)));
-    assert_same_file_refusal(
-        REFUSED,
-        &o,
-        "encode",
-        &format!("--out {}", tx.display()),
-        "standard input",
-        false,
+    let e = err(&o);
+    assert_eq!(o.status.code(), Some(OK), "stderr:\n{e}");
+    assert!(e.contains("mt: replaced "), "stderr:\n{e}");
+    assert!(
+        std::fs::read_to_string(&tx).unwrap().starts_with("mt1"),
+        "the file now holds the strings"
     );
-    assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
 }
 
 #[test]

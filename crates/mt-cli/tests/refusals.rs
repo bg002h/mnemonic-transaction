@@ -2379,7 +2379,7 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
             ],
             false,
             IO,
-            Some("cannot read the --in value (argument 3, 49 characters)"),
+            Some("cannot read the --in file"),
         ),
         label("the rest goes to the cold wallet at the bank"),
         // L1 review r1 I2: 44 letters with no `b`, `i`, `o` or `1`, which the
@@ -2406,7 +2406,7 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
             vec!["verify", "--in", short],
             false,
             IO,
-            Some("cannot read qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzr"),
+            Some("cannot read the --in file"),
         ),
         // L1 review r2 I-2: `mt1-`/`mtl-` names and labels, on `--in`,
         // `--out` and `--to-label`.
@@ -2418,7 +2418,7 @@ fn values_that_are_not_an_mt1_chunk_are_not_refused_as_one() {
             ],
             false,
             IO,
-            Some("cannot read the --in value (argument 3, 50 characters)"),
+            Some("cannot read the --in file"),
         ),
         (
             vec![
@@ -2564,7 +2564,7 @@ fn clap_never_prints_an_argv_value() {
     let (code, _, err) = run(&["verify", "-", &long]);
     assert_eq!(code, Some(USAGE), "{err}");
     assert!(
-        err.starts_with("error: unexpected argument 3 (40 characters) found")
+        err.starts_with("error: argument 3 (40 characters) is not a value mt accepts for '[-]...'")
             && !err.contains("xyzzo")
             && err.contains("TO PURGE WHAT ALREADY LEAKED")
             && err.contains("mt verify"),
@@ -2672,11 +2672,17 @@ fn unclassified_bearer_flag_values_are_never_echoed() {
             };
             assert_eq!(out.status.code(), Some(want), "{where_}\n{err}");
             let n = 2 + pl.before.len() + usize::from(!pl.joined);
-            let phrase = format!(
-                "the {} value (argument {n}, {} characters)",
-                pl.flag,
-                value.chars().count()
-            );
+            // FIX_stdio_contract D16 (§6j J9): an unreadable `--in` or
+            // `--transaction` file is named by its flag, never by position or
+            // path; the purge block above still says mt did not print it.
+            let phrase = match pl.flag {
+                "--in" | "--transaction" => format!("cannot read the {} file", pl.flag),
+                _ => format!(
+                    "the {} value (argument {n}, {} characters)",
+                    pl.flag,
+                    value.chars().count()
+                ),
+            };
             assert!(err.contains(&phrase), "{where_}: wants {phrase:?}\n{err}");
         }
     }

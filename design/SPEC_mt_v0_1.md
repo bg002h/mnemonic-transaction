@@ -1236,7 +1236,10 @@ overturned an earlier assumption and are marked.
 
    - the output (`--out`, else stdout) is never the input (`--in`, else
      stdin): refused, 8 (§8.2i). A repair written over the file of strings
-     typed from the damaged plates would destroy the record of them;
+     typed from the damaged plates would destroy the record of them. This
+     holds when the strings come from stdin (`-`, `--in -` or by default):
+     `repair` is an exception to uniformity spec section 6j J8, beside
+     `ms hashlock --random`, and `encode` is not;
    - a world-readable stdout file is **refused** (8) unless
      `--allow-world-readable` (§8.2h), as `encode` refuses it and unlike
      `decode`, which warns: the output is what gets engraved. It is judged
@@ -2738,7 +2741,7 @@ exactly as permanent, as a machine-engraved one.
    not (an option's value, a clap error, a call with no verb, a refusal
    before any read). One warning per argument, in argument order; then one
    channel header and one channel line per kind; then the purge block once.
-   A message that names the same value later (a `cannot read the --in value`
+   A message that follows from the same value later (a `cannot read the --in file`
    refusal, a parser error) prints without a second purge block.
 
    **Use.** The classified tokens are removed from argv before the argument
@@ -2865,7 +2868,7 @@ exactly as permanent, as a machine-engraved one.
 
    *`mt`'s own messages name a dense value by position.* Every refusal,
    warning or error line of `mt`'s that shows a path or flag value the
-   operator typed (`cannot read <--in>`, `--separator …`, the `--out` write
+   operator typed (`--separator …`, the `mt: replaced` line, the `--out` write
    failure and the bearer warning naming the written file, the same-file
    refusal, the file-mode warning, `--transaction`, `--bitcoin-cli`,
    `--input-value` and its index and amount) shows it through one rule: a value that, with every character but letters and
@@ -3097,7 +3100,9 @@ exactly as permanent, as a machine-engraved one.
 
 2i. **The output is one of the inputs** → **refuse**, before anything is read.
    The output is `encode`'s and `repair`'s `--out` (else stdout) and the stdout
-   of `decode` and `inspect`; the input is `--in` (else stdin). Same file means the same path, a
+   of `decode` and `inspect`; the input is `--in` (else stdin). On `encode`, stdin is not compared with an `--out`
+   FILE (uniformity spec section 6j J8: `-` is never the same file as an output) unless that FILE names a standard
+   stream (`/dev/stdin`, `/dev/fd/N`); `repair` compares it (decision 1f, a 6j J8 exception). Same file means the same path, a
    symlink or a hard link (device and inode), or two absent paths naming one
    place. `verify` writes no stdout and is not checked. Refusal text:
    FIX_bh1119_mt_output_writes section 4.
@@ -4052,7 +4057,7 @@ signed PSBT.
 
     | flag | takes | serves |
     | --- | --- | --- |
-    | `--in <path>` | a path, or `-` for stdin; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10) |
+    | `--in <path>` | a path, or `-` for stdin; **stdin** when absent | the PSBT or raw transaction (§8.2e). A command-line argument is used with a warning, and refused beside `--in` (§8.2f, §10.10). Stdin is read at most once: two stdin readers in one command (two `-`, `--in -` beside `-`, or `--transaction -` while the strings come from stdin) are refused before any read, 64, §10.10 (uniformity spec section 6j J2). At a terminal `decode`, `verify` and `inspect` print one stderr line naming what they read before they read stdin (6j J3); `encode` keeps its welcome. A file that cannot be read is named `the --in file`, never by its path (6j J9) |
     | `--from <id>` | wallet id or fingerprint | §5's `FROM` field |
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |
@@ -4060,10 +4065,10 @@ signed PSBT.
     | `--group-size <n>` | count | grouping for hand engraving (§1.1e). **`md`'s spelling, unchanged**. `encode` and `repair` |
     | `--separator <s>` | string | grouping separator. **`md`'s spelling, unchanged**. `encode` and `repair`; whitespace only, never a newline (64) |
     | `--elide-prefix` | — | §3b. `encode` and `repair`; under `repair`, by chunk number (decision 1f) |
-    | `--out <path>` | a path | `encode` and `repair`: write the artifact to a file created 0600, which **overwrites** (§8.2h, uniformity spec section 6b) |
+    | `--out <path>` | a path, or `-` for stdout | `encode` and `repair`: write the artifact to a file created 0600, which **overwrites**; replacing an existing file prints `mt: replaced <path>` on stderr (6j J8). `--out -` is stdout and is judged as stdout is (§8.2h); a file named `-` is `./-` (§8.2h, uniformity spec sections 6b, 6j J6) |
     | `--allow-world-readable` | — | `encode` and `repair`: proceed though stdout is a world-readable file (§8.2h) |
     | `--quiet` | — | suppresses the inspection report only; never warnings or refusals |
-    | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's full-txid comparison |
+    | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's full-txid comparison. `-` while the strings also come from stdin is refused, 64 (6j J2); a file that cannot be read is named `the --transaction file` (6j J9) |
     | `--json` | — | machine-readable report. `md` has it |
     | `--bitcoin-cli <path>` | a path | only for a binary not on `PATH` — see (b1) |
     | `--offline` | — | `encode`, `decode`, `inspect`: never run `bitcoin-cli` — see (b1). Refused with `--bitcoin-cli`, and on `verify` (64) |

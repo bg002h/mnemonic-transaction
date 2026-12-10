@@ -414,12 +414,7 @@ fn mt_argv_aw_12_in_value_used_and_warned() {
         "mt decode",
     );
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
-    assert!(
-        r.err
-            .contains("cannot read the --in value (argument 4, 87 characters)"),
-        "{}",
-        r.err
-    );
+    assert!(r.err.contains("cannot read the --in file"), "{}", r.err);
     assert_eq!(r.err.matches(PURGE).count(), 1, "{}", r.err);
     assert!(!r.err.contains("as below"), "{}", r.err);
     assert_no_echo(&fx.s[0], &r.err, "aw_12");
@@ -871,9 +866,8 @@ fn mt_argv_aw_28_verify_transaction_value_warns_with_verify_channel() {
     let h = head(&[warning(5, 444, E_TX_NOT)], &[CH_TX_VERIFY], "mt verify");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
-        r.err.contains(
-            "mt verify: REFUSED — §1.1, cannot read the --transaction value (argument 5, 444 characters)"
-        ),
+        r.err
+            .contains("mt verify: REFUSED — §1.1, cannot read the --transaction file"),
         "{}",
         r.err
     );
