@@ -4,9 +4,9 @@ Small-fix track. Repo mnemonic-transaction, branch `fix/stdio-contract-mt-1210` 
 Crate `mt-cli`. No new flag, verb or exit code. No wire, codec or vector change.
 Author: Claude Opus 5.5 (claude-opus-5-5), 2026-12-10.
 
-**OPEN: one STOP (§2 Q1).** §2 Q1 is a safety point that neither §6j nor the architect decides for mt: whether
-stdin can be "the same file" as `--out`. The rows Q55-Q57 wait for the ruling. Every other point is decided here, and
-the builder may build all of it except the D-Q1 change to `same_file_guard`.
+**Resolved: one STOP (§2 Q1).** §2 Q1 was a safety point that neither §6j nor the architect decides for mt: whether
+stdin can be "the same file" as `--out`. Ruled (B) by the coordinator 2026-12-10 (provisional, Brian's morning
+list): J8 applies to `mt encode` only, and `mt repair` keeps its §8.2i refusal. Every point is decided here.
 
 Sources that bind:
 - mnemonic-engrave `design/SPEC_constellation_cli_uniformity.md` §6j, the script contract (`### 6j` at line 1444),
@@ -114,7 +114,13 @@ D1. The stdin places of a command, in this order:
     - Ordinals use the words `first` to `tenth`, then the numeral with its English suffix (`11th`, `12th`, `13th`,
       `21st`, `22nd`, `23rd`, `101st`, `111th`), as md and mk do.
     - The hidden positional (`stdin_dash` in `ReadArgs`, `EncodeArgs` and `RepairArgs`) accepts the word `-` any
-      number of times (`value_parser = ["-"]` stays), so clap no longer refuses the second `-`.
+      number of times (`value_parser = ["-"]` stays), so clap no longer refuses the second `-`. Once the field is a
+      `Vec`, clap sends every later positional into that one argument, so a word that is not `-` after `-` stops
+      being `UnknownArgument` and becomes `InvalidValue` for `'[-]...'` (measured with clap 4.6.6, mt's pinned
+      version). Through `clap_error_text` (`cli.rs`, the `_ =>` arm), `mt verify - <40-char junk>` prints `error:
+      argument 3 (40 characters) is not a value mt accepts for '[-]...'` and `  [possible values: -]`, where it
+      printed `error: unexpected argument 3 (40 characters) found`; a lone stray positional reads `'[-]...'` where
+      it read `'[-]'`. This is decided: no custom parser keeps `UnknownArgument` (§4, W1, §6 `refusals.rs:2567`).
 D2. The texts. The verdict is `<A> and <B> both read stdin, and stdin can be read once`, and the section is
     `§10.10`. There are two forms, chosen by the pair:
     - `<J2s>`, when neither place is `--transaction` (the strings twice). The mechanism is "Both name standard
@@ -158,7 +164,9 @@ D3. Where the check runs. It is one function, `stdin_once_guard` in `src/cli.rs`
       `mt decode --transaction - - -` keeps `--transaction has no meaning for `decode`` (R18).
     - `in_with_dash_guard` is now called with `has_in` true only when `--in` names a path, meaning it is present and
       not exactly `-`. So `--in - -` reaches D1 (R2, R6), while `--in v0.txt - -` keeps today's §10.10 text "--in
-      and `-` name two different inputs" (R16). That text's remedy, followed, gives a command that D1 judges.
+      and `-` name two different inputs" (R16). That text's remedy, followed, gives a command that D1 judges. Its
+      first half, "Drop `-` to read the file", read as dropping one `-`, gives `--in FILE -`, which gets the same
+      refusal again; it fails closed, and the text is not new (FOLLOWUPS `[mt-in-file-dash-dash-remedy]`).
     - On `encode` it runs before `argv_two_inputs_guard` (937).
     - The §8.2f argument block is printed before it. `main` (592) works out D1's places from the parsed command
       before it prints that block, and when D1 will refuse it prints the block with `reading` false (the "It was not
@@ -166,7 +174,9 @@ D3. Where the check runs. It is one function, `stdin_once_guard` in `src/cli.rs`
     - `mt repair`: `cli.rs` `repair()` (804) calls it before `crate::repair::run`, but only when `--in` is absent or
       exactly `-`. A refusal is printed, then `repair_deprecation_note()`, and the function returns 64. So
       `mt repair - -` gives `<J2s>` and the note (R7). `mt repair --in v0.txt - -` keeps the library's §10.10 text
-      and the note (R19).
+      and the note (R19). Because it runs before `repair::run`, J2 comes before the library's `separator_guard`:
+      `mt repair --separator . - -` gives J2 where `mt encode --separator . - -` gives the separator refusal. Both
+      are 64 and both remedies can be followed (W6; FOLLOWUPS `[mt-repair-j2-before-separator]`).
     - The library (`repair::run`, used by `mnemonic repair --mt1`) is unchanged.
 D4. A J2 refusal comes before any J3 hint (R27: the one matching line is the J2 headline) and before any read.
 
@@ -252,35 +262,30 @@ D14. `--out /dev/stdout > f`. The destination is `File`, because `--out` was giv
      ends at 0600. R35 is a pin.
 D15. The mode and atomicity of the write do not change (`write_private`: 0600, temporary file then rename).
 
-**Q1 (STOP; funds or safety; undecided).** §6j J8 says "`-` is never the same file as an output". mk (D10), md and
-ms applied it by leaving stdin out of the `--out` same-file check. mt's `same_file_guard` (`validate.rs` 2312)
-refuses `--out F` against stdin when stdin is the file `F`, with exit 8. That holds both with `-` / `--in -` and with
-stdin read by default:
-- `mt encode --in - --out t.hex < t.hex` (Q55);
-- `mt encode --out t.hex < t.hex` (Q56);
-- `mt repair --out ty.txt < ty.txt` (Q57).
+**Q1 (ruled by the coordinator 2026-12-10: option B).** Ruled (B) by the coordinator 2026-12-10 (provisional, Brian's
+morning list). §6j J8 ('`-` is never the same file as an output') applies to `mt encode`, for every stdin form (`-`,
+`--in -`, stdin by default), as in mk D10, md and ms. `mt repair` keeps its §8.2i refusal when `--out` is the same
+file as its stdin (SPEC_mt decision 1f, Brian 2026-11-28: the typed record of the damaged plates is the evidence if a
+correction was wrong). This is logged as a §6j J8 exception beside `ms hashlock --random` (§3.3). D17 below.
 
-For `mt repair` this is SPEC_mt decision 1f (Brian's ruling 2026-11-28; SPEC_mt "the output (`--out`, else stdout)
-is never the input (`--in`, else stdin): refused, 8"). The typed record of the damaged plates is the evidence if a
-correction was wrong, and the manual says so in a danger box. §6j J8 does not mention it. The architect rows (35:
-"all writers") and §C item 4 do not decide it, and §6j's own exception list names only `ms hashlock --random`.
+D17. `encode` only, at its `same_file_guard` call (cli.rs:950), after D8. When `args.out` is `Some(p)`,
+     `input_endpoint(…)` is `Some(Endpoint::Stdin)` and `stdio_alias_of(p)` is `None`, the input passed is `None`.
+     Otherwise it is unchanged. `same_file_guard` itself does not change: `repair::run` (repair.rs:276), `decode` and
+     `inspect` keep today's comparison. So the following stay refused, exit 8: `--out /dev/stdin < t.hex` (R53),
+     `--in t.hex --out t.hex` (R52), `mt encode < t.hex >> t.hex` and `--out - < t.hex >> t.hex` (D8 makes it
+     stdout). Code:
 
-The options:
-- (A) J8 as written, for every stdin form on `encode` and `repair`. Q55-Q57 exit 0, `mt: replaced <F>`, and the
-  file is replaced. Decision 1f's stdin half is reversed.
-- (B) J8 on `encode` only, for every stdin form (Q55, Q56 as in A). `repair` keeps its exit-8 refusal (Q57
-  unchanged), logged as a second exception beside `ms hashlock --random`.
-- (C) No change. Q55-Q57 stay exit 8 and are logged as an mt exception to J8.
+         let input = input_endpoint(args.r#in.as_deref(), argv_material.is_some(), args.stdin_dash.is_some());
+         let input = match (args.out.as_deref(), input) { (Some(p), Some(mnemonic_io_lib::write::Endpoint::Stdin)) if stdio_alias_of(p).is_none() => None, (_, i) => i };
 
-Author's recommendation: (B). §6j already allows an exception for a safety reason. Decision 1f is such a reason, and
-`encode`'s input (a finalized transaction file) can be exported again, while a typed record of damaged plates cannot.
+     The successful write then prints `mt: replaced t.hex` (D11). stdin has been read to its end before
+     `write_private` (`encode`'s `(None, None)` arm, cli.rs:969, reads with `read_to_end`; the write is at
+     cli.rs:1459), and the write goes to a temporary file and is then renamed, so the input is never truncated while
+     it is read.
 
-Until the ruling, Q55-Q57 are not RED rows and `same_file_guard` does not change. The ruling decides:
-- the Q rows' GREEN column;
-- the D-Q1 code change (in `same_file_guard`: leave out the stdin input unless `stdio_alias_of(out)` is `Some`);
-- the change to `bh1119_mt_i4_encode_out_equals_stdin_refused` (§6);
-- the SPEC_mt §8.2i sentence ("the input is `--in` (else stdin)") and the decision 1f sentence;
-- the manual's danger box (`47-mt.md` lines 330-332).
+     The repair refusal is pinned by Q57-Q59 (`--out F < F`, `- --out F`, `--in - --out F`; each exit 8, the §8.2i
+     line, the file unchanged), because `same_file_guard` is shared (`decode`, `inspect`, `encode`, `repair::run`) and a
+     change placed inside it would drop `mt repair`'s refusal with no test red.
 
 ### J9 an unreadable file is named by its flag
 
@@ -321,6 +326,7 @@ D16. The refusals for a file that cannot be opened name it by its flag and never
   - the `in_with_dash_guard` call sites pass `has_in` = `--in` names a path (D3). Its doc comment at 3392 changes:
     `--in - -` is now D1's;
   - `encode` (923) and `repair()` (804): `--out -` -> `None` (D8);
+  - `encode`'s `same_file_guard` call (950): D17's input filter. `validate.rs` `same_file_guard` does not change.
   - `read_input_bytes` (1854) and the `--transaction -` read: the D5 hint;
   - `read_encode_file` (851), `read_input_bytes_from` (1885) and the `--transaction` file read (about 2540): D16's
     verdicts;
@@ -368,7 +374,22 @@ copies, counted with `grep -c -F` at mt `b12c9463` and me `1be78b8f`.
 - §8.2f, the warning paragraph: old "A message that names the same value later (a `cannot read the --in value`" ->
   new "A message that follows from the same value later (a `cannot read the --in file`"
 
-§8.2i and decision 1f are not changed until Q1 is ruled.
+- §8.2i: old "of `decode` and `inspect`; the input is `--in` (else stdin). Same file means the same path, a" -> new
+  "of `decode` and `inspect`; the input is `--in` (else stdin). On `encode`, stdin is not compared with an `--out`
+  FILE (uniformity spec section 6j J8: `-` is never the same file as an output) unless that FILE names a standard
+  stream (`/dev/stdin`, `/dev/fd/N`); `repair` compares it (decision 1f, a 6j J8 exception). Same file means the same
+  path, a"
+- decision 1f: old "typed from the damaged plates would destroy the record of them;" -> new "typed from the damaged
+  plates would destroy the record of them. This holds when the strings come from stdin (`-`, `--in -` or by
+  default): `repair` is an exception to uniformity spec section 6j J8, beside `ms hashlock --random`, and `encode` is
+  not;"
+- me `design/SPEC_constellation_cli_uniformity.md` §6j J8 (me change only; matches once at 1be78b8f): old "  replaced.
+  Tests: `cp p.txt s; me sysw pack --in s --out s` exits 8 and `s`" -> new "  replaced. Exception: `mt repair` keeps
+  refusing an `--out` that is the same file as the stdin it reads (`-`, `--in -` or by default) with exit 8 (SPEC_mt
+  decision 1f): the typed record of the damaged plates is the evidence if a correction was wrong. Tests: `cp p.txt s;
+  me sysw pack --in s --out s` exits 8 and `s`" (re-wrap at 76 columns as the file is).
+
+Each §8.2i and decision 1f old text matches once in mt `b12c9463` and me `1be78b8f` (`grep -c -F`).
 
 ### 3.4 CHANGELOG (`CHANGELOG.md`, `## mt-cli [Unreleased]`, `### Fixed`, a new first item)
 
@@ -379,7 +400,8 @@ transaction read found stdin empty (exit 2). `decode`, `verify` and `inspect` at
 naming what they read, for example `mt: reading the mt1 strings, one per line, from stdin — end with Ctrl-D. (Or give
 it with --in FILE.)`; what is typed stays visible. `mt encode --out -` and `mt repair --out -` are stdout (they wrote
 a file named `-`). Replacing an existing `--out` file prints `mt: replaced <FILE>` on stderr. A file that cannot be
-read is named `the --in file` or `the --transaction file`, never by its path."
+read is named `the --in file` or `the --transaction file`, never by its path. `mt encode --out F < F` now replaces `F`
+(stdin is never the same file as `--out`); `mt repair` still refuses it."
 
 ## 4. Holder-visible changes
 
@@ -388,6 +410,8 @@ read is named `the --in file` or `the --transaction file`, never by its path."
 | two `-` (`decode`, `verify`, `inspect`, `encode`, `repair`) | exit 64, clap `error: unexpected argument N (1 character) found` | exit 64, `<J2s>` (D1, D2) |
 | `--in - -` (`decode`, `encode`, …) | exit 64, `§10.10, --in and `-` name two different inputs` | exit 64, `<J2s>` with `--in and the first positional` |
 | `--in FILE - -` | exit 64, clap error | exit 64, the §10.10 two-inputs text (D3) |
+| a word that is not `-` after `-` (`mt verify - zz`) | exit 64, `error: unexpected argument N (L characters) found` | exit 64, `error: argument N (L characters) is not a value mt accepts for '[-]...'` and `[possible values: -]`; a lone stray positional also reads `'[-]...'` (was `'[-]'`) |
+| `mt encode --out F` with stdin read from `F` (`-`, `--in -` or by default) | exit 8, `§8.2i, --out F is the same file as standard input` | exit 0, `F` replaced (0600), `mt: replaced F` (D17) |
 | `verify --transaction -` with the strings on stdin (by default, `--in -` or `-`) | exit 2, `§8.2e, input is not a PSBT or a raw transaction (0 bytes)` | exit 64, `<J2t>` |
 | `decode`, `verify`, `inspect` reading stdin at a terminal | silent wait | one stderr line `mt: reading <what> from stdin — end with Ctrl-D. (Or give it with <flag> FILE.)` (D5) |
 | `mt encode --out -`, `mt repair --out -` | exit 0, a 0600 file `./-`, stdout empty | stdout, no file (D8) |
@@ -399,9 +423,10 @@ read is named `the --in file` or `the --transaction file`, never by its path."
 Exit codes:
 - 2 to 64 for `verify --transaction -` with the strings on stdin (R8-R10).
 - 0 to 8 for `--out -` into a world-readable stdout file (R31).
+- 8 to 0 for `mt encode --out F` reading `F` on stdin (Q55, Q56); `mt repair` keeps 8 (Q57-Q59).
 - 64 stays 64 for two `-` and `--in - -`; the text changes.
 
-No other exit code changes. The Q rows wait for Q1.
+No other exit code changes.
 
 ## 5. RED rows
 
@@ -414,7 +439,7 @@ PATH. The base binary is `cargo build --locked -p mt-cli` at b12c9463 (`mt 0.4.1
 - R0 prints which binary ran.
 - An `O` row is the oracle: today's output that its R row must equal after the fix (stdout, stderr and exit, byte
   for byte).
-- A pin passes today and must still pass. A `Q` row waits for Q1.
+- A pin passes today and must still pass. Q55 and Q56 are RED rows; Q57-Q59 are pins.
 - The pty rows (R20-R24, R26-R29) make their own terminal with util-linux `script(1)` under `timeout`. Their exit
   is 1 when grep counts 0, and the `Session terminated` text on stderr is `script`'s.
 
@@ -436,7 +461,7 @@ Fixtures are public test data (mt1 v1 test vector 0, "even", `design/vectors/mt1
 | R8 | `mt verify --transaction - < v0.txt` | exit 2, `§8.2e, input is not a PSBT or a raw transaction (0 bytes)` | exit 64, stdout empty, stderr R8's `<J2t>` text (§2 D2), verbatim |
 | R9 | `mt verify --in - --transaction -` | exit 2, as R8 | exit 64, `<J2t>` with `--in and --transaction` |
 | R10 | `mt verify - --transaction -` | exit 2, as R8 | exit 64, `<J2t>` with `the first positional and --transaction` |
-| R11 | `mt decode --offline "$S1" - -`, `grep -c -F` the headline with `the second positional and the third positional` | `0` | `1` |
+| R11 | `<S1/v0 setup>; mt decode --offline "$S1" - - < v0.txt 2>e.txt; e=$?; grep -c -F 'mt decode: REFUSED — §10.10, the second positional and the third positional both read stdin, and stdin can be read once' e.txt; exit $e` | exit 64, `0` | exit 64, `1` |
 | R12 | `mt decode --offline - < v0.txt`, `<J2s>` remedy (pin) | `1` | unchanged |
 | R13 | `mt verify --in v0.txt --transaction - < tx.hex`, `<J2t>` remedy (pin) | exit 0, `mt verify: OK …` | unchanged |
 | R14 | `mt verify - --transaction tx.hex < v0.txt`, `<J2t>` remedy (pin) | exit 0, `mt verify: OK …` | unchanged |
@@ -475,9 +500,11 @@ Fixtures are public test data (mt1 v1 test vector 0, "even", `design/vectors/mt1
 | R52 | `--in t.hex --out t.hex` (pin) | `mt encode: REFUSED — §8.2i, --out t.hex is the same file as --in t.hex`, `1` | unchanged |
 | R53 | `--out /dev/stdin < tx.hex` (pin) | `mt encode: REFUSED — §8.2i, --out /dev/stdin is the same file as standard input` | unchanged |
 | R54 | `mt decode < v0.txt >> v0.txt` (pin, X2) | `mt decode: REFUSED — §8.2i, standard output is the same file as standard input` | unchanged |
-| Q55 | `mt encode --in - --out t.hex < t.hex` | `mt encode: REFUSED — §8.2i, --out t.hex is the same file as standard input`, `0200` | Q1 |
-| Q56 | `mt encode --out t.hex < t.hex` | as Q55 | Q1 |
-| Q57 | `mt repair --out ty.txt < ty.txt` | `mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input`, `mt1p` | Q1 |
+| Q55 | `<TX>; cp tx.hex t.hex; mt encode --offline --in - --out t.hex < t.hex 2>e.txt; e=$?; grep -c '^mt: replaced t.hex$' e.txt; head -c 4 t.hex; echo; exit $e` (`<TX>` is the tx.hex setup, `printf … > tx.hex; chmod 600 tx.hex`) | exit 8, `0`, `0200` | exit 0, `1`, `mt1p` (D17) |
+| Q56 | Q55 without `--in -` (stdin by default) | exit 8, `0`, `0200` | exit 0, `1`, `mt1p` (D17) |
+| Q57 | `<V0>; cp v0.txt ty.txt; printf '\n' >> ty.txt; cp ty.txt ty.orig; mt repair --out ty.txt < ty.txt 2>e.txt; e=$?; head -1 e.txt; cmp -s ty.txt ty.orig && echo unchanged; exit $e` (`<V0>` is the v0.txt setup; the trailing blank line makes repair's output differ from its input, so a replaced file would not compare equal) (pin) | exit 8, `mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input`, `unchanged` | unchanged |
+| Q58 | Q57 with `mt repair - --out ty.txt` (pin) | as Q57 | unchanged |
+| Q59 | Q57 with `mt repair --in - --out ty.txt` (pin) | as Q57 | unchanged |
 | R60 | §6j J9 test form, `mt decode --in /nonexistent 2>&1 \| grep -c /nonexistent` | `1` | `0` |
 | R61 | `mt decode --in /nonexistent` | exit 32, `mt decode: REFUSED — §1.1e, cannot read /nonexistent` | exit 32, R61's text (§2 D16), verbatim |
 | R62 | `mt encode --in /nonexistent` | exit 32, `mt encode: REFUSED — §8.2e, cannot read /nonexistent` | exit 32, `mt encode: REFUSED — §8.2e, cannot read the --in file`, the mechanism unchanged |
@@ -486,11 +513,10 @@ Fixtures are public test data (mt1 v1 test vector 0, "even", `design/vectors/mt1
 | R65 | `mt decode --in QQ…` (dense), counts of `cannot read the --in file` and `cannot read the --in value` | `0`, `1` | `1`, `0` |
 | R66 | `mt decode --in ./-` | `mt decode: REFUSED — §1.1e, cannot read ./-` | `mt decode: REFUSED — §1.1e, cannot read the --in file` |
 
-Counts, all run on the base binary (appendix): 62 rows, made up of R0, 39 RED rows, 17 pins, 2 oracles and 3 Q rows.
-- RED: R1-R11, R16, R18, R19, R20-R24, R27, R30, R31, R33, R40, R41, R43-R48, R51, R60-R66.
-- Pins: R12-R15, R17, R25, R26, R28, R29, R32, R34, R35, R42, R49, R52-R54.
+Counts, all run on the base binary (appendix): 64 rows, made up of R0, 41 RED rows, 20 pins, 2 oracles and no waiting rows.
+- RED: R1-R11, R16, R18, R19, R20-R24, R27, R30, R31, R33, Q55, Q56, R40, R41, R43-R48, R51, R60-R66.
+- Pins: R12-R15, R17, R25, R26, R28, R29, R32, R34, R35, R42, R49, R52-R54, Q57-Q59.
 - Oracles: O30, O33.
-- Q rows (wait for Q1): Q55-Q57.
 
 ## 6. Tests
 
@@ -525,7 +551,12 @@ A new file, `crates/mt-cli/tests/stdio_contract.rs`, has one test per R row (R1-
   `stdio_r64_verify_inspect_repair_cannot_read_the_in_file`, `stdio_r65_dense_in_named_by_flag`,
   `stdio_r66_dot_slash_dash_cannot_read_the_in_file`.
 
-The Q rows get tests (`stdio_q55_…`, `stdio_q56_…`, `stdio_q57_…`) once Q1 is ruled.
+The Q rows get tests in the same file, each running its row as the R tests do:
+`stdio_q55_encode_in_dash_out_equals_stdin_replaced`, `stdio_q56_encode_out_equals_stdin_replaced`,
+`stdio_q57_repair_out_equals_stdin_still_refused`, `stdio_q58_repair_dash_out_equals_stdin_still_refused` and
+`stdio_q59_repair_in_dash_out_equals_stdin_still_refused`. The three repair tests assert `Some(REFUSED)` and get
+`tests/refusals.toml` entries (`spec = "§8.2i"`, `check = "src/validate.rs::same_file_guard"`, `class = "REFUSED"`).
+Neutering the guard lets repair write and turns them red, so they are refusal tests, not EXEMPT.
 
 How each test runs:
 - It runs its row's command as printed in the rows file, through `bash -c` in a fresh temporary directory, with
@@ -555,8 +586,10 @@ Unit tests, in the new module's `tests`:
 - `stdio_alias_matches_io_lib` (unix): `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/1` and `/dev/stdout` are aliases,
   while `/dev/shm/x` and `r.txt` are not. The `/proc/self/fd/1` assertion is `#[cfg(target_os = "linux")]`.
 - `replaced_line_prefix_follows_surface` (in `cli.rs`'s tests, on `write_out_file_to` with a `Vec<u8>` stderr): over
-  an existing file, surface `mt encode` gives a line `mt: replaced <name>`, and surface `mnemonic repair` gives
-  `mnemonic: replaced <name>`. A new file gives no `replaced` line.
+  an existing file, surface `mt encode` gives a line that starts `mt: replaced `, and surface `mnemonic repair` gives
+  a line that starts `mnemonic: replaced `. It asserts only the prefixes: under a long TMPDIR an absolute tempdir
+  path is a dense value, which D12 names by position, so the test must not expect the path. A new file gives no
+  `replaced` line.
 
 Platform gates:
 - The whole file `stdio_contract.rs` is `#![cfg(unix)]`, as `bh1119_mt_output_writes.rs` and `in_dash_stdin.rs`
@@ -593,8 +626,18 @@ Tests that change. These were found by grep of `crates/mt-cli/tests` for `- -`, 
 - `argv_accept_warn.rs:869` `mt_argv_aw_28_verify_transaction_value_warns_with_verify_channel`: `mt verify: REFUSED —
   §1.1, cannot read the --transaction value (argument 5, 444 characters)` becomes `mt verify: REFUSED — §1.1,
   cannot read the --transaction file`.
-- After Q1 only: `bh1119_mt_output_writes.rs:615` `bh1119_mt_i4_encode_out_equals_stdin_refused` (under (A) or (B)),
-  `repair.rs` and `lib_repair.rs` stdin same-file rows (under (A)).
+- `refusals.rs:2567` in `clap_never_prints_an_argv_value` (`mt verify - <"xyzzo" x 8>`): today
+  `starts_with("error: unexpected argument 3 (40 characters) found")`. It becomes `starts_with("error: argument 3 (40
+  characters) is not a value mt accepts for '[-]...'")`. The other three conjuncts stay: no `xyzzo`, `TO PURGE WHAT
+  ALREADY LEAKED`, `mt verify`. The `Vec` positional takes every later positional, so clap judges the word against
+  `value_parser = ["-"]` (D1). The builder runs `grep -rn "'\[-\]'" crates/mt-cli/tests` and lists every hit; on
+  b12c9463 this finds only comments (refusals.rs:385, 472, 2270).
+- `bh1119_mt_output_writes.rs:615` `bh1119_mt_i4_encode_out_equals_stdin_refused` becomes
+  `bh1119_mt_i4_encode_out_equals_stdin_replaced`. It asserts exit `OK`, stderr containing `mt: replaced `, and that
+  the file now begins `mt1` (it no longer equals `even_hex()`). Its `refusals.toml` entry (refusals.toml:680-684) is
+  deleted: it no longer proves a refusal, and `mutate-refusals.sh` would report it as surviving. `repair.rs` and
+  `lib_repair.rs` have no stdin same-file rows (`grep -n 'standard input\|same file'` finds only a doc comment at
+  lib_repair.rs:125); Q57-Q59 are the first.
 
 These stay:
 - `arg_intake.rs:297-321` `bh1119_mt_i12_*_refuses_in_with_dash` (`--in FILE -`, still §10.10, D3);
@@ -626,7 +669,8 @@ origin/master `471fe0ed`.
   replaced <PATH>` on stderr. `--out -` is stdout, with stdout's checks; a file named `-` is `./-`."
 - line 84 (`mt encode` flags, `--out`), old "instead of stdout. It overwrites an existing file |" -> new "instead of
   stdout. It overwrites an existing file and prints `mt: replaced <PATH>` on stderr. `--out -` is stdout; a file
-  named `-` is `./-` |"
+  named `-` is `./-`. Stdin is never the same file as `--out`: `mt encode --out t.hex < t.hex` replaces `t.hex`, and
+  `--in t.hex --out t.hex` is refused (`8`) |"
 - line 354 (`mt repair` flags, `--out`), old "instead of stdout. It OVERWRITES, as `encode --out` does |" -> new
   "instead of stdout. It OVERWRITES, as `encode --out` does, and prints `mt: replaced <PATH>` on stderr. `--out -` is
   stdout; a file named `-` is `./-` |"
@@ -634,7 +678,9 @@ origin/master `471fe0ed`.
   back |" -> new "| `64` | usage: a flag `repair` does not take, a separator mt cannot read back, two `-` (stdin is
   read once) |"
 
-Lines 330-332 (the danger box: "`mt repair --out` refuses to write over its own input") and 363 wait for Q1.
+- lines 330-332 (the danger box), old "write over its own input for the same reason: the typed record of the" -> new
+  "write over its own input, whether named with `--in` or read from stdin, for the same reason: the typed record of
+  the" (re-wrap the paragraph). Line 363 stays as it is: repair still refuses.
 
 ## 8. Records
 
@@ -642,7 +688,9 @@ WORDING_REVIEW, to log (all mt):
 - W1: the J2 texts in mt's `Refusal` form: section `§10.10`, the verdict `<A> and <B> both read stdin, and stdin can
   be read once`, the `<J2s>` and `<J2t>` mechanisms and remedies (D2), and the place names. These are `--in`,
   `--transaction`, `the first positional` … (ordinals as md and mk) and §6j's `the input (stdin, as none is named)`.
-  §6j's remedy is replaced by two followable remedies.
+  §6j's remedy is replaced by two followable remedies. Also the clap wording `argument N (L characters) is not a
+  value mt accepts for '[-]...'` with `[possible values: -]` for a word that is not `-` after `-`, and `'[-]...'` for
+  a lone stray positional (D1).
 - W2: the D5 `<what>` words (`the mt1 strings, one per line,`, `the mt1 strings, one per line, or a transaction`,
   `the transaction`) and their flags.
 - W3: D11/D12's `mt: replaced <name>`, its placeholder `mt: replaced the --out file`, and the dense form `mt: replaced
@@ -651,22 +699,30 @@ WORDING_REVIEW, to log (all mt):
 - W5: D13's placement. The line is right after the write, above the `went into` warning, so after mt's report and
   legend. §6j J8 says "before the verb's own success lines".
 - W6: D3's order. `in_with_dash_guard` (`--in FILE` with `-`) comes before J2, so `--in FILE - -` keeps the §10.10
-  two-inputs text.
+  two-inputs text. On `mt repair`, J2 runs before the library's `separator_guard`, so `mt repair --separator . - -`
+  gives J2 where `mt encode --separator . - -` gives the separator refusal (both 64).
 - W7: the §3.2 help sentences.
 - W8: the §7 manual texts.
 - W9: the §3.4 CHANGELOG item.
 - W10: D7, `mt encode` keeps its welcome rather than §6j J3's one line. D6, `mt repair` gets no hint.
+- W11: D17 and the decision 1f / §6j exception sentences (§3.3).
 
 FOLLOWUPS lines, listed for direct push to mt `design/FOLLOWUPS.md` after merge (none in this PR):
 - `- [mt-stdin-twice-clap-error] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md repo=mt :: mt decode/verify/inspect/encode/repair - - exited 64 with clap's unexpected argument, --in - - with the §10.10 two-inputs text, and verify --transaction - with the strings on stdin failed at 2; all refused at 64 with the §6j J2 text (2026-12-10: fixed).`
 - `- [mt-read-verbs-silent-tty-wait] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md refs=constellation-silent-tty-waits repo=mt :: mt decode, verify and inspect print the §6j J3 line before a stdin read at a terminal; the constellation item stays open for the other tools (2026-12-10: fixed).`
 - `- [mt-out-dash-is-file] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md refs=constellation-out-dash-is-file repo=mt :: mt encode --out - and mt repair --out - are stdout, judged by §8.2h as stdout is (§6j J6); the constellation item stays open for the other tools (2026-12-10: fixed).`
-- `- [mt-out-replace-notice] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md refs=constellation-out-replace-notice-unbuilt repo=mt :: mt encode/repair --out print mt: replaced <path> when they replace a file (§6j J8); the stdin same-file half waits for FIX_stdio_contract Q1 (2026-12-10: fixed).`
+- `- [mt-out-replace-notice] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md refs=constellation-out-replace-notice-unbuilt repo=mt :: mt encode/repair --out print mt: replaced <path> when they replace a file (§6j J8); encode drops stdin from the --out same-file check; repair keeps it (decision 1f, §6j exception) (2026-12-10: fixed).`
 - `- [mt-cannot-read-prints-path] status=closed@<GREEN sha> grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md repo=mt :: an unreadable --in or --transaction file is named the --in file / the --transaction file, never by its path (§6j J9) (2026-12-10: fixed).`
 - `- [mt-stdio-j9-out-paths] status=open grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md repo=mt :: §6j J9 is not applied to the --out write failure, the §8.2i same-file refusals or the file-mode warning; they still print the path through shown_path.`
 - `- [mt-stdio-repair-no-tty-hint] status=open grade=M kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md#d6 repo=mt :: mt repair (hidden, deprecated) prints no §6j J3 line at a terminal; its reader is the library mnemonic repair --mt1 shares, so tk's J3 work owns it.`
 - `- [mt-encode-welcome-not-j3-text] status=open grade=N kind=ux owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md#d7 repo=mt :: mt encode's terminal welcome (mt encode: reading a transaction from stdin. …) is kept in place of the §6j J3 one-line text.`
 - `- [mt-stdio-tk-pin-bump-inherits] status=open grade=M kind=docs owner=none filed=2026-12-10 src=design/FIX_stdio_contract.md repo=tk :: when tk's mt-cli pin moves past FIX_stdio_contract, mnemonic repair --mt1 prints mnemonic: replaced <path> and cannot read the --in file (shared library); tk's tests and manual move with that bump, and its --out - still writes ./- (tk's J6).`
+
+Lines proposed by the review (coordinator/agent-reports/review-fixdoc-mt-stdio-1210.md), also for direct push after merge:
+- `- [mt-stdio-unit-test-dense-tmpdir] status=open grade=M kind=test owner=none filed=2026-12-10 src=coordinator/agent-reports/review-fixdoc-mt-stdio-1210.md#m-1 repo=mt :: FIX_stdio_contract's replaced_line_prefix_follows_surface uses an absolute tempdir path, which is a dense value under a long TMPDIR and is then named by position, so the test must assert only the prefix.`
+- `- [mt-repair-j2-before-separator] status=open grade=N kind=ux owner=none filed=2026-12-10 src=coordinator/agent-reports/review-fixdoc-mt-stdio-1210.md#n-1 repo=mt :: mt repair runs the J2 stdin-once check before the library's separator check, while the other verbs run their usage checks first; not logged with W6.`
+- `- [mt-in-file-dash-dash-remedy] status=open grade=N kind=ux owner=none filed=2026-12-10 src=coordinator/agent-reports/review-fixdoc-mt-stdio-1210.md#n-2 repo=mt :: The §10.10 remedy "Drop `-` to read the file" given for --in FILE - - repeats the refusal if only one `-` is dropped.`
+- `- [mt-manual-exit-codes-stale] status=open grade=M kind=docs owner=none filed=2026-12-10 src=coordinator/agent-reports/review-fixdoc-mt-stdio-1210.md#design-concern repo=tk :: 47-mt.md "Exit codes" (lines 419-427 at tk 471fe0ed) still lists mt 0.2.0 codes (1 refused, 2 usage, 64 non-UTF-8 only), and lines 173 and 262 say decode/inspect refuse --transaction with exit 1; it is 64.`
 
 SECRET lines:
 SECRET none. There is no change to secret handling:
@@ -688,10 +744,10 @@ The repo's full gate on the GREEN head is coordinator `scripts/build-gate.sh` fo
 
 A `gate-receipt.sh check` exit 0 on that head also counts.
 
-Then the 62 rows are re-run on the GREEN binary with `ROWTMP=/scratch/cache/tmp/<your dir>/rows bash
+Then the 64 rows are re-run on the GREEN binary with `ROWTMP=/scratch/cache/tmp/<your dir>/rows bash
 design/FIX_stdio_contract.run-rows.sh design/FIX_stdio_contract.rows.tsv "$PWD/target/debug" <OUT>`. Each R row
-must match its GREEN column; an R row with an O row must equal it byte for byte; pins stay unchanged. The Q rows
-are judged against the Q1 ruling.
+must match its GREEN column; an R row with an O row must equal it byte for byte; pins stay unchanged (Q57-Q59 included).
+Q55 and Q56 match their GREEN column (D17).
 
 ## Appendix: RED run at b12c9463 (verbatim runner output; each stream capped at 12 lines)
 
@@ -807,8 +863,8 @@ mt verify: REFUSED — §8.2e, input is not a PSBT or a raw transaction (0 bytes
 
   Check the file is the one you meant, and pass it with --in.
 ### R11
-$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; mt decode --offline mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax - - < v0.txt 2>&1 >/dev/null | grep -c -F 'mt decode: REFUSED — §10.10, the second positional and the third positional both read stdin, and stdin can be read once'
-exit=1
+$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; mt decode --offline mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax - - < v0.txt 2>e.txt; e=$?; grep -c -F 'mt decode: REFUSED — §10.10, the second positional and the third positional both read stdin, and stdin can be read once' e.txt; exit $e
+exit=64
 --- stdout
 0
 --- stderr
@@ -1144,25 +1200,39 @@ exit=0
 mt decode: REFUSED — §8.2i, standard output is the same file as standard input
 --- stderr
 ### Q55
-$ printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; cp tx.hex t.hex; mt encode --offline --in - --out t.hex < t.hex 2>&1 | head -1; head -c 4 t.hex; echo
-exit=0
+$ printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; cp tx.hex t.hex; mt encode --offline --in - --out t.hex < t.hex 2>e.txt; e=$?; grep -c '^mt: replaced t.hex$' e.txt; head -c 4 t.hex; echo; exit $e
+exit=8
 --- stdout
-mt encode: REFUSED — §8.2i, --out t.hex is the same file as standard input
+0
 0200
 --- stderr
 ### Q56
-$ printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; cp tx.hex t.hex; mt encode --offline --out t.hex < t.hex 2>&1 | head -1; head -c 4 t.hex; echo
-exit=0
+$ printf '%s\n' 020000000001017c8da925af70e49a12b0cea7b639df5037c87b7fa61f262b86ac32c47aa3ba1a0000000000fdffffff02404b4c0000000000160014c1de0dd435d1d4ad97ed1f51d63f91c800cc4eab3ea1b92901000000160014751097c299d6354fbb2c5a84512dd708f2902f5e0247304402207debc7d89984c7717940b622504318d2c184966a618b32cf8b700d0f125b3ffa02206ef875f9c0b5931e0ea1cf0c109bdb8512835c8e51526f99b3419929a2ea7259012103718f5fd45b926226357e2b0400574b41a32d0bf0ae69a02eebea5fbc542ff52060000000 > tx.hex; chmod 600 tx.hex; cp tx.hex t.hex; mt encode --offline --out t.hex < t.hex 2>e.txt; e=$?; grep -c '^mt: replaced t.hex$' e.txt; head -c 4 t.hex; echo; exit $e
+exit=8
 --- stdout
-mt encode: REFUSED — §8.2i, --out t.hex is the same file as standard input
+0
 0200
 --- stderr
 ### Q57
-$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; cp v0.txt ty.txt; mt repair --out ty.txt < ty.txt 2>&1 | head -1; head -c 4 ty.txt; echo
-exit=0
+$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; cp v0.txt ty.txt; printf '\n' >> ty.txt; cp ty.txt ty.orig; mt repair --out ty.txt < ty.txt 2>e.txt; e=$?; head -1 e.txt; cmp -s ty.txt ty.orig && echo unchanged; exit $e
+exit=8
 --- stdout
 mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input
-mt1p
+unchanged
+--- stderr
+### Q58
+$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; cp v0.txt ty.txt; printf '\n' >> ty.txt; cp ty.txt ty.orig; mt repair - --out ty.txt < ty.txt 2>e.txt; e=$?; head -1 e.txt; cmp -s ty.txt ty.orig && echo unchanged; exit $e
+exit=8
+--- stdout
+mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input
+unchanged
+--- stderr
+### Q59
+$ printf '%s\n' mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5 mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf > v0.txt; cp v0.txt ty.txt; printf '\n' >> ty.txt; cp ty.txt ty.orig; mt repair --in - --out ty.txt < ty.txt 2>e.txt; e=$?; head -1 e.txt; cmp -s ty.txt ty.orig && echo unchanged; exit $e
+exit=8
+--- stdout
+mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input
+unchanged
 --- stderr
 ### R60
 $ mt decode --in /nonexistent 2>&1 | grep -c /nonexistent
