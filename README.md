@@ -9,14 +9,13 @@ nothing, signs nothing, and broadcasts nothing.
 > refuses, where it will and will not print things, and why it warns when you
 > give it a transaction as a command-line argument.
 
-## The five verbs
+## The four verbs
 
 ```
 mt encode  < tx.psbt      # signed transaction  -> mt1 strings on stdout
 mt decode  < typed.txt    # mt1 strings         -> broadcastable hex on stdout
 mt verify  < typed.txt    # structural check, offline, never asks a node
 mt inspect < typed.txt    # what is IN a set, consulting a node if one is there
-mt repair  < typed.txt    # mt1 strings         -> CORRECTED mt1 strings, not verified
 ```
 
 **stdout is the artifact; stderr is everything a human must see.** That is a
@@ -30,9 +29,10 @@ into one of its own input files.
 
 **Exit status** follows the constellation's exit-code table: 0 = done, every
 check passed; 64 = bad command line, nothing ran; 101 = internal error.
+130 = stopped by the operator; other codes from 128 up = killed by a signal.
 Otherwise the sum (1 to 63) of: 1 a check said no (`verify --transaction` names
 another transaction, a node proves an input spent or disagrees with a value);
-2 an input is invalid; 8 refused (a
+2 an input is invalid; 4 verify the result before trusting it; 8 refused (a
 world-readable stdout, an output that is one of the inputs); 16 a correction was
 applied, or mt discarded a damaged copy of a chunk and tells you to re-cut it
 (the output is the same, and a plate is damaged); 32 a file or helper
@@ -49,7 +49,7 @@ argument, but it warns, never prints the value back, and names the private
 channel and the history-purge recipe. `--allow-argv-secret` is accepted and
 changes nothing.
 
-`mt` keeps `encode` and `decode`. `mt repair` (Brian's ruling 2026-11-28) prints the corrected strings of a set, or of a partial set, so damaged plates can be re-cut: they are CORRECTED, not verified, and the damaged plates are kept until the transaction has confirmed. It exits 16 when it applied a correction or set aside a damaged copy, and it stays here until the toolkit's `mnemonic repair` accepts `mt1` (planned). `decode`, `verify` and `inspect` still correct substituted characters themselves. `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
+`mt` keeps `encode` and `decode`. `mt repair` (Brian's ruling 2026-11-28) is hidden from `mt --help` and deprecated: use `mnemonic repair --mt1`, which takes the same mt1 strings. It still runs with the same flags, stdout and exit status, prints the corrected strings of a set, or of a partial set, so damaged plates can be re-cut (they are CORRECTED, not verified, and the damaged plates are kept until the transaction has confirmed), exits 16 when it applied a correction or set aside a damaged copy, and prints a one-line deprecation note on stderr; it will be removed in a later release. `decode`, `verify` and `inspect` still correct substituted characters themselves. `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
 
 ## Try it
 
@@ -110,7 +110,7 @@ Criticals in a tree where all of the above already passed.
 **Not here.** The specification and implementation plan live in
 `mnemonic-engrave/design/`, and the files under `design/` listed in
 `design/PROVENANCE.md` are copies of them, checked by `check-provenance.sh`.
-The spec copy is in sync with its source (`mnemonic-engrave` `d7c7aea6`). If a `§`-reference in the code disagrees with the spec, the
+The spec copy was synced from `mnemonic-engrave` `d7c7aea6` (`design/PROVENANCE.md`); `mnemonic-engrave`'s copy has since changed (mt#50, `cf6a9fea`), so `check-provenance.sh` reports the spec as DRIFTED until it is re-synced. If a `§`-reference in the code disagrees with the spec, the
 spec wins.
 
 Review reports persist verbatim in `design/agent-reports/`. Each was committed
