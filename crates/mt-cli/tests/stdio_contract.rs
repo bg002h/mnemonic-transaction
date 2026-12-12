@@ -16,7 +16,8 @@ mod common;
 use common::exit::{IO, OK, REFUSED, USAGE};
 use std::process::{Command, Stdio};
 
-const ROWS: &str = include_str!("../../../design/FIX_stdio_contract.rows.tsv");
+// A copy of the design record (kept byte-identical by hand): code must not read files under design/, which the docs-only CI skip ignores.
+const ROWS: &str = include_str!("fixtures/stdio_contract.rows.tsv");
 
 const NOTE: &str = "note: `mt repair` is deprecated and will be removed in a later release; use `mnemonic repair --mt1`, which reads the same input and exits the same way.\n";
 

@@ -4,7 +4,10 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `d7c7aea6` (engrave-first; Brian 12-01 ruling; engrave#81 records `mt gui-schema`) and is in sync again.
+master `d7c7aea6` (engrave-first; Brian 12-01 ruling; engrave#81 records `mt gui-schema`).
+It has since drifted: this copy carries the stdio-contract spec deltas made here, and
+differs from the pin (checked with `git show d7c7aea6:design/SPEC_mt_v0_1.md | diff`);
+it is not in sync until the owner re-syncs it.
 The vector files are identical to their source.
 
 | file | source | source commit |
