@@ -664,12 +664,16 @@ fn encode_missing_parent_without_index_warns_before_cutting() {
     );
     assert!(e.contains("Do not build a replacement"), "{e}");
     // N11, node answered: the PSBT remedy replaces the node remedy.
+    let flat = e.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        e.contains("or encode the signed PSBT instead if it carries them. (§8.2e)"),
+        flat.contains("or encode the signed PSBT instead if it carries them. (§8.2e)"),
         "{e}"
     );
-    assert!(!e.contains("verify each input against its parent"), "{e}");
-    assert!(!e.contains("re-run with a node reachable"), "{e}");
+    assert!(
+        !flat.contains("verify each input against its parent"),
+        "{e}"
+    );
+    assert!(!flat.contains("re-run with a node reachable"), "{e}");
 }
 
 /// N6 order 5 before 6 (review r1 M-1): an unanswered input outranks the

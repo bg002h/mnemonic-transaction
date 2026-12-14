@@ -21,10 +21,13 @@ use crate::string_layer::header::ChunkHeader;
 /// this takes the display string rather than raw bytes, and takes it as the
 /// caller already has it.
 pub fn content_id_from_txid_display(txid_hex: &str) -> Result<u32> {
-    let head = txid_hex
-        .get(..5)
-        .ok_or(Error::InvalidStringLength(txid_hex.len()))?;
-    u32::from_str_radix(head, 16).map_err(|_| Error::InvalidHrp(txid_hex.to_string()))
+    let invalid = Error::InvalidTxid {
+        len: txid_hex.len(),
+    };
+    if txid_hex.len() != 64 || !txid_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid);
+    }
+    u32::from_str_radix(&txid_hex[..5], 16).map_err(|_| invalid)
 }
 
 /// Render one chunk as an `mt1…` string.
@@ -246,6 +249,11 @@ pub fn decode_chunk(s: &str, plan: Option<Chunking>) -> Result<DecodedChunk> {
 
     let header = ChunkHeader::from_symbols(&symbols)?;
     let body = &symbols[HEADER_SYMBOLS..symbols.len() - CHECKSUM_SYMBOLS];
+    // An integral byte payload may leave up to four bits in the final
+    // symbol. A whole unused symbol is not padding, even if it is zero.
+    if body.len() * 5 % 8 > 4 {
+        return Err(Error::InvalidStringLength(symbols.len()));
+    }
 
     // The payload's byte length is known from the chunking rule, never inferred
     // from the symbol count — inferring it over-reads the final chunk's padding.

@@ -416,8 +416,22 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
             | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             | ErrorKind::MissingRequiredArgument
             | ErrorKind::MissingSubcommand
-            | ErrorKind::ArgumentConflict
     ) {
+        return None;
+    }
+    if e.kind() == ErrorKind::ArgumentConflict {
+        // Clap names only its own options here. A duplicate option can still
+        // leave a dense, unclassified value in history. Warn exactly once.
+        if !refusal::argv_warned()
+            && argv
+                .iter()
+                .skip(1)
+                .any(|a| validate::dense_value(validate::split_flag_value(a).1))
+        {
+            let mut text = e.to_string();
+            append_purge_advice(&mut text, argv);
+            return Some(text);
+        }
         return None;
     }
     let names = mt_names();
@@ -534,21 +548,23 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
         }
     }
     if !refusal::argv_warned() && token.is_some_and(|t| !word(t) && t.chars().count() >= 16) {
-        text.push_str(
-            "\n  mt does not print the argument back. If it held a transaction or an\n  \
-             mt1 string, it is now in your shell history: purge it as below, and\n  \
-             re-run with the material in a file or on stdin.\n\n",
-        );
-        for l in
-            mnemonic_io_lib::remedy::history_purge_block(&validate::purge_surface(argv)).lines()
-        {
-            text.push_str("  ");
-            text.push_str(l);
-            text.push('\n');
-        }
+        append_purge_advice(&mut text, argv);
     }
     text.push_str("\nFor more information, try '--help'.\n");
     Some(text)
+}
+
+fn append_purge_advice(text: &mut String, argv: &[String]) {
+    text.push_str(
+        "\n  mt does not print the argument back. If it held a transaction or an\n  \
+             mt1 string, it is now in your shell history: purge it as below, and\n  \
+             re-run with the material in a file or on stdin.\n\n",
+    );
+    for l in mnemonic_io_lib::remedy::history_purge_block(&validate::purge_surface(argv)).lines() {
+        text.push_str("  ");
+        text.push_str(l);
+        text.push('\n');
+    }
 }
 
 /// Every verb name and every `--long` option name mt defines, from its own
@@ -1007,8 +1023,7 @@ fn encode(
         argv_material.is_some(),
         first_taken,
     )?;
-    let mut dash = !args.stdin_dash.is_empty();
-    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+    if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
     // §8.2i: the output is never one of the inputs (Q1c: before any read).
@@ -1085,7 +1100,7 @@ fn encode(
     check_input_value_indices(&asserted, &args)?;
 
     // Both payloads reach the same checks, each by ITS OWN VOCABULARY (§8.1).
-    let (tx, mut values, from_raw_hex) = match sniffed {
+    let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
                 Refusal::new(
@@ -1167,7 +1182,13 @@ fn encode(
                     }
                 }
             }
-            (psbt.extract_tx_unchecked_fee_rate(), values, false)
+            let source_warnings = validate::source_script_warnings(&psbt);
+            (
+                psbt.extract_tx_unchecked_fee_rate(),
+                values,
+                false,
+                source_warnings,
+            )
         }
         input::Input::RawHex(b) => {
             let tx = decode_tx(&b, "encode", Subject::Input)?;
@@ -1180,7 +1201,7 @@ fn encode(
                         .map(|(_, v)| (*v, report::Provenance::OperatorAsserted))
                 })
                 .collect();
-            (tx, values, true)
+            (tx, values, true, Vec::new())
         }
     };
 
@@ -1193,6 +1214,7 @@ fn encode(
     // §6a: the node is consulted AUTOMATICALLY. It is where an unbound value
     // becomes a bound one, so it runs BEFORE §8.2b's arithmetic.
     let node = node::Node::find(&args.bitcoin_cli);
+    let mut readings = node.as_ref().map(node::Readings::new);
     let mut bound_by_chain = vec![false; tx.input.len()];
 
     // ASKED FIRST, exactly as `Report::build` asks it: has THIS transaction
@@ -1213,13 +1235,14 @@ fn encode(
     // Index state read BEFORE the own question (architect I-1): Core answers
     // getrawtransaction from a txindex still building, so an own "not found"
     // proves nothing unless the index was synced when it was asked.
-    let txindex = node.as_ref().is_some_and(node::Node::has_txindex);
+    let txindex = readings.as_mut().is_some_and(|n| n.has_txindex());
     let mut index_not_synced = false;
-    let own = node.as_ref().map(|nd| nd.is_confirmed(&txid_of(&tx)));
+    let mut unknown_parent = false;
+    let own = readings.as_mut().map(|nd| nd.is_confirmed(&txid_of(&tx)));
     let already_confirmed = own == Some(node::ParentState::Confirmed);
     let mut node_unanswered = own == Some(node::ParentState::Unanswered);
 
-    if let (Some(nd), false, false) = (&node, already_confirmed, node_unanswered) {
+    if let (Some(nd), false, false) = (readings.as_mut(), already_confirmed, node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
             match nd.txout(&op.txid.to_string(), op.vout) {
@@ -1250,8 +1273,20 @@ fn encode(
                     if parent == node::ParentState::Confirmed && !txindex {
                         index_not_synced = true;
                     }
+                    unknown_parent |= parent == node::ParentState::NotFound && !txindex;
                     let confirmed = parent == node::ParentState::Confirmed && txindex;
-                    validate::spent_input_guard(n, &op.to_string(), confirmed)?;
+                    if confirmed {
+                        match nd.recheck_own(&txid_of(&tx)) {
+                            node::ParentState::Confirmed => break,
+                            node::ParentState::Unanswered => {
+                                node_unanswered = true;
+                                break;
+                            }
+                            node::ParentState::NotFound | node::ParentState::InMempool => {
+                                validate::spent_input_guard(n, &op.to_string(), true)?;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1319,6 +1354,15 @@ fn encode(
         }
     }
 
+    // Source scripts are available only from PSBT records. Dust can be
+    // assessed for either input format, even when the fee is unknown.
+    for warning in source_warnings
+        .into_iter()
+        .chain(validate::dust_warnings(&tx))
+    {
+        let _ = writeln!(stderr, "{warning}");
+    }
+
     // §8.2b again, in its WARNING half: no minimum fee, but say the rate.
     if let Some(w) = validate::low_fee_warning(&tx, &sats) {
         let _ = writeln!(stderr, "{w}");
@@ -1340,6 +1384,16 @@ fn encode(
     } else if node_unanswered {
         let _ = writeln!(stderr, "{}", blocks::encode_node_unanswered_warning());
     }
+    if unknown_parent {
+        let _ = writeln!(
+            stderr,
+            "{}",
+            refusal::Warning::new(
+                "input status UNKNOWN: without a synced transaction index the node could not find an input's parent.",
+                "Check the parent and this transaction with a synced -txindex before engraving. Do not build a replacement transaction until you know whether this one has already confirmed.",
+            )
+        );
+    }
     if index_not_synced {
         let _ = writeln!(stderr, "{}", blocks::encode_index_not_synced_warning());
     }
@@ -1359,7 +1413,13 @@ fn encode(
             && values
                 .iter()
                 .all(|v| v.is_some_and(|(_, p)| p == report::Provenance::ChainFetched));
-        let body = if all_from_chain {
+        // N11: a node that answered cannot be asked again; point at the PSBT.
+        let remedy = if node.is_some() {
+            "encode the signed PSBT instead if it carries them."
+        } else {
+            "re-run with a node reachable so mt can fetch them."
+        };
+        let body: String = if all_from_chain {
             "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
              so mt cannot compute the fee from it alone.\n\
              \n\
@@ -1367,13 +1427,16 @@ fn encode(
              is still missing is everything a PSBT carries ABOUT the signing: \
              derivation paths, and the wallet's own record of what it meant to \
              spend. (§8.2e)"
+                .to_owned()
         } else {
-            "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
-             so mt cannot compute the fee from it alone.\n\
-             \n\
-             THE FEE IS UNKNOWN. mt cannot tell you whether it is 0.0001 BTC or \
-             9 BTC. Supply the values with --input-value <index>:<amount>, or \
-             re-run with a node reachable so mt can fetch them. (§8.2e)"
+            format!(
+                "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
+                 so mt cannot compute the fee from it alone.\n\
+                 \n\
+                 THE FEE IS UNKNOWN. mt cannot tell you whether it is 0.0001 BTC or \
+                 9 BTC. Supply the values with --input-value <index>:<amount>, or \
+                 {remedy} (§8.2e)"
+            )
         };
         let _ = writeln!(
             stderr,
@@ -1428,7 +1491,7 @@ fn encode(
             .enumerate()
             .filter_map(|(n, v)| v.map(|(s, p)| (n as u32, s, p)))
             .collect();
-        let r = report::Report::build(&tx, &txid, node.as_ref(), &claimed);
+        let r = report::Report::build_with_readings(&tx, &txid, readings.as_mut(), &claimed);
         let _ = write!(stderr, "{}", r.render());
 
         // ...and APPENDS its two rows below STATUS. Anything encode needed to
@@ -2191,12 +2254,24 @@ pub fn margin_report(
     // The inherited prefix symbol(s) of an unreadable full plate: named once,
     // under the string they were restored from (E1 (c), Brian #23 Q3).
     if let Some(place) = read.prefix_fallback {
-        let inherited = repaired.iter().find(|c| {
-            chunk_is_elided(c, read)
-                && c.corrected_positions
-                    .iter()
-                    .any(|&p| p < mt_codec::consts::INVARIANT_PREFIX_SYMBOLS)
-        });
+        // A readable peer can supply the corrected prefix but lose a
+        // duplicate tie to an earlier, retried plate. Preserve that evidence
+        // without changing the selected chunk's cost or position rows.
+        let inherited = read
+            .strings
+            .iter()
+            .zip(&read.elided)
+            .find_map(|(s, &elided)| {
+                if !elided {
+                    return None;
+                }
+                let c = pipeline::decode_chunk(s, None).ok()?;
+                (c.invariant_prefix == repaired[0].invariant_prefix
+                    && c.corrected_positions
+                        .iter()
+                        .any(|&p| p < mt_codec::consts::INVARIANT_PREFIX_SYMBOLS))
+                .then_some(c)
+            });
         if let Some(c) = inherited {
             let _ = writeln!(
                 out,
@@ -2218,12 +2293,25 @@ pub fn margin_report(
     }
     if let Some(worst) = repaired.first() {
         if worst.corrected >= T {
-            let _ = writeln!(
-                out,
-                "\n  Chunk {} is at its correction limit. One more damaged symbol in\n  \
+            if chunk_is_elided(worst, read)
+                && worst
+                    .corrected_positions
+                    .iter()
+                    .any(|&p| p < mt_codec::consts::INVARIANT_PREFIX_SYMBOLS)
+            {
+                let _ = writeln!(
+                    out,
+                    "\n  Chunk {} is at its correction limit. Its repair count includes a\n  restored prefix: check the full plate's prefix and this plate\n  separately.",
+                    worst.header.index + 1
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "\n  Chunk {} is at its correction limit. One more damaged symbol in\n  \
                  that string and this transaction is unrecoverable. Re-cut it.",
-                worst.header.index + 1
-            );
+                    worst.header.index + 1
+                );
+            }
         }
     }
     let _ = writeln!(out);
@@ -2426,8 +2514,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         "decode",
         &read_args_places("decode", &args, argv_material.is_some()),
     )?;
-    let mut dash = !args.stdin_dash.is_empty();
-    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+    if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
     // §8.2i, after every command-line check: it stats files (R2).
@@ -2447,8 +2534,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         "decode",
     )?;
     let read = read_strings::read(&text, "decode")?;
-    let strings = read.strings.clone();
-    let set = pipeline::decode(&strings).map_err(|e| explain_failure(&strings, "decode", &e))?;
+    let set = pipeline::decode(&read.strings).map_err(|e| explain_failure(&read, "decode", &e))?;
     note_corrections(&set);
 
     // §1.1's LAST CHECK, before anything reaches stdout.
@@ -2611,8 +2697,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         "verify",
         &read_args_places("verify", &args, argv_material.is_some()),
     )?;
-    let mut dash = !args.stdin_dash.is_empty();
-    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+    if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
     let text = read_input(
@@ -2622,8 +2707,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         "verify",
     )?;
     let read = read_strings::read(&text, "verify")?;
-    let strings = read.strings.clone();
-    let set = pipeline::decode(&strings).map_err(|e| explain_failure(&strings, "verify", &e))?;
+    let set = pipeline::decode(&read.strings).map_err(|e| explain_failure(&read, "verify", &e))?;
     note_corrections(&set);
 
     // ...AND the reassembled transaction re-derives that id. This is the check
@@ -2678,6 +2762,9 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // refusal it builds, so `mt verify --transaction <a truncated hex file>`
             // told the operator about `mt encode`. Fixed here rather than left as
             // the surviving half of one defect.
+            // The comparison channel (file or stdin) needs the same §8.9
+            // check as the primary input before a format error names any bytes.
+            validate::secret_guard(&supplied, "verify")?;
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 r
@@ -2945,8 +3032,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         "inspect",
         &read_args_places("inspect", &args, argv_material.is_some()),
     )?;
-    let mut dash = !args.stdin_dash.is_empty();
-    if in_dash_to_stdin(&mut args.r#in, &mut dash) {
+    if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
     // §8.2i, after every command-line check: it stats files (R2).
@@ -2991,8 +3077,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         }
     };
     let read = read_strings::read(&text, "inspect")?;
-    let strings = read.strings.clone();
-    let set = pipeline::decode(&strings).map_err(|e| explain_failure(&strings, "inspect", &e))?;
+    let set = pipeline::decode(&read.strings).map_err(|e| explain_failure(&read, "inspect", &e))?;
     note_corrections(&set);
 
     content_id_guard(&set.bytes, &set.chunks, "inspect")?;
@@ -3084,7 +3169,12 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
 /// is sitting in front of them. §1.1e's length check exists to say the true
 /// thing instead, and it is consulted HERE, on the failure path, because length
 /// alone cannot tell a dropped character from a legitimately short final chunk.
-pub fn explain_failure(strings: &[String], verb: &str, e: &mt_codec::Error) -> Refusal {
+pub fn explain_failure(
+    read: &read_strings::ReadStrings,
+    verb: &str,
+    e: &mt_codec::Error,
+) -> Refusal {
+    let strings = &read.strings;
     // Which strings could not be read at all. Recomputed here rather than
     // threaded through the codec's error type: this runs only on the failure
     // path, where the operator is already stopped and one more pass over a
@@ -3095,7 +3185,7 @@ pub fn explain_failure(strings: &[String], verb: &str, e: &mt_codec::Error) -> R
         .filter(|(_, s)| pipeline::decode_chunk(s, None).is_err())
         .map(|(i, _)| i + 1)
         .collect();
-    if let Some(r) = read_strings::length_report(strings, &unreadable, verb) {
+    if let Some(r) = read_strings::length_report(read, &unreadable, verb) {
         return r;
     }
 
@@ -3613,10 +3703,9 @@ fn stdin_once_guard(verb: &str, places: &[String]) -> Result<(), Refusal> {
 /// after `in_with_dash_guard` and `stdin_once_guard` (FIX_stdio_contract D3:
 /// `--in - -` is two stdin readers, the latter's refusal, not the former's).
 /// Returns true when it rewrote.
-pub fn in_dash_to_stdin(path: &mut Option<std::path::PathBuf>, stdin_dash: &mut bool) -> bool {
+pub fn in_dash_to_stdin(path: &mut Option<std::path::PathBuf>) -> bool {
     if path.as_deref() == Some(std::path::Path::new("-")) {
         *path = None;
-        *stdin_dash = true;
         true
     } else {
         false

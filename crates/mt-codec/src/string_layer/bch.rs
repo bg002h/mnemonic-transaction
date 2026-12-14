@@ -564,6 +564,16 @@ pub fn encode_5bit_to_string(data_5bit: &[u8]) -> Result<String, crate::Error> {
         }
     };
 
+    if let Some(position) = data_5bit
+        .iter()
+        .position(|&v| usize::from(v) >= ALPHABET.len())
+    {
+        return Err(Error::InvalidSymbol {
+            position,
+            value: data_5bit[position],
+        });
+    }
+
     let checksum: Vec<u8> = match code {
         BchCode::Regular => bch_create_checksum_regular(HRP, data_5bit).to_vec(),
         BchCode::Long => bch_create_checksum_long(HRP, data_5bit).to_vec(),

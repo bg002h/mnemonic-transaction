@@ -142,7 +142,10 @@ pub fn read(raw: &str, verb: &str) -> Result<ReadStrings, Refusal> {
 
     // 3. Restore elided lines from the set's full string (§3b).
     let elided: Vec<bool> = candidates.iter().map(|c| !c.starts_with("mt1")).collect();
-    let (restored, prefix_fallback) = restore_elided(candidates, verb)?;
+    let (mut restored, prefix_fallback) = restore_elided(candidates, verb)?;
+    if prefix_fallback.is_some() {
+        retry_elided_with_peer_prefix(&mut restored, &elided);
+    }
 
     // §1.1e step 4: only now, and only for strings that did NOT parse.
     let mut notes = Vec::new();
@@ -191,6 +194,42 @@ pub fn read(raw: &str, verb: &str) -> Result<ReadStrings, Refusal> {
         prefix_fallback,
         free,
     })
+}
+
+/// When no full plate reads, a typo in the typed prefix can cost an
+/// elided plate its last BCH correction. Retry only failed elided lines,
+/// once, with the exact prefix agreed on by the readable elided peers.
+/// Keep every original success and its correction history. A conflict
+/// still goes to the normal set checks.
+fn retry_elided_with_peer_prefix(lines: &mut [String], elided: &[bool]) {
+    let mut prefix: Option<String> = None;
+    let mut failed = Vec::new();
+    for (i, (line, &is_elided)) in lines.iter().zip(elided).enumerate() {
+        if !is_elided {
+            continue;
+        }
+        match resolve_line(line) {
+            Some(c) => {
+                if prefix.as_ref().is_some_and(|p| p != &c.invariant_prefix) {
+                    return;
+                }
+                prefix = Some(c.invariant_prefix);
+            }
+            None => failed.push(i),
+        }
+    }
+    let Some(prefix) = prefix else { return };
+    for i in failed {
+        let Some(tail) = lines[i].get(ELIDED_DROP..) else {
+            continue;
+        };
+        let candidate = format!("mt1{prefix}{tail}");
+        if candidate != lines[i]
+            && resolve_line(&candidate).is_some_and(|c| c.invariant_prefix == prefix)
+        {
+            lines[i] = candidate;
+        }
+    }
 }
 
 /// The positional-autocorrect candidate of `s` that decodes with the FEWEST
@@ -338,7 +377,8 @@ fn looks_like_mt1_material(s: &str) -> bool {
 /// nothing, and the set reports `chunk 3 of 9 is missing` — *an accusation about
 /// the operator's steel*, sending them to hunt for a plate that is sitting in
 /// front of them. BCH repairs substitutions; it cannot repair a length.
-pub fn length_report(strings: &[String], failed: &[usize], verb: &str) -> Option<Refusal> {
+pub fn length_report(read: &ReadStrings, failed: &[usize], verb: &str) -> Option<Refusal> {
+    let strings = &read.strings;
     if strings.len() < 3 || failed.is_empty() {
         // With one or two strings there is no mode to speak of, and with nothing
         // failing there is nothing to explain.
@@ -408,18 +448,30 @@ pub fn length_report(strings: &[String], failed: &[usize], verb: &str) -> Option
     // more — so hedging on both is right, and accusing either is not.
     let is_ambiguous = |len: usize| len < modal && !final_chunk_seen_at_modal_length;
 
+    // Compare restored lengths, but print the count engraved on each plate.
+    let plate_len = |n: usize, len: usize| {
+        if read.elided[n - 1] {
+            len.saturating_sub(ELIDED_DROP)
+        } else {
+            len
+        }
+    };
+    let mixed = read.elided.contains(&true);
+
     let mut list = String::new();
     {
         use core::fmt::Write as _;
-        for (n, len) in &suspect {
-            if is_ambiguous(*len) {
+        for &(n, restored_len) in &suspect {
+            let len = plate_len(n, restored_len);
+            let modal = plate_len(n, modal);
+            if is_ambiguous(restored_len) {
                 let _ = writeln!(
                     list,
                     "string {n}: {len} characters, where this set's usual length is {modal}"
                 );
                 continue;
             }
-            let (word, delta) = if *len < modal {
+            let (word, delta) = if len < modal {
                 ("MISSING", modal - len)
             } else {
                 ("EXTRA", len - modal)
@@ -442,8 +494,15 @@ pub fn length_report(strings: &[String], failed: &[usize], verb: &str) -> Option
             if ambiguous {
                 format!(
                     "string {} did not read, and it is the only one shorter than \
-                 {modal} — which is also what a final chunk looks like",
-                    suspect[0].0
+                 {} — which is also what a final chunk looks like",
+                    suspect[0].0,
+                    plate_len(suspect[0].0, modal)
+                )
+            } else if mixed {
+                format!(
+                    "{} string{} the wrong length for this set",
+                    suspect.len(),
+                    if suspect.len() == 1 { " is" } else { "s are" }
                 )
             } else {
                 format!(
@@ -473,7 +532,11 @@ pub fn length_report(strings: &[String], failed: &[usize], verb: &str) -> Option
              but the last carries the same payload, so exactly one may be shorter."
             },
         )
-        .with_remedy("Re-read these from the plate, counting characters:")
+        .with_remedy(if mixed {
+            "mt compares lengths after restoring prefixes. Re-read each plate using the engraved counts below."
+        } else {
+            "Re-read these from the plate, counting characters:"
+        })
         .with_verbatim(list),
     )
 }
