@@ -73,15 +73,24 @@ from stdin\.`, so the built mt fails it. Command, three ways:
   BASH_ENV rc 0 "1 passed" (**false PASS**).
 - GREEN (hunks + plant): all three rc 100 "0 passed, 1 failed".
 - Each line is needed: hunks with `.env_remove("BASH_ENV")` removed, + plant, the BASH_ENV way: rc 0 "1 passed".
+
+A fourth way, an exported bash function named like the binary (printed with `env`: a quoted `'BASH_FUNC_...'` word is
+not an assignment without it):
+
+    env SHELL=/usr/bin/zsh 'BASH_FUNC_mt%%=() { $HOME/.cargo/bin/mt "$@"; }' cargo nextest run --locked -p mt-cli --test stdio_contract --no-fail-fast -E 'test(stdio_r28_)'
+
+- RED (the other hunks of §9 + plant, without the loop of §9 step 2): rc 0 "1 test run: 1 passed" (**false PASS**).
+- GREEN (hunks + loop + plant): rc 100 "1 test run: 0 passed, 1 failed".
 - Remove the plant after the row.
 
 ### 5.3 MT-RUNNER: which mt a pty row of the runner runs
 
 Rows file (one line, a tab after `W1`): `W1	script -qfec "command -v mt" /dev/null | tr -d "\r"`. Build first
-(`cargo build --locked -p mt-cli`), then:
+(`cargo build --locked -p mt-cli`), then (run from the worktree root; the runner
+resolves BIN_DIR after `cd` into the row dir, so it must be absolute):
 
-    SHELL=/usr/bin/fish bash design/FIX_stdio_contract.run-rows.sh <rows> target/debug <out>
-    SHELL=/usr/bin/zsh BASH_ENV=<bash-env> bash design/FIX_stdio_contract.run-rows.sh <rows> target/debug <out>
+    SHELL=/usr/bin/fish bash design/FIX_stdio_contract.run-rows.sh <rows> "${CARGO_TARGET_DIR:-$PWD/target}/debug" <out>
+    SHELL=/usr/bin/zsh BASH_ENV=<bash-env> bash design/FIX_stdio_contract.run-rows.sh <rows> "${CARGO_TARGET_DIR:-$PWD/target}/debug" <out>
 
 - RED: the `--- stdout` line of `<out>` is `/home/bcg/.cargo/bin/mt` in both. GREEN: `<worktree>/target/debug/mt`.
 
@@ -110,7 +119,8 @@ with TMPDIR unset: rc 0, "837 tests run: 837 passed". Logs: `/scratch/cache/auth
   `stdio_r23_tty_hint_inspect`, `stdio_r24_tty_hint_transaction_dash`, `stdio_r24b_tty_no_strings_hint_with_in_file`,
   `stdio_r24c_tty_no_stdin_hint_decode_with_in_file`, `stdio_r24d_tty_no_strings_hint_with_argv_strings`,
   `stdio_r26_typed_mt1_is_shown`, `stdio_r27_dash_dash_refused_before_hint`, `stdio_r28_encode_welcome_kept`,
-  `stdio_r29_repair_no_hint`.
+  `stdio_r29_repair_no_hint`. The fixture also drops every `BASH_FUNC_*` variable from the environment: the new `for`
+  loop over `std::env::vars_os()` (§9 step 2), covered by the fourth row of §5.2.
 
 ## 7. Build gate (the builder's PR)
 
@@ -140,10 +150,24 @@ commits in this order:
    `.env_remove("DISPLAY")`, insert four lines: the comment `// util-linux script runs the inner command with $SHELL.
    A user's` / `// login shell can reset PATH and select an installed mt instead.` (two comment lines, Astra's mk
    comment with the binary name changed; DECIDED: one wording across md, mk, mt), then `.env("SHELL", "/bin/bash")`
-   and `.env_remove("BASH_ENV")` (the grader's diff, plus the comment).
+   and `.env_remove("BASH_ENV")` (the grader's diff, plus the comment). Also replace the line `let o =
+   Command::new("bash")` with:
+
+       let mut bash = Command::new("bash");
+       // An exported bash function (BASH_FUNC_mt%%) would shadow the build too.
+       for (k, _) in std::env::vars_os() {
+           if k.to_string_lossy().starts_with("BASH_FUNC_") {
+               bash.env_remove(k);
+           }
+       }
+       let o = bash
+
+   (the rest of the builder chain, `.arg("-c")` onward, is unchanged).
 3. Runner: `design/FIX_stdio_contract.run-rows.sh:15`, replace `env -u DISPLAY -u WAYLAND_DISPLAY bash -c "$cmd"` with
    `env -u DISPLAY -u WAYLAND_DISPLAY -u BASH_ENV SHELL=/bin/bash bash -c "$cmd"` (the grade's fix text; the
-   `PATH="$bindir:$PATH"` prefix stays; the header comment is unchanged).
+   `PATH="$bindir:$PATH"` prefix stays; the header comment is unchanged). Also, right after the line
+   `rows=$1 bindir=$2 out=$3` (:9), add the line
+   `unset -f $(compgen -A function)  # an exported function named like the binary would shadow it`.
 
 Commit messages are the builder's, with the Model-Id trailers. No CHANGELOG entry: nothing a holder sees changes. No
 `Cargo.toml` change, no vendor dir.
