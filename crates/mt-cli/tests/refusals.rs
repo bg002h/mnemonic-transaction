@@ -258,6 +258,27 @@ fn a_low_fee_warns_and_does_not_refuse() {
         err.contains("WARNING: fee rate is"),
         "no low-fee warning: {err}"
     );
+    // N13-lowfee: headline carries the fee and the size; no "parent fee".
+    assert!(
+        err.contains(&format!(" sat/vB ({vb} sat over {vb} vB).")),
+        "{err}"
+    );
+    assert!(!err.contains("parent fee"), "{err}");
+    for text in [
+        "A fee has to be high enough to motivate a miner AT THE TIME IT IS BROADCAST",
+        "The rate uses the input values in the report; check any marked CLAIMED.",
+        "If this transaction has not been broadcast, the signers can rebuild it at a higher fee and re-sign it before you engrave it.",
+        "which needs a key for that output but none from the original signers; the fee and size above give the combined rate",
+        "or out-of-band submission directly to a miner, which bypasses relay policy entirely. Neither is guaranteed.",
+    ] {
+        assert!(
+            err.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(text),
+            "missing {text:?}: {err}"
+        );
+    }
     assert!(
         err.contains("CPFP"),
         "the warning must name the way out: {err}"
@@ -341,6 +362,51 @@ fn a_witness_utxo_alone_is_reported_as_claimed() {
     assert!(
         err.contains("CLAIMED — no input value verified"),
         "the FEE inherits the weakest provenance of any input: {err}"
+    );
+}
+
+#[test]
+fn mixed_input_provenance_keeps_the_fee_claimed() {
+    let mut psbt =
+        bitcoin::Psbt::deserialize(&b64_decode(&s(&base(), "finalized_psbt_b64"))).unwrap();
+    psbt.inputs[1].non_witness_utxo = None;
+    let (_, err, rc) = encode(&b64_encode(&psbt.serialize()), &[]);
+    assert_eq!(rc, Some(OK), "{err}");
+    assert!(err.contains("TXID-BOUND"), "{err}");
+    assert!(err.contains("PSBT-CLAIMED — unverified"), "{err}");
+    assert!(
+        err.lines()
+            .any(|l| l
+                == "FEE       0.00100000 BTC   (CLAIMED — at least one input value unverified)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_witness_script_match_is_a_claim_and_a_full_parent_takes_precedence() {
+    let mut psbt =
+        bitcoin::Psbt::deserialize(&b64_decode(&s(&base(), "finalized_psbt_b64"))).unwrap();
+    let script = psbt.unsigned_tx.output[0].script_pubkey.clone();
+    let vout = psbt.unsigned_tx.input[0].previous_output.vout as usize;
+    let input = &mut psbt.inputs[0];
+    assert_ne!(
+        input.non_witness_utxo.as_ref().unwrap().output[vout].script_pubkey,
+        script
+    );
+    input.witness_utxo.as_mut().unwrap().script_pubkey = script;
+    let (bound, err, rc) = encode(&b64_encode(&psbt.serialize()), &[]);
+    assert_eq!(rc, Some(OK), "{err}");
+    assert!(!err.contains("output 0 matches input 0"), "{err}");
+    psbt.inputs[0].non_witness_utxo = None;
+    let (claimed, err, rc) = encode(&b64_encode(&psbt.serialize()), &[]);
+    assert_eq!(rc, Some(OK), "{err}");
+    assert_eq!(
+        claimed, bound,
+        "changing metadata must not change the plate"
+    );
+    assert!(
+        err.contains("WARNING: output 0 matches input 0's script as claimed by the PSBT."),
+        "{err}"
     );
 }
 
@@ -891,6 +957,31 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
         .success();
 }
 
+/// §8.9 covers the comparison channel too. Its format diagnostic must
+/// never show even the first eight characters of the supplied share.
+#[test]
+fn verify_transaction_refuses_ms1_before_sniffing_it() {
+    let cards = tmp(EVEN_MT1);
+    let tx = tmp(MS1);
+    for stdin in [false, true] {
+        let mut cmd = mt();
+        cmd.args(["verify", "--in"])
+            .arg(cards.path())
+            .arg("--transaction");
+        if stdin {
+            cmd.arg("-").write_stdin(MS1);
+        } else {
+            cmd.arg(tx.path());
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(INVALID));
+        assert!(err.contains("mt verify: REFUSED — §8.9,"));
+        assert!(!err.to_ascii_lowercase().contains(&MS1[..8]));
+        assert!(out.stdout.is_empty());
+    }
+}
+
 /// The T2 scan must not refuse a BINARY PSBT whose bytes happen to hold
 /// `\nms1…`: binary is recognised before any whitespace handling (§8.2e), and
 /// no "line" of it is text. Whatever `encode` says about these bytes, it is not
@@ -913,6 +1004,8 @@ fn bh1125_t2_a_binary_psbt_is_not_scanned_for_ms1() {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!err.to_ascii_lowercase().contains(&MS1[..8]));
+    assert!(out.stdout.is_empty());
     assert!(
         !err.contains("§8.9"),
         "a binary PSBT was read as text:\n{err}"

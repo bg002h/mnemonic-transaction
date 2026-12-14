@@ -350,8 +350,21 @@ fn stdio_r27_dash_dash_refused_before_hint() {
 #[cfg(target_os = "linux")]
 #[test]
 fn stdio_r28_encode_welcome_kept() {
-    let r = row("R28");
-    assert_eq!(r.out, "1\n", "{}", r.err);
+    // Count each line independently. R28's combined grep also counts a
+    // generic J3 hint in place of the required encode welcome.
+    let cmd = cmd_of("R28");
+    let (pty, _) = cmd.rsplit_once(" | grep ").unwrap();
+    let r = run_cmd(pty);
+    assert_eq!(
+        r.out
+            .lines()
+            .filter(|l| l.starts_with("mt encode: reading a transaction from stdin."))
+            .count(),
+        1,
+        "{}",
+        r.err
+    );
+    assert!(!r.out.contains("end with Ctrl-D. (Or"));
 }
 
 #[cfg(target_os = "linux")]
@@ -380,6 +393,19 @@ fn stdio_r31_out_dash_world_readable_refused() {
     let r = row("R31");
     assert_eq!(r.code, Some(REFUSED), "{}", r.err);
     assert_eq!(r.out, "1\n");
+}
+
+#[test]
+fn repair_out_dash_world_readable_refused() {
+    // Use R33's public strings with R31's redirect instead of the pipe.
+    let cmd = cmd_of("R33");
+    let (setup, _) = cmd.split_once("set -o pipefail;").unwrap();
+    let r = run_cmd(&format!(
+        "{setup} umask 022; mt repair --out - < v0.txt > f; e=$?; test ! -s f && test ! -e ./- || exit 99; exit $e"
+    ));
+    assert_eq!(r.code, Some(REFUSED), "{}", r.err);
+    assert!(r.err.contains("mt repair: REFUSED — §8.2h"));
+    assert!(r.out.is_empty());
 }
 
 #[test]

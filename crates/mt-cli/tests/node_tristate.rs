@@ -198,6 +198,13 @@ fn bh1119_mt_c1_failed_gettxout_encode_warns_and_proceeds() {
         !e.contains("no bitcoind reachable"),
         "a node WAS reachable:\n{e}"
     );
+    // MT-11 (W2 hint): the node remedy no longer says "still starting up".
+    let flat = e.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("Check the node and its replies, then run mt again;"),
+        "{e}"
+    );
+    assert!(!flat.contains("still starting up"), "{e}");
 }
 
 /// C1: a `gettxout` reply that exits 0 but carries no readable `value` is no
@@ -640,6 +647,29 @@ fn bh1119_mt_c1_txindex_state_read_before_own_question_encode() {
     let s = index_syncs_after_own_question();
     let (rc, o, e) = run("encode", &s, &[]);
     assert_index_not_synced_encode(rc, &o, &e, "index synced after the own question");
+    assert!(e.contains(STATUS_INDEX_NOT_SYNCED), "{e}");
+    assert!(!e.contains("STATUS    DEAD"), "{e}");
+}
+
+#[test]
+fn encode_missing_parent_without_index_warns_before_cutting() {
+    let s = stub("  getindexinfo) echo '{}' ;;\n  gettxout) exit 0 ;;");
+    let (rc, o, e) = run("encode", &s, &[]);
+    assert_eq!(rc, Some(0), "{e}");
+    assert!(!o.is_empty());
+    // N9 headline, then Astra's body.
+    assert!(
+        e.contains("input status UNKNOWN: without a synced transaction index the node could not find an input's parent."),
+        "{e}"
+    );
+    assert!(e.contains("Do not build a replacement"), "{e}");
+    // N11, node answered: the PSBT remedy replaces the node remedy.
+    assert!(
+        e.contains("or encode the signed PSBT instead if it carries them. (§8.2e)"),
+        "{e}"
+    );
+    assert!(!e.contains("verify each input against its parent"), "{e}");
+    assert!(!e.contains("re-run with a node reachable"), "{e}");
 }
 
 /// N6 order 5 before 6 (review r1 M-1): an unanswered input outranks the
@@ -729,4 +759,20 @@ fn bh1119_mt_median_time_exponent_reply_is_not_1970() {
 fn bh1119_mt_median_time_integer_reply_is_read() {
     let row = locktime_row_with(r#"{"chain": "regtest", "mediantime": 1700000000}"#, 0);
     assert!(row.contains("current MTP 2023-11-14T22:13Z"), "{row}");
+}
+
+#[test]
+fn own_confirmation_after_the_initial_read_prevents_a_false_dead_verdict() {
+    let (own, _) = fixture_txids(&base());
+    for verb in ["encode", "inspect"] {
+        let s = stub(&format!(
+            "  gettxout) exit 0 ;;\n  getrawtransaction)\n    case \"$arg1\" in\n      {}*) if [ ! -e \"$0.asked\" ]; then : > \"$0.asked\";exit 5;fi ;;\n    esac\n    echo '{CONFIRMED}' ;;",
+            &own[..16]
+        ));
+        let (rc, o, e) = run(verb, &s, &[]);
+        assert_eq!(rc, Some(0), "{e}");
+        let display = if verb == "encode" { e } else { o };
+        assert!(display.contains("SPENT — ALREADY CONFIRMED"), "{display}");
+        assert!(!display.contains("STATUS    DEAD"), "{display}");
+    }
 }
