@@ -50,11 +50,22 @@ fn run_cmd(cmd: &str) -> Run {
         .unwrap()
         .to_path_buf();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let o = Command::new("bash")
+    let mut bash = Command::new("bash");
+    // An exported bash function (BASH_FUNC_mt%%) would shadow the build too.
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("BASH_FUNC_") {
+            bash.env_remove(k);
+        }
+    }
+    let o = bash
         .arg("-c")
         .arg(cmd)
         .current_dir(dir.path())
         .env("PATH", path)
+        // util-linux script runs the inner command with $SHELL. A user's
+        // login shell can reset PATH and select an installed mt instead.
+        .env("SHELL", "/bin/bash")
+        .env_remove("BASH_ENV")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::null())
