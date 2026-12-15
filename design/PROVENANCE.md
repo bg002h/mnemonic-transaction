@@ -4,15 +4,12 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `d7c7aea6` (engrave-first; Brian 12-01 ruling; engrave#81 records `mt gui-schema`).
-It has since drifted: this copy carries the stdio-contract spec deltas made here, and
-differs from the pin (check: in a mnemonic-engrave clone, `git show d7c7aea6:design/SPEC_mt_v0_1.md | diff - <this repo>/design/SPEC_mt_v0_1.md`);
-it is not in sync until the owner re-syncs it.
+master `a181fc6bc78e805686d499005f535e96e6e7ba93` (engrave#110, the Daybreak mt deltas; engrave-first).
 The vector files are identical to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `d7c7aea67515609132477434c225e829c3e56210` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `a181fc6bc78e805686d499005f535e96e6e7ba93` |
 | `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 | `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 

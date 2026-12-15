@@ -877,3 +877,15 @@ spec  = "§8.2i"
 test  = "stdio_q59_repair_in_dash_out_equals_stdin_still_refused"
 check = "src/validate.rs::same_file_guard"
 class = "REFUSED"
+
+[[refusal]]
+spec  = "§8.2h"
+test  = "repair_out_dash_world_readable_refused"
+check = "src/validate.rs::world_readable_stdout_guard"
+class = "REFUSED"
+
+[[refusal]]
+spec  = "§8.9"
+test  = "verify_transaction_refuses_ms1_before_sniffing_it"
+check = "src/validate.rs::secret_guard"
+class = "INVALID"

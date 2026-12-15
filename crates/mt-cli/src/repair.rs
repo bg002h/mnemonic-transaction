@@ -269,8 +269,7 @@ fn repair(
     in_with_dash_guard(req.input.is_some(), req.stdin_dash, VERB)?;
     // §6j J1 / FIX_in_dash_stdin D1: `--in -` is the `-` form from here on.
     let mut input = req.input.clone();
-    let mut stdin_dash = req.stdin_dash;
-    crate::cli::in_dash_to_stdin(&mut input, &mut stdin_dash);
+    let stdin_dash = crate::cli::in_dash_to_stdin(&mut input) || req.stdin_dash;
     // §8.2i: writing over the typed strings would destroy the record of the
     // damaged plates, which is the evidence if a correction was wrong.
     validate::same_file_guard(
@@ -303,10 +302,9 @@ fn repair(
     )?;
     let text = crate::cli::input_text(bytes, VERB)?;
     let read = read_strings::read(&text, VERB)?;
-    let strings = read.strings.clone();
     let set =
-        pipeline::decode_partial(&strings).map_err(|e| explain_failure(&strings, VERB, &e))?;
-    partial_unreadable_guard(&set, &strings, VERB)?;
+        pipeline::decode_partial(&read.strings).map_err(|e| explain_failure(&read, VERB, &e))?;
+    partial_unreadable_guard(&set, &read, VERB)?;
     padding_guard(&set.chunks, VERB)?;
     if let Some(bytes) = set.bytes() {
         content_id_guard(&bytes, &set.chunks, VERB)?;
@@ -382,7 +380,7 @@ fn repair(
 /// missing chunks, so nothing is printed: 2, in `explain_failure`'s words.
 fn partial_unreadable_guard(
     set: &mt_codec::string_layer::pipeline::PartialSet,
-    strings: &[String],
+    read: &read_strings::ReadStrings,
     verb: &str,
 ) -> Result<(), Refusal> {
     if set.is_complete() || set.unreadable.is_empty() {
@@ -390,7 +388,7 @@ fn partial_unreadable_guard(
     }
     let missing = set.missing().first().map_or(1, |i| i + 1);
     Err(explain_failure(
-        strings,
+        read,
         verb,
         &mt_codec::Error::MissingChunk {
             missing,

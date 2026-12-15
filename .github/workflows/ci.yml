@@ -105,3 +105,25 @@ jobs:
       - name: journeys (encode, recover, miscut)
         if: steps.docs.outputs.docs_only != 'true'
         run: ./scripts/journeys.sh
+
+  # N1-b (Daybreak MT-01): the stream-alias `--out` guard compares descriptors,
+  # and a path stat of /dev/stdout is known to miss the redirected file on
+  # macOS, which no Linux row can show. This is the only macOS run in mt CI.
+  # Run on a ci/** push or a dispatch: this workflow has no pull_request event.
+  test-macos-stream-alias:
+    name: test (macos, stream alias)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: install toolchain
+        run: rustup show   # honours rust-toolchain.toml
+      - name: Install cargo-nextest (pinned, checksum-verified)
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2.87.20
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - name: stream-alias rows
+        run: cargo nextest run --locked -p mt-cli --test bh1119_mt_output_writes -E 'test(stream_alias)'

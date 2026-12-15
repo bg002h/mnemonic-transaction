@@ -250,6 +250,12 @@ mod tests {
     }
 
     #[test]
+    fn bare_double_dash_ends_option_parsing_for_ordinals() {
+        let words = ["--in", "-", "-", "--", "--in", "-"].map(String::from);
+        assert_eq!(positional_dash_ordinals(&words, &["--in".into()]), [1, 3]);
+    }
+
+    #[test]
     fn stdin_ordinals() {
         let want = [
             (1, "first"),
