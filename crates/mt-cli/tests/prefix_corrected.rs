@@ -833,7 +833,10 @@ fn elided_plate_at_the_limit_with_no_prefix_repair_still_says_recut() {
     let o = run("decode", &[], &join(&lines));
     let err = s(&o.stderr);
     assert_eq!(o.status.code(), Some(REPAIRED), "{err}");
-    assert!(err.contains("Chunk 2 is at its correction limit. One more damaged symbol in"), "{err}");
+    assert!(
+        err.contains("Chunk 2 is at its correction limit. One more damaged symbol in"),
+        "{err}"
+    );
     assert!(err.contains("Re-cut it."), "{err}");
     assert!(!err.contains("restored prefix"), "{err}");
 }

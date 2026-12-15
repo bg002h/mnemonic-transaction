@@ -167,7 +167,10 @@ fn bch_encoder_reports_the_first_bad_symbol() {
         symbols[n - 1] = 33;
         assert_eq!(
             encode_5bit_to_string(&symbols),
-            Err(Error::InvalidSymbol { position: 0, value: 40 })
+            Err(Error::InvalidSymbol {
+                position: 0,
+                value: 40
+            })
         );
     }
 }

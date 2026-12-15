@@ -2887,8 +2887,17 @@ fn the_low_fee_warning_prints_fee_then_size_and_stops_at_ten() {
     let out_total: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
     let vb = tx.weight().to_vbytes_ceil();
     for (fee, want) in [
-        (5 * vb, Some(format!("WARNING: fee rate is 5.0 sat/vB ({} sat over {vb} vB).", 5 * vb))),
-        (10 * vb - 1, Some(format!("({} sat over {vb} vB).", 10 * vb - 1))),
+        (
+            5 * vb,
+            Some(format!(
+                "WARNING: fee rate is 5.0 sat/vB ({} sat over {vb} vB).",
+                5 * vb
+            )),
+        ),
+        (
+            10 * vb - 1,
+            Some(format!("({} sat over {vb} vB).", 10 * vb - 1)),
+        ),
         (10 * vb, None),
     ] {
         let claimed = out_total + fee;

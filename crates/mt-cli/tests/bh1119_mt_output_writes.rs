@@ -895,7 +895,14 @@ fn stream_alias_input_to_a_distinct_output_still_writes() {
         .arg("-c")
         .arg(r#"exec 9<tx.hex; exec "$0" "$@""#)
         .arg(bin())
-        .args(["encode", "--offline", "--in", "/dev/fd/9", "--out", "/dev/stdout"])
+        .args([
+            "encode",
+            "--offline",
+            "--in",
+            "/dev/fd/9",
+            "--out",
+            "/dev/stdout",
+        ])
         .stdout(append_to(&dest)));
     assert!(o.status.success(), "{}", err(&o));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), even_strings());

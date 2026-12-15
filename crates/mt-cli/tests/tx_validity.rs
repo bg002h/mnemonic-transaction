@@ -763,6 +763,10 @@ fn dust_warning_names_the_dust_output_its_value_and_the_threshold() {
         r.err
     );
     let flat = r.err.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(flat.contains(&format!("Below {threshold} sat, Bitcoin Core's")), "{}", r.err);
+    assert!(
+        flat.contains(&format!("Below {threshold} sat, Bitcoin Core's")),
+        "{}",
+        r.err
+    );
     assert!(!r.err.contains("possible dust at output 0"), "{}", r.err);
 }
