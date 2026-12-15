@@ -822,3 +822,32 @@ fn prefix_evidence_survives_a_recovered_duplicate_tie() {
         "{err}"
     );
 }
+
+/// N20 (plant n20-noprefixcheck): an ELIDED plate at its correction limit whose
+/// repairs are all in its own symbols still says "Re-cut it"; the restored-prefix
+/// paragraph is only for an inherited prefix symbol.
+#[test]
+fn elided_plate_at_the_limit_with_no_prefix_repair_still_says_recut() {
+    let mut lines = even_elided();
+    lines[1] = damage(&lines[1], &[5, 10, 15, 20]);
+    let o = run("decode", &[], &join(&lines));
+    let err = s(&o.stderr);
+    assert_eq!(o.status.code(), Some(REPAIRED), "{err}");
+    assert!(err.contains("Chunk 2 is at its correction limit. One more damaged symbol in"), "{err}");
+    assert!(err.contains("Re-cut it."), "{err}");
+    assert!(!err.contains("restored prefix"), "{err}");
+}
+
+/// N20 (plant n20-noelidedcheck): a FULL plate at its limit with one repair
+/// inside the prefix is not "a restored prefix": that wording is for an elided plate.
+#[test]
+fn full_plate_at_the_limit_with_a_prefix_repair_still_says_recut() {
+    let mut lines = even();
+    // offsets 5 and 10 of the string are data positions 2 and 7 (inside the 8-symbol prefix)
+    lines[1] = damage(&lines[1], &[5, 10, 15, 20]);
+    let o = run("decode", &[], &join(&lines));
+    let err = s(&o.stderr);
+    assert_eq!(o.status.code(), Some(REPAIRED), "{err}");
+    assert!(err.contains("Re-cut it."), "{err}");
+    assert!(!err.contains("restored prefix"), "{err}");
+}

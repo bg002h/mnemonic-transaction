@@ -879,3 +879,24 @@ fn closed_stdout_with_out_file_succeeds_and_nothing_goes_astray() {
     assert!(!e.contains(WRITE_LINE_PREFIX), "stderr:\n{e}");
     assert_eq!(std::fs::read_to_string(&out).unwrap(), even_strings());
 }
+
+/// MT-01 (plant mt01-aliasin): an INPUT given as a stream alias is resolved to
+/// its own descriptor. fd 9 is the input file; stdout is a different file, so
+/// nothing is the same file and the write must proceed.
+#[test]
+fn stream_alias_input_to_a_distinct_output_still_writes() {
+    let (d, _tx) = even_hex_file();
+    let dest = d.path().join("out.txt");
+    std::fs::write(&dest, "").unwrap();
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let o = run(Command::new("/bin/sh")
+        .current_dir(d.path())
+        .env("PATH", NO_NODE_PATH)
+        .arg("-c")
+        .arg(r#"exec 9<tx.hex; exec "$0" "$@""#)
+        .arg(bin())
+        .args(["encode", "--offline", "--in", "/dev/fd/9", "--out", "/dev/stdout"])
+        .stdout(append_to(&dest)));
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), even_strings());
+}

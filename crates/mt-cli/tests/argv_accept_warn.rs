@@ -948,3 +948,17 @@ fn decode_in_dash_reads_stdin_alongside_argv_material() {
     assert_eq!(lines(&r.out), 1);
     assert_no_echo(&fx.s[0], &r.err, "decode --in -");
 }
+
+/// MT-03 (plant mt03-emptysurface): the purge recipe on the ArgumentConflict path
+/// matches the verb that was typed, not bare `mt`.
+#[test]
+fn conflict_purge_recipe_matches_the_typed_verb() {
+    let fx = Fx::new();
+    // A dotted value is dense but not a recognised carrier, so only the
+    // ArgumentConflict path can warn about it (an `mt1` value is caught earlier).
+    let dotted = grouped(&fx.s[0], 4, ".");
+    let r = fx.run(&["decode", "--in", "first.txt", "--in", dotted.as_str()]);
+    assert_eq!(r.rc, USAGE);
+    assert_eq!(r.err.matches(PURGE).count(), 1, "{}", r.err);
+    assert!(r.err.contains(r"sed -i '/\bmt decode\b/d'"), "{}", r.err);
+}

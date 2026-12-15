@@ -780,3 +780,58 @@ fn own_confirmation_after_the_initial_read_prevents_a_false_dead_verdict() {
         assert!(!display.contains("STATUS    DEAD"), "{display}");
     }
 }
+
+/// N9 negative (plant n9-ignoreindex: `unknown_parent |= NotFound` without `&& !txindex`):
+/// a SYNCED index that cannot find the parent means PENDING, and the UNKNOWN
+/// warning ("without a synced transaction index") would be a false statement.
+#[test]
+fn encode_missing_parent_with_a_synced_index_does_not_warn_unknown() {
+    let s = stub("  gettxout) exit 0 ;;");
+    let (rc, o, e) = run("encode", &s, &[]);
+    assert_eq!(rc, Some(0), "{e}");
+    assert!(!o.is_empty());
+    assert!(!e.contains("input status UNKNOWN"), "{e}");
+    assert!(!e.contains("Do not build a replacement"), "{e}");
+}
+
+/// MT-08 (plants mt08-nocache-txout, mt08-nocache-confirmed): encode's printed
+/// report must carry the readings its decision used. gettxout answers null the
+/// first time and a value afterwards; the own transaction is "not found" the
+/// first time and confirmed afterwards.
+#[test]
+fn encode_report_carries_the_readings_its_decision_used() {
+    let (own, _) = fixture_txids(&base());
+    let s = stub(&format!(
+        "  gettxout)\n    if [ -e \"$0.g-$arg1\" ]; then echo '{{\"value\": 3.00000000, \"scriptPubKey\": {{}}}}'; else : > \"$0.g-$arg1\"; exit 0; fi ;;\n  getrawtransaction)\n    case \"$arg1\" in\n      {}*) if [ -e \"$0.own\" ]; then echo '{CONFIRMED}'; exit 0; else : > \"$0.own\"; exit 5; fi ;;\n    esac\n    exit 5 ;;",
+        &own[..16]
+    ));
+    let (rc, o, e) = run("encode", &s, &[]);
+    assert_eq!(rc, Some(0), "{e}");
+    assert!(!o.is_empty());
+    assert!(e.contains("STATUS    PENDING"), "{e}");
+    assert!(!e.contains("ALREADY CONFIRMED"), "{e}");
+    assert!(!e.contains("from node"), "{e}");
+}
+
+/// MT-10 (plants mt10-enc-unanswered, mt10-rep-unanswered): the recheck of the
+/// own transaction itself fails. The node gave no answer, so the verdict is
+/// "unanswered", never DEAD, never a spent-input refusal.
+#[test]
+fn an_unanswered_own_recheck_is_not_dead() {
+    let (own, _) = fixture_txids(&base());
+    for verb in ["encode", "inspect"] {
+        let s = stub(&format!(
+            "  gettxout) exit 0 ;;\n  getrawtransaction)\n    case \"$arg1\" in\n      {}*) if [ ! -e \"$0.asked\" ]; then : > \"$0.asked\"; exit 5; fi; exit 1 ;;\n    esac\n    echo '{CONFIRMED}' ;;",
+            &own[..16]
+        ));
+        let (rc, o, e) = run(verb, &s, &[]);
+        assert_eq!(rc, Some(IO), "{verb}: {e}");
+        assert!(!e.contains("REFUSED"), "{verb}: {e}");
+        if verb == "encode" {
+            assert!(!o.trim().is_empty(), "no strings produced");
+            assert!(e.contains(ENCODE_UNANSWERED_HEADLINE), "{e}");
+        } else {
+            assert_unanswered_inspect(&o, "an unanswered own recheck");
+        }
+    }
+}

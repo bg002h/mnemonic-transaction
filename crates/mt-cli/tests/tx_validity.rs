@@ -736,3 +736,33 @@ fn raw_transaction_without_a_node_keeps_the_node_reachable_remedy() {
         r.err
     );
 }
+
+/// N13-dust (plants n13-dust-nzero, n13-dust-swapnums): the dust output is the
+/// SECOND one; the headline carries its value, the body the threshold.
+#[test]
+fn dust_warning_names_the_dust_output_its_value_and_the_threshold() {
+    let mut idx = 0;
+    let mut threshold = 0;
+    let raw = mutated_raw_hex(|tx| {
+        let script = tx.output[0].script_pubkey.clone();
+        threshold = script.minimal_non_dust().to_sat();
+        idx = tx.output.len();
+        tx.output.push(bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(threshold - 1),
+            script_pubkey: script,
+        });
+    });
+    let r = encode_offline(&raw, &[]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    assert!(
+        r.err.contains(&format!(
+            "WARNING: possible dust at output {idx} ({} sat).",
+            threshold - 1
+        )),
+        "{}",
+        r.err
+    );
+    let flat = r.err.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains(&format!("Below {threshold} sat, Bitcoin Core's")), "{}", r.err);
+    assert!(!r.err.contains("possible dust at output 0"), "{}", r.err);
+}

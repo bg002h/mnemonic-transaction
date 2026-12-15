@@ -2845,3 +2845,66 @@ fn clap_text_keeps_what_mt_defines_and_names_nothing_typed() {
     assert_eq!(code, Some(USAGE), "{err}");
     assert!(err.starts_with("error: argument 5 (6 characters)"), "{err}");
 }
+
+/// MT-12 (plants mt12-outputzero, mt12-claimedoverrides): the warning names the
+/// OUTPUT that matches and the input with the BOUND record, even when a later
+/// input claims the same script.
+#[test]
+fn a_source_script_match_names_the_matching_output_and_prefers_the_bound_input() {
+    let mut psbt =
+        bitcoin::Psbt::deserialize(&b64_decode(&s(&base(), "finalized_psbt_b64"))).unwrap();
+    let vout = psbt.unsigned_tx.input[0].previous_output.vout as usize;
+    let script = psbt.inputs[0].non_witness_utxo.as_ref().unwrap().output[vout]
+        .script_pubkey
+        .clone();
+    // Input 1 only claims the same script.
+    psbt.inputs[1].non_witness_utxo = None;
+    psbt.inputs[1].witness_utxo.as_mut().unwrap().script_pubkey = script.clone();
+    // The SECOND output pays that script; output 0 keeps its own.
+    // Move 5,000 sat from output 0 to the new output so the totals still balance.
+    let mut second = psbt.unsigned_tx.output[0].clone();
+    psbt.unsigned_tx.output[0].value -= bitcoin::Amount::from_sat(5_000);
+    second.script_pubkey = script;
+    second.value = bitcoin::Amount::from_sat(5_000);
+    psbt.unsigned_tx.output.push(second);
+    psbt.outputs.push(Default::default());
+    let (_, err, rc) = encode(&b64_encode(&psbt.serialize()), &[]);
+    assert_eq!(rc, Some(OK), "{err}");
+    assert!(
+        err.contains("WARNING: output 1 matches input 0's script in its previous transaction."),
+        "{err}"
+    );
+    assert!(!err.contains("output 0 matches"), "{err}");
+}
+
+/// N13-lowfee (plants n13-low-gt, n13-low-swapfeevb, n13-low-rate0): the fee and
+/// the size are different numbers, the rate prints one decimal, and exactly
+/// 10 sat/vB is not low.
+#[test]
+fn the_low_fee_warning_prints_fee_then_size_and_stops_at_ten() {
+    let v = base();
+    let tx: bitcoin::Transaction = deserialize(&hex_to_bytes(&s(&v, "raw_hex"))).unwrap();
+    let out_total: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+    let vb = tx.weight().to_vbytes_ceil();
+    for (fee, want) in [
+        (5 * vb, Some(format!("WARNING: fee rate is 5.0 sat/vB ({} sat over {vb} vB).", 5 * vb))),
+        (10 * vb - 1, Some(format!("({} sat over {vb} vB).", 10 * vb - 1))),
+        (10 * vb, None),
+    ] {
+        let claimed = out_total + fee;
+        let (_, err, rc) = encode(
+            &s(&v, "raw_hex"),
+            &[
+                "--input-value",
+                &format!("0:{}", sats_to_btc(claimed / 2)),
+                "--input-value",
+                &format!("1:{}", sats_to_btc(claimed - claimed / 2)),
+            ],
+        );
+        assert_eq!(rc, Some(OK), "{err}");
+        match want {
+            Some(w) => assert!(err.contains(&w), "fee {fee}: {err}"),
+            None => assert!(!err.contains("WARNING: fee rate is"), "fee {fee}: {err}"),
+        }
+    }
+}

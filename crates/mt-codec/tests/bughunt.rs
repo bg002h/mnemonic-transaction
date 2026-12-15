@@ -157,3 +157,17 @@ fn bch_encoder_checks_every_five_bit_symbol() {
         }
     }
 }
+
+/// MT-18 (plant cdc-symbol-last): the FIRST out-of-range symbol is reported.
+#[test]
+fn bch_encoder_reports_the_first_bad_symbol() {
+    for n in [20, 90] {
+        let mut symbols = vec![31u8; n];
+        symbols[0] = 40;
+        symbols[n - 1] = 33;
+        assert_eq!(
+            encode_5bit_to_string(&symbols),
+            Err(Error::InvalidSymbol { position: 0, value: 40 })
+        );
+    }
+}
