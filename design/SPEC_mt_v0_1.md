@@ -382,6 +382,13 @@ overturned an earlier assumption and are marked.
          Chunk 7 is at its correction limit. One more damaged symbol in
          that string and this transaction is unrecoverable. Re-cut it.
 
+         For an elided chunk whose count includes a restored prefix symbol,
+         `mt` prints instead:
+
+           Chunk 7 is at its correction limit. Its repair count includes a
+           restored prefix: check the full plate's prefix and this plate
+           separately.
+
    **`verify` LOCALISES every correction, and stops there.** Operator ruling
    2026-08-23, from walking Journey C: *"verify highlights the location of the
    errors and it is on the user to not be an idiot and check typing and
@@ -710,7 +717,7 @@ overturned an earlier assumption and are marked.
    > verdict, its duplicate and unreadable notices, and its margin report.
    | `TX` | **always** | the **txid** — double-SHA-256 of the decoded transaction **with marker, flag and witnesses stripped**. Needs no node and no network. **Not** a hash of the engraved bytes; see the note below |
    | `OUT` | **always** | the transaction itself |
-   | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when any input's value is neither chain-fetched nor txid-bound |
+   | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when no input's value is chain-fetched or txid-bound, `(CLAIMED — at least one input value unverified)` when some are and some are not |
    | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` line per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
    | `INPUTS` | **always**; the value and provenance columns need a node | outpoints from the transaction, values from `gettxout` |
    | `STATUS` | **always** — `UNKNOWN` with no node | the liveness table above: `SPENT — ALREADY CONFIRMED` first, then LIVE / DEAD / PENDING / UNKNOWN |
@@ -2459,20 +2466,55 @@ exactly as permanent, as a machine-engraved one.
      artifact meant to be broadcast in 2040, the same mistake as engraving a
      dollar figure (§9). `mt` reports the rate and warns:
 
-           WARNING: fee rate is 3.2 sat/vB.
+           WARNING: fee rate is 3.2 sat/vB (448 sat over 140 vB).
 
            This transaction may be engraved and then sit for years. A fee has
            to be high enough to motivate a miner AT THE TIME IT IS BROADCAST,
-           and nobody knows what that will be. If it turns out too low, the
-           holder may need CPFP -- spending one of this transaction's outputs
-           with a high-fee child, which needs no key from the signer -- or
-           out-of-band submission directly to a miner, which bypasses relay
-           policy entirely.
+           and nobody knows what that will be. The rate uses the input values
+           in the report; check any marked CLAIMED. If this transaction has
+           not been broadcast, the signers can rebuild it at a higher fee and
+           re-sign it before you engrave it. If the fee turns out too low
+           later, the holder may need CPFP -- spending one of this
+           transaction's outputs with a high-fee child, which needs a key for
+           that output but none from the original signers; the fee and size
+           above give the combined rate -- or out-of-band submission directly
+           to a miner, which bypasses relay policy entirely. Neither is
+           guaranteed.
 
      **The 10 sat/vB threshold is a heuristic and will age**, which is fine here
      for a reason worth stating: it is consumed **at encode time, by a human who
      is present**, and is never engraved. A number that ages is only dangerous
      on steel;
+   - **A WARNING, never a refusal, for a possibly dust output.** `mt` checks
+     every output at encode time and warns when one may be below Bitcoin
+     Core's dust threshold:
+
+           WARNING: possible dust at output {n} ({v} sat).
+
+           Below {t} sat, Bitcoin Core's default relay policy (dust relay fee
+           3 sat/vB) treats this output as dust, and a node may refuse to relay
+           this transaction. Check the output with the signing wallet before
+           engraving. Relay policy can change.
+
+     Relay policy is not `mt`'s to enforce: whether the output is intended is
+     the signers' decision, so the transaction is still encoded;
+   - **A WARNING, never a refusal, when an output pays back to an input's
+     script.** At encode time `mt` compares each output's script with the
+     scripts of the inputs (taken from the full previous transaction where
+     the PSBT carries it, else from the PSBT's own claim) and warns on a
+     match. `{source}` is `in its previous transaction` or `as claimed by the
+     PSBT`:
+
+           WARNING: output {n} matches input {input}'s script {source}.
+
+           This may send {} sat back to the source. If the source wallet
+           becomes unavailable, that amount may be inaccessible. Check the
+           intended recipient and recovery path before engraving. Script
+           equality alone cannot identify a wallet or detect other change.
+
+     A matching script may be deliberate change, so `mt` never refuses it:
+     the output's intent is the signers' decision, and the transaction is
+     still encoded;
    - **no duplicate outpoints**, and **`vin` non-empty**;
    - **`vout` non-empty, every output at most 21,000,000 BTC, and the outputs' running total at most 21,000,000 BTC** (bughunt-1119 FIX-E, ruling T17), checked in Core's `CheckTransaction` order: `vin`, then `vout`, then each output's value and the running total in index order, then duplicate outpoints. The first hit is refused, naming the output or the range of outputs. Every output sum is a checked sum. `inspect` never refuses: it prints the same finding as the first warning.
 
