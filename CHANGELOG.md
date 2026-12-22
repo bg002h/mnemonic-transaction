@@ -12,7 +12,18 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
+## mt-codec [Unreleased]
+
+### Changed (public API)
+
+- **One version rule** (`SPEC_versioning_v0_1`): the version is judged after the checksum and before the header, for every string given, before the set is put together. `Error::UnknownVersion` reads `mt1 version <N> is not one this release reads (it reads 1)`.
+- New `pipeline::check_string` and `pipeline::CheckedString`: alphabet and checksum only, for a string of any version.
+
 ## mt-cli [Unreleased]
+
+### Changed
+
+- **A string of a version this release does not read is named** by every reading command, where it was reported as more than 4 characters of damage. `mt repair`, when it corrected such a string, prints the corrected strings and one line `mt repair: corrected, but ...`, exit 22.
 
 ### Fixed
 

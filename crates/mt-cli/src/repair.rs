@@ -302,6 +302,25 @@ fn repair(
     )?;
     let text = crate::cli::input_text(bytes, VERB)?;
     let read = read_strings::read(&text, VERB)?;
+    if let Some(corrected) = corrected_unread(&read, VERB)? {
+        let mut notices: Vec<u8> = Vec::new();
+        transliteration_notices(&read, &mut notices);
+        if !notices.is_empty() && !notices.ends_with(b"\n\n") {
+            notices.push(b'\n');
+        }
+        let _ = call.io.stderr.write_all(&notices);
+        let _ = writeln!(
+            call.io.stderr,
+            "{}: corrected, but {}",
+            req.self_name, corrected.refusal
+        );
+        // No header is read, so no string is known to be the set's first:
+        // every one is printed in full.
+        let elide = vec![false; corrected.strings.len()];
+        write_strings(req, call, destination, &corrected.strings, &elide);
+        call.noted |= Exit::REPAIRED | Exit::UNVERIFIED | Exit::INVALID;
+        return Ok(());
+    }
     let set =
         pipeline::decode_partial(&read.strings).map_err(|e| explain_failure(&read, VERB, &e))?;
     partial_unreadable_guard(&set, &read, VERB)?;
@@ -338,8 +357,20 @@ fn repair(
         .iter()
         .map(|c| req.elide_prefix && c.header.index > 0)
         .collect();
+    write_strings(req, call, destination, &canonical, &elide);
+    Ok(())
+}
+
+/// The strings `repair` prints, in `encode`'s layout, to stdout or `--out`.
+fn write_strings(
+    req: &RepairRequest,
+    call: &mut Call<'_, '_>,
+    destination: mnemonic_io_lib::Destination,
+    strings: &[String],
+    elide: &[bool],
+) {
     let mut body = String::new();
-    for line in render(&canonical, &elide, req.group_size, &req.separator) {
+    for line in render(strings, elide, req.group_size, &req.separator) {
         body.push_str(&line);
         body.push('\n');
     }
@@ -372,7 +403,54 @@ fn repair(
         }
         (mnemonic_io_lib::Destination::Terminal, _) => call.stdout_write(&body),
     }
-    Ok(())
+}
+
+/// What is left of a run that corrected a string of a version this release
+/// does not read (`SPEC_versioning_v0_1` R26, R29).
+struct CorrectedUnread {
+    /// Every string as its own checksum corrected it, in input order.
+    strings: Vec<String>,
+    /// The refusal of the first unread string.
+    refusal: mt_codec::Error,
+}
+
+/// `None` when every string's version is read, or when nothing was corrected:
+/// both take the ordinary path, which refuses an unread version plainly (R28).
+/// A string that its checksum cannot correct is refused as ever.
+fn corrected_unread(
+    read: &read_strings::ReadStrings,
+    verb: &str,
+) -> Result<Option<CorrectedUnread>, Refusal> {
+    let checked: Vec<_> = read
+        .strings
+        .iter()
+        .map(|s| pipeline::check_string(s))
+        .collect();
+    let Some(refusal) = checked
+        .iter()
+        .filter_map(|c| c.as_ref().ok())
+        .find_map(pipeline::CheckedString::unread_version)
+    else {
+        return Ok(None);
+    };
+    if checked.iter().flatten().all(|c| c.corrected == 0) {
+        return Ok(None);
+    }
+    let strings: Result<Vec<String>, _> = checked
+        .iter()
+        .map(|c| c.as_ref().map(pipeline::CheckedString::corrected_string))
+        .collect();
+    match strings {
+        Ok(strings) => Ok(Some(CorrectedUnread { strings, refusal })),
+        Err(_) => Err(explain_failure(
+            read,
+            verb,
+            &mt_codec::Error::MissingChunk {
+                missing: 1,
+                count: 0,
+            },
+        )),
+    }
 }
 
 /// R7 of decision 1f: a string `mt` could not read, where the strings that
