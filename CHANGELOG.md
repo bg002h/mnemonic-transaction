@@ -23,7 +23,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ### Changed
 
-- **A string of a version this release does not read is named** by every reading command, where it was reported as more than 4 characters of damage. `mt repair`, when it corrected such a string, prints the corrected strings and one line `mt repair: corrected, but ...`, exit 22.
+- **A string of a version this release does not read is named** by every reading command, where it was reported as more than 4 characters of damage. `mt repair`, when it corrected such a string, names each corrected string by its place in the input, prints the corrected strings and one line `mt repair: corrected, but ...`, exit 22. A complete set among the strings it does read is still checked, and refused with nothing printed when it does not fit.
 
 ### Fixed
 
