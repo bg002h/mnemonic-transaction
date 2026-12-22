@@ -70,8 +70,9 @@ pub enum Error {
         budget: usize,
     },
 
-    /// A wire `version` this build does not know.
-    #[error("unknown wire version {found}; this build understands {known}")]
+    /// A wire `version` this build does not read, on a string whose checksum
+    /// holds.
+    #[error("mt1 version {found} is not one this release reads (it reads {known})")]
     UnknownVersion {
         /// The version read from the header.
         found: u8,

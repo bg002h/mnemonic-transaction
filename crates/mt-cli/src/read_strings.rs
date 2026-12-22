@@ -130,10 +130,10 @@ pub fn read(raw: &str, verb: &str) -> Result<ReadStrings, Refusal> {
         if c.len() > 3 && (c.starts_with("mtl") || c.starts_with("mti")) {
             let mut fixed = c.clone();
             fixed.replace_range(2..3, "1");
-            if pipeline::decode_chunk(&fixed, None).is_ok()
+            if checksum_holds(&fixed)
                 || positional_autocorrect(&fixed)
                     .iter()
-                    .any(|x| pipeline::decode_chunk(x, None).is_ok())
+                    .any(|x| checksum_holds(x))
             {
                 *c = fixed;
             }
@@ -154,7 +154,7 @@ pub fn read(raw: &str, verb: &str) -> Result<ReadStrings, Refusal> {
         .into_iter()
         .enumerate()
         .map(|(line_n, s)| {
-            if pipeline::decode_chunk(&s, None).is_ok() {
+            if checksum_holds(&s) {
                 return s; // step 3: it parsed as written. STOP.
             }
             // **THE CANDIDATE THAT COSTS BCH THE LEAST, not the first that
@@ -166,9 +166,9 @@ pub fn read(raw: &str, verb: &str) -> Result<ReadStrings, Refusal> {
             //
             // Fewest corrections is the honest tie-break: a candidate needing
             // zero is the character that was actually engraved.
-            match best_autocorrect(&s).map(|(c, _)| c) {
+            match best_autocorrect(&s) {
                 Some(fixed) => {
-                    if pipeline::decode_chunk(&fixed, None).is_ok_and(|d| d.corrected > 0) {
+                    if pipeline::check_string(&fixed).is_ok_and(|d| d.corrected > 0) {
                         free = false;
                     }
                     for (i, (a, b)) in s.chars().zip(fixed.chars()).enumerate() {
@@ -232,13 +232,22 @@ fn retry_elided_with_peer_prefix(lines: &mut [String], elided: &[bool]) {
     }
 }
 
-/// The positional-autocorrect candidate of `s` that decodes with the FEWEST
-/// BCH corrections (first on ties), with its decoded chunk.
-fn best_autocorrect(s: &str) -> Option<(String, pipeline::DecodedChunk)> {
+/// Whether `s` reads, or is a string of an unread version whose checksum
+/// holds: either way it is the string that was engraved.
+pub(crate) fn checksum_holds(s: &str) -> bool {
+    matches!(
+        pipeline::decode_chunk(s, None),
+        Ok(_) | Err(mt_codec::Error::UnknownVersion { .. })
+    )
+}
+
+/// The positional-autocorrect candidate of `s` that reads with the FEWEST BCH
+/// corrections (first on ties).
+fn best_autocorrect(s: &str) -> Option<String> {
     positional_autocorrect(s)
         .into_iter()
-        .filter_map(|c| pipeline::decode_chunk(&c, None).ok().map(|d| (c, d)))
-        .min_by_key(|(_, d)| d.corrected)
+        .filter(|c| checksum_holds(c))
+        .min_by_key(|c| pipeline::check_string(c).map_or(usize::MAX, |d| d.corrected))
 }
 
 /// Resolve one line exactly as step 3 of `read` does: as written if it decodes,
@@ -246,7 +255,7 @@ fn best_autocorrect(s: &str) -> Option<(String, pipeline::DecodedChunk)> {
 fn resolve_line(s: &str) -> Option<pipeline::DecodedChunk> {
     pipeline::decode_chunk(s, None)
         .ok()
-        .or_else(|| best_autocorrect(s).map(|(_, d)| d))
+        .or_else(|| best_autocorrect(s).and_then(|c| pipeline::decode_chunk(&c, None).ok()))
 }
 
 /// §1.1e's **positional autocorrect** — a repair attempted on FAILURE, never a

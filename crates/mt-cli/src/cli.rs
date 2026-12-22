@@ -3174,6 +3174,11 @@ pub fn explain_failure(
     verb: &str,
     e: &mt_codec::Error,
 ) -> Refusal {
+    // An unread version is the codec's sentence, on the verdict line (never
+    // re-wrapped), with nothing after it.
+    if matches!(e, mt_codec::Error::UnknownVersion { .. }) {
+        return Refusal::new(Exit::INVALID, verb, "§1.1", e.to_string(), "");
+    }
     let strings = &read.strings;
     // Which strings could not be read at all. Recomputed here rather than
     // threaded through the codec's error type: this runs only on the failure
@@ -3182,7 +3187,7 @@ pub fn explain_failure(
     let unreadable: Vec<usize> = strings
         .iter()
         .enumerate()
-        .filter(|(_, s)| pipeline::decode_chunk(s, None).is_err())
+        .filter(|(_, s)| !read_strings::checksum_holds(s))
         .map(|(i, _)| i + 1)
         .collect();
     if let Some(r) = read_strings::length_report(read, &unreadable, verb) {
