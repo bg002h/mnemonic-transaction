@@ -136,10 +136,14 @@ fn lone_new_signature_without_a_control_block_is_refused_wanted() {
     }
 }
 
+/// `bughunt.rs` covers 132, 324 and 548 bytes on witness version 2.
 #[test]
 fn lone_new_signature_under_a_control_block_is_refused_wanted() {
-    for spk in spks() {
+    for (version, spk) in [1, 2, 3, 16].into_iter().zip(spks()) {
         for size in SIZES {
+            if version == 2 && [132, 324, 548].contains(&size) {
+                continue;
+            }
             for hashes in [0, 1, 2] {
                 assert_refused(
                     &spk,

@@ -194,6 +194,14 @@ EXEMPT = {
         "like CountMismatch -- there is no CLI guard fn for mutate-refusals.sh "
         "to neuter; the codec check is held by the codec rows r1-r8 of "
         "crates/mt-codec/tests/bh1119_mt_decode_strictness.rs",
+    "known_signature_in_a_one_leaf_bip360_spend_is_refused_as_unsigned_today":
+        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+    "known_signature_under_a_new_leaf_version_is_refused_as_unsigned_today":
+        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+    "lone_new_signature_under_a_control_block_is_refused_wanted":
+        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+    "lone_new_signature_without_a_control_block_is_refused_wanted":
+        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
 }
 
 problems = []
