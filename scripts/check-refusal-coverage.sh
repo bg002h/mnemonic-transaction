@@ -57,6 +57,8 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "reader_unknown_signature_size_is_refused_as_unsigned":
+        "pins refusals.toml entry refuses_a_satisfaction_carrying_no_signature (§8.6b) on unknown signature sizes; adds no guard",
     "in_dash_r8_empty_stdin_text":
         "pins an existing refusal reached through `--in -` or `--transaction -` (FIX_in_dash_stdin); adds no guard",
     "stdio_r15_in_file_and_dash_still_two_inputs":
