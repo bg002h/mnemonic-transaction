@@ -301,3 +301,36 @@ fn mt_repair_of_a_clean_unread_set_is_a_plain_refusal() {
     )
     .unwrap();
 }
+
+/// R29: a wrong correction can change a chunk's own header so that it no
+/// longer reads as a chunk, or leave a short set; beside an unread string the
+/// read strings end as they do alone.
+#[test]
+fn mt_repair_checks_a_read_set_as_it_does_alone() {
+    let good = row("mt1-ok-set").strings;
+    let unread = damage(&row("mt1-version-2-set").strings[0], &[40]);
+    let change = |s: &str, symbol: usize, bits: u8| {
+        let mut data: Vec<u8> = s[3..s.len() - 13]
+            .chars()
+            .map(|c| BECH32.find(c).unwrap() as u8)
+            .collect();
+        data[symbol] ^= bits;
+        mt_codec::string_layer::bch::encode_5bit_to_string(&data).unwrap()
+    };
+    // An index at or beyond the count: no chunk header reads.
+    let mut beyond = good.clone();
+    beyond[1] = damage(&change(&good[1], 7, 5), &[60]);
+    // A set short of one chunk whose last string has non-zero padding bits.
+    let mut short = good.clone();
+    let last = short.len() - 1;
+    short[last] = change(&good[last], good[last].len() - 3 - 13 - 1, 1);
+    short.remove(0);
+    for set in [beyond, short] {
+        let (code, out, alone) = mt("repair", &set);
+        assert_eq!((code, out.as_str()), (Some(INVALID), ""), "{alone}");
+        let mut batch = set.clone();
+        batch.push(unread.clone());
+        let (code, out, err) = mt("repair", &batch);
+        assert_eq!((code, out.as_str()), (Some(INVALID), ""), "{err}");
+    }
+}

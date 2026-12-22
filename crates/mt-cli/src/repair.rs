@@ -468,8 +468,9 @@ fn corrected_unread(
         for c in &mut set.chunks {
             c.input_position = places[c.input_position - 1];
         }
+        partial_unreadable_guard(&set, read, verb)?;
+        padding_guard(&set.chunks, verb)?;
         if let Some(bytes) = set.bytes() {
-            padding_guard(&set.chunks, verb)?;
             content_id_guard(&bytes, &set.chunks, verb)?;
         }
     }
