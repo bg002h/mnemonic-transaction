@@ -75,7 +75,7 @@ fn damage(s: &str, at: &[usize]) -> String {
 /// beginning and nothing after it (R22).
 fn refused(verb: &str, strings: &[String], sentence: &str) -> Result<(), String> {
     let (code, out, err) = mt(verb, strings);
-    if code == Some(i32::from(INVALID))
+    if code == Some(INVALID)
         && out.is_empty()
         && err
             .lines()
@@ -108,7 +108,7 @@ fn check(r: &Row) -> Result<(), String> {
             refused("decode", &r.strings, r.sentence)?;
             let (code, out, err) = mt("repair", &r.strings);
             let line = format!("mt repair: corrected, but {}", r.sentence);
-            if code != Some(i32::from(REPAIRED | UNVERIFIED | INVALID))
+            if code != Some(REPAIRED | UNVERIFIED | INVALID)
                 || out != format!("{}\n", r.corrected)
                 || err.lines().filter(|l| *l == line).count() != 1
             {
@@ -145,7 +145,7 @@ fn versioning_mt_true_damage_text_stays() {
         let damaged = damage(&first, &[20, 30, 40, 50, 60]);
         for verb in ["decode", "repair"] {
             let (code, out, err) = mt(verb, std::slice::from_ref(&damaged));
-            assert_eq!(code, Some(i32::from(INVALID)), "{id} {verb}: {err}");
+            assert_eq!(code, Some(INVALID), "{id} {verb}: {err}");
             assert!(out.is_empty(), "{id} {verb}");
             assert!(
                 err.contains(&format!("string 1 {DAMAGED}")),
@@ -161,11 +161,7 @@ fn versioning_repair_unread_set() {
     let mut damaged = r.strings.clone();
     damaged[0] = damage(&damaged[0], &[40]);
     let (code, out, err) = mt("repair", &damaged);
-    assert_eq!(
-        code,
-        Some(i32::from(REPAIRED | UNVERIFIED | INVALID)),
-        "{err}"
-    );
+    assert_eq!(code, Some(REPAIRED | UNVERIFIED | INVALID), "{err}");
     assert_eq!(out, r.strings.join("\n") + "\n");
     let t6: Vec<&str> = err
         .lines()
