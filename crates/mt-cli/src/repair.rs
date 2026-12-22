@@ -309,6 +309,15 @@ fn repair(
             notices.push(b'\n');
         }
         let _ = call.io.stderr.write_all(&notices);
+        // R26: the report. No header is read, so a string is named by its
+        // place in the input.
+        for (place, k) in &corrected.changed {
+            let plural = if *k == 1 { "" } else { "s" };
+            let _ = writeln!(
+                call.io.stderr,
+                "  String {place} of the input was corrected ({k} symbol{plural})."
+            );
+        }
         let _ = writeln!(
             call.io.stderr,
             "{}: corrected, but {}",
@@ -412,6 +421,8 @@ struct CorrectedUnread {
     strings: Vec<String>,
     /// The refusal of the first unread string.
     refusal: mt_codec::Error,
+    /// (place in the input from 1, symbols corrected) of every changed string.
+    changed: Vec<(usize, usize)>,
 }
 
 /// `None` when every string's version is read, or when nothing was corrected:
@@ -440,8 +451,46 @@ fn corrected_unread(
         .iter()
         .map(|c| c.as_ref().map(pipeline::CheckedString::corrected_string))
         .collect();
+    // R29: a complete set among the read strings is still put together, and
+    // refused as today when it does not fit.
+    let (places, read_only): (Vec<usize>, Vec<String>) = read
+        .strings
+        .iter()
+        .zip(&checked)
+        .enumerate()
+        .filter(|(_, (_, c))| c.as_ref().is_ok_and(|c| c.unread_version().is_none()))
+        .map(|(i, (s, _))| (i + 1, s.clone()))
+        .unzip();
+    if !read_only.is_empty() {
+        let mut set =
+            pipeline::decode_partial(&read_only).map_err(|e| explain_failure(read, verb, &e))?;
+        // A refusal names a string by its place in the whole input.
+        for c in &mut set.chunks {
+            c.input_position = places[c.input_position - 1];
+        }
+        if let Some(bytes) = set.bytes() {
+            padding_guard(&set.chunks, verb)?;
+            content_id_guard(&bytes, &set.chunks, verb)?;
+        }
+    }
     match strings {
-        Ok(strings) => Ok(Some(CorrectedUnread { strings, refusal })),
+        Ok(strings) => {
+            let changed = checked
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    c.as_ref()
+                        .ok()
+                        .filter(|c| c.corrected > 0)
+                        .map(|c| (i + 1, c.corrected))
+                })
+                .collect();
+            Ok(Some(CorrectedUnread {
+                strings,
+                refusal,
+                changed,
+            }))
+        }
         Err(_) => Err(explain_failure(
             read,
             verb,
