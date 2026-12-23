@@ -395,11 +395,15 @@ fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
     for (strings, code) in [
         (set.clone(), 0),
         (
-            with("mt1p9h8jqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyssuvddxveqz04vy"),
+            with(
+                "mt1p9h8jqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyssuvddxveqz04vy",
+            ),
             1,
         ),
         (
-            with("mt1p9h8jqq9qqyggpzqmhcwhuupdvnrc82rncvzzdlhpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxveqz04vy"),
+            with(
+                "mt1p9h8jqq9qqyggpzqmhcwhuupdvnrc82rncvzzdlhpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxveqz04vy",
+            ),
             17,
         ),
     ] {
@@ -414,7 +418,11 @@ fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
         let err = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(code), "{err}");
         assert_eq!(err.contains(same), code != 0, "{err}");
-        assert_eq!(err.contains("matches, on the full txid"), code == 0, "{err}");
+        assert_eq!(
+            err.contains("matches, on the full txid"),
+            code == 0,
+            "{err}"
+        );
     }
 }
 
