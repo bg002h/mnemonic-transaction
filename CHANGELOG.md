@@ -12,18 +12,39 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-codec [Unreleased]
+## mt-cli [0.5.0] — 2026-12-23
 
-### Changed (public API)
+Both crates are at 0.5.0 (`mt-cli-v0.5.0`); the tag is cut after this merges.
 
-- **One version rule** (`SPEC_versioning_v0_1`): the version is judged after the checksum and before the header, for every string given, before the set is put together. `Error::UnknownVersion` reads `mt1 version <N> is not one this release reads (it reads 1)`.
-- New `pipeline::check_string` and `pipeline::CheckedString`: alphabet and checksum only, for a string of any version.
+**`mt1` strings written by earlier releases are still read.** The `mt1` version
+is still 1, and a plate cut with an earlier release does not need to be cut
+again. What is new is the version rule: a string whose checksum holds and whose
+version is not 1, higher or lower, is refused as
+`mt1 version <N> is not one this release reads (it reads 1)`, exit 2.
 
-## mt-cli [Unreleased]
+### Added
+
+- **`mt encode` warns about more before you engrave**, and refuses none of
+  these: an output that Bitcoin Core's default relay policy treats as dust
+  (`possible dust at output N`); from a PSBT, an output that pays to the same
+  script as one of the inputs, so the money may go back where it came from; and
+  an input whose parent the node cannot find without a synced transaction index
+  (`input status UNKNOWN`).
 
 ### Changed
 
 - **A string of a version this release does not read is named** by every reading command, where it was reported as more than 4 characters of damage. `mt repair`, when it corrected such a string, names each corrected string by its place in the input, prints the corrected strings and one line `mt repair: corrected, but ...`, exit 22. A complete set among the strings it does read is still checked, and refused with nothing printed when it does not fit.
+- **The low-fee warning** also prints the fee and the size, says to check any
+  input value marked CLAIMED, and says that the signers can rebuild a
+  transaction that has not been broadcast.
+- **A fee computed from values that are only partly verified** reads
+  `CLAIMED — at least one input value unverified`, where it said that no input
+  value was verified.
+- **The check printed after `mt encode --qr`** also shows how to compare every
+  byte of the scanned plate with the file you engraved from:
+  `mt encode --offline < scanned.hex | mt verify --transaction tx.psbt`.
+- **When a node was asked about a raw transaction** and the fee is still
+  unknown, the advice is to encode the signed PSBT, not to find a node.
 
 ### Fixed
 
@@ -40,6 +61,36 @@ read is named `the --in file` or `the --transaction file`, never by its path. `m
 - **`--in -` and `--transaction -` read stdin** (§6j J1). `--in -` on encode, decode, verify, inspect and repair
 is the standard input, as `-` is; `mt verify --transaction -` reads the transaction from stdin. Both used to open
 a file named `-` and exit 32. A file named `-` is `./-`.
+- **A transaction that has just confirmed is not reported as spent elsewhere.**
+  Before `mt` calls an input spent, or a transaction dead, it asks the node
+  again whether this transaction has itself confirmed. `mt encode` uses the
+  same node answers for its decision and for the report it prints.
+- **`--out` naming a standard stream** (`/dev/stdout`, `/dev/fd/N`) that is
+  redirected onto an input file is refused on macOS too.
+- **A string with a whole unused symbol at the end is refused.** `mt encode`
+  never writes such a string.
+- **Plates typed with the prefix left off.** When no full plate reads and a typo
+  in a typed prefix stops one such line from reading, it is tried once with the
+  prefix the other such lines agree on. The wrong-length report counts the
+  characters on the plate, not after the prefix is put back, and the
+  correction report says when a repair count includes a restored prefix.
+- **A `verify --transaction` file or stdin that holds an `ms1` string** is
+  refused without showing any of it.
+- **A repeated option with a long value** now also prints the advice for
+  purging your shell history.
+
+## mt-codec [0.5.0] — 2026-12-23
+
+### Changed (public API)
+
+- **One version rule** (`SPEC_versioning_v0_1`): the version is judged after the checksum and before the header, for every string given, before the set is put together. `Error::UnknownVersion` reads `mt1 version <N> is not one this release reads (it reads 1)`.
+- New `pipeline::check_string` and `pipeline::CheckedString`: alphabet and checksum only, for a string of any version.
+- **`Error::InvalidTxid` and `Error::InvalidSymbol` are new variants** of the
+  public `Error` enum, which is not `#[non_exhaustive]`; an exhaustive `match`
+  on it no longer compiles. `content_id_from_txid_display` takes exactly 64
+  hexadecimal characters, and `encode_5bit_to_string` returns an error, where it
+  panicked, for a symbol above 31.
+- **The decoder refuses a string whose payload has a whole unused symbol.**
 
 ## mt-cli [0.4.1] — 2026-12-04
 
