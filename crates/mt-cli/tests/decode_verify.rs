@@ -357,6 +357,67 @@ fn verify_transaction_matches_and_rejects() {
     );
 }
 
+/// The txid does not cover the witness. A set whose transaction has the txid of the file given
+/// but other signatures is refused: string 5 replaced by another valid string (exit 1), and 5
+/// wrong characters in it, which correct to that same string (exit 17). The true set still
+/// matches (exit 0).
+#[test]
+fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
+    let rows = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/version-rule.tsv"
+    ))
+    .unwrap();
+    let row = rows
+        .lines()
+        .find(|l| l.starts_with("mt1-ok-set\t"))
+        .unwrap();
+    let set: Vec<String> = row
+        .split('\t')
+        .nth(3)
+        .unwrap()
+        .split(',')
+        .map(String::from)
+        .collect();
+    let f = tmp_with(&set.join("\n"));
+    let out = mt()
+        .args(["decode", "--offline", "--in"])
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let tx = tmp_with(&String::from_utf8(out.stdout).unwrap());
+    let same = "The transaction id is the same, but the signatures on the plates are not those of the file given.";
+    let with = |five: &str| {
+        let mut s = set.clone();
+        s[4] = five.to_string();
+        s
+    };
+    for (strings, code) in [
+        (set.clone(), 0),
+        (
+            with("mt1p9h8jqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyssuvddxveqz04vy"),
+            1,
+        ),
+        (
+            with("mt1p9h8jqq9qqyggpzqmhcwhuupdvnrc82rncvzzdlhpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxveqz04vy"),
+            17,
+        ),
+    ] {
+        let f = tmp_with(&strings.join("\n"));
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .arg("--transaction")
+            .arg(tx.path())
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{err}");
+        assert_eq!(err.contains(same), code != 0, "{err}");
+        assert_eq!(err.contains("matches, on the full txid"), code == 0, "{err}");
+    }
+}
+
 /// §1.1: `verify` never asks a node, so it runs on an air-gapped machine. Forcing
 /// the offline path must change nothing.
 #[test]

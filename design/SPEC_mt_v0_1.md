@@ -542,6 +542,11 @@ overturned an earlier assumption and are marked.
    form is unusually strong: because the content id **is** the txid (§10.13 c),
    `mt` compares hashes rather than structures. `md verify` can only re-encode
    and diff.
+   **When the txids agree, the two transactions are compared byte for byte.**
+   A txid does not cover the signatures, so a set whose signatures are not
+   those of the file given is refused, exit 1 (17 after a correction): "The
+   transaction id is the same, but the signatures on the plates are not those
+   of the file given."
    The `OK` line is printed only after that comparison passes. A failed
    comparison prints the notices and then the refusal, never the `OK` line.
 

@@ -2820,6 +2820,24 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                     ),
                 ));
             }
+            // The txid does not cover the witness (the signatures): the same
+            // txid over other bytes is another signing, or a string that was
+            // corrected into another valid string.
+            if bytes.as_slice() != supplied.as_slice() {
+                return Err(Refusal::new(
+                    Exit::NO,
+                    "verify",
+                    "§1.1",
+                    "The transaction id is the same, but the signatures on the plates \
+                     are not those of the file given.",
+                    format!(
+                        "Both have txid {want}, which does not cover the signatures. \
+                     Either the transaction was signed again after it was engraved, \
+                     or a string was corrected into another valid string. Check \
+                     every string against the steel."
+                    ),
+                ));
+            }
             return Ok(true);
         }
         Ok(false)
