@@ -540,13 +540,21 @@ overturned an earlier assumption and are marked.
 
    **Optionally, `--transaction <psbt|hex>`** — the sibling round-trip. `mt`'s
    form is unusually strong: because the content id **is** the txid (§10.13 c),
-   `mt` compares hashes rather than structures. `md verify` can only re-encode
+   `mt` compares hashes and bytes rather than structures. `md verify` can only re-encode
    and diff.
    **When the txids agree, the two transactions are compared byte for byte.**
-   A txid does not cover the signatures, so a set whose signatures are not
-   those of the file given is refused, exit 1 (17 after a correction): "The
-   transaction id is the same, but the signatures on the plates are not those
-   of the file given."
+   A txid does not cover the witness, so a set whose witness is not that of
+   the file given is refused, exit 1 (17 after a correction): "the
+   transaction id is the same, but the signing data (the witness) differs at
+   input N". `mt` says "signing data", not "signatures": another script branch
+   or a wrong character in a public key changes the witness and no signature.
+   **A file that is not signed is a fault of the file, not of the strings.**
+   When the bytes differ and an input of the file given has nothing shaped
+   like a signature in its scriptSig or witness (§8.6 b's test: an unsigned
+   input, or a nested segwit input with its redeem script and no witness),
+   `mt` refuses before it compares the txids, exit 2 (18 after a
+   correction), as for a PSBT that is not finalized: "the supplied
+   transaction has no signature for input N".
    The `OK` line is printed only after that comparison passes. A failed
    comparison prints the notices and then the refusal, never the `OK` line.
 
@@ -4115,7 +4123,7 @@ signed PSBT.
     | `--out <path>` | a path, or `-` for stdout | `encode` and `repair`: write the artifact to a file created 0600, which **overwrites**; replacing an existing file prints `mt: replaced <path>` on stderr (6j J8). `--out -` is stdout and is judged as stdout is (§8.2h); a file named `-` is `./-` (§8.2h, uniformity spec sections 6b, 6j J6) |
     | `--allow-world-readable` | — | `encode` and `repair`: proceed though stdout is a world-readable file (§8.2h) |
     | `--quiet` | — | suppresses the inspection report only; never warnings or refusals |
-    | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's full-txid comparison. `-` while the strings also come from stdin is refused, 64 (6j J2); a file that cannot be read is named `the --transaction file` (6j J9) |
+    | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's comparison: the full txid, then every byte. `-` while the strings also come from stdin is refused, 64 (6j J2); a file that cannot be read is named `the --transaction file` (6j J9) |
     | `--json` | — | machine-readable report. `md` has it |
     | `--bitcoin-cli <path>` | a path | only for a binary not on `PATH` — see (b1) |
     | `--offline` | — | `encode`, `decode`, `inspect`: never run `bitcoin-cli` — see (b1). Refused with `--bitcoin-cli`, and on `verify` (64) |
@@ -4139,8 +4147,10 @@ signed PSBT.
     Brian's ruling 2026-11-26).
     A flag combination that is wrong on the command line alone is usage (64),
     checked before input is read; a malformed input (a pasted txid, an
-    unparseable PSBT) is 2; a check that came out no (`mt verify --transaction`
-    naming another transaction; `mt encode` when the node proves an input
+    unparseable PSBT, an unsigned transaction given to `mt verify
+    --transaction`) is 2; a check that came out no (`mt verify --transaction`
+    naming another transaction, or the same one with another witness; `mt
+    encode` when the node proves an input
     spent or contradicts a value) is 1; a refusal a flag waives is 8; a failed
     write adds 32; a bug is 101. The list is a summary; the exit-code spec's
     ordered tests decide.

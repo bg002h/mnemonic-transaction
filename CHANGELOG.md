@@ -27,6 +27,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ### Fixed
 
+- **`mt verify --transaction` compares every byte**, not only the txid, which does not cover the witness. The same transaction with another witness was reported as matching; it is refused, exit 1, and the inputs where it differs are named. A file with an unsigned input is refused as `the supplied transaction has no signature for input N`, exit 2.
 - **stdin, `--out` and file names follow the constellation script contract** (§6j J2, J3, J6, J8, J9). Two stdin
 readers in one command (`mt decode - -`, `mt decode --in - -`, `mt verify --transaction -` with the strings on stdin)
 are refused, exit 64, with `… both read stdin, and stdin can be read once`, where clap refused the second `-` or the

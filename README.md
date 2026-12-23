@@ -31,8 +31,9 @@ into one of its own input files.
 check passed; 64 = bad command line, nothing ran; 101 = internal error.
 130 = stopped by the operator; other codes from 128 up = killed by a signal.
 Otherwise the sum (1 to 63) of: 1 a check said no (`verify --transaction` names
-another transaction, a node proves an input spent or disagrees with a value);
-2 an input is invalid; 4 verify the result before trusting it; 8 refused (a
+another transaction, or the same one with other signing data; a node proves an
+input spent or disagrees with a value); 2 an input is invalid (or the file given
+to `verify --transaction` is not signed); 4 verify the result before trusting it; 8 refused (a
 world-readable stdout, an output that is one of the inputs); 16 a correction was
 applied, or mt discarded a damaged copy of a chunk and tells you to re-cut it
 (the output is the same, and a plate is damaged); 32 a file or helper
