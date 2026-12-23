@@ -14,7 +14,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [0.5.0] — 2026-12-23
 
-Both crates are at 0.5.0 (`mt-cli-v0.5.0`); the tag is cut after this merges.
+Both crates are at 0.5.0, tagged `mt-cli-v0.5.0`.
 
 **`mt1` strings written by earlier releases are still read.** The `mt1` version
 is still 1, and a plate cut with an earlier release does not need to be cut
@@ -43,6 +43,10 @@ version is not 1, higher or lower, is refused as
 - **The check printed after `mt encode --qr`** also shows how to compare every
   byte of the scanned plate with the file you engraved from:
   `mt encode --offline < scanned.hex | mt verify --transaction tx.psbt`.
+  `scanned.hex` is the scan written as hex. The symbol holds the raw
+  transaction bytes, so if your reader saves those bytes, convert them first:
+  `xxd -p scanned.bin > scanned.hex`. `mt` refuses the unconverted bytes,
+  and that refusal says nothing against the plate.
 - **When a node was asked about a raw transaction** and the fee is still
   unknown, the advice is to encode the signed PSBT, not to find a node.
 
@@ -67,8 +71,8 @@ a file named `-` and exit 32. A file named `-` is `./-`.
   same node answers for its decision and for the report it prints.
 - **`--out` naming a standard stream** (`/dev/stdout`, `/dev/fd/N`) that is
   redirected onto an input file is refused on macOS too.
-- **A string with a whole unused symbol at the end is refused.** `mt encode`
-  never writes such a string.
+- **A string with a whole unused symbol at the end is refused.** No release of
+  `mt` wrote such a string, so no plate is affected.
 - **Plates typed with the prefix left off.** When no full plate reads and a typo
   in a typed prefix stops one such line from reading, it is tried once with the
   prefix the other such lines agree on. The wrong-length report counts the
