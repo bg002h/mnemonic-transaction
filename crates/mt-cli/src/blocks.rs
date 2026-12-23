@@ -136,7 +136,12 @@ pub fn verify_the_steel(form: Form) -> Warning {
         ),
         Form::RawRecord => Warning::new(
             "when you are done, verify the ENGRAVING — not this output.",
-            "SCAN the cut symbol with an ordinary QR reader and run:\n\n    \
+            "SCAN the cut symbol with an ordinary QR reader. The QR holds the raw \
+             transaction bytes. If your reader saves those bytes, write them as \
+             hex first:\n\n    \
+             xxd -p scanned.bin > scanned.hex\n\n\
+             mt refuses the unconverted bytes; that refusal says nothing against \
+             the plate. Then run:\n\n    \
              mt inspect --in scanned.hex\n\n\
              It must report the same txid as the report above. A txid does not \
              cover the signatures. To check every byte, run this with the PSBT \
