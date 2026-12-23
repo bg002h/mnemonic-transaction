@@ -381,10 +381,11 @@ fn the_qr_advice_names_the_conversion() {
     let err = String::from_utf8_lossy(&ok.get_output().stderr).to_string();
     // The block is wrapped, so the sentences are compared word by word.
     let words = err.split_whitespace().collect::<Vec<_>>().join(" ");
-    let note = "The QR holds the raw transaction bytes. If your reader saves those \
+    let note = "SCAN the cut symbol with an ordinary QR reader. \
+                The QR holds the raw transaction bytes. If your reader saves those \
                 bytes, write them as hex first: xxd -p scanned.bin > scanned.hex \
                 mt refuses the unconverted bytes; that refusal says nothing against \
-                the plate. mt inspect --in scanned.hex";
+                the plate. Then run: mt inspect --in scanned.hex";
     assert!(words.contains(note), "{err}");
     assert!(
         err.lines()
