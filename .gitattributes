@@ -2,3 +2,5 @@
 ci/docs-only.sh text eol=lf
 ci/docs-only.test.sh text eol=lf
 ci/docs-only-paths.txt text eol=lf
+# The shared version-rule vectors: their SHA-256 is pinned by a test, so LF on every OS.
+testdata/version-rule.tsv text eol=lf
