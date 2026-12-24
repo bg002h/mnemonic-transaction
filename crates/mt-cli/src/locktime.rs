@@ -107,10 +107,15 @@ const SEQUENCE_LOCKTIME_TYPE_FLAG: u32 = 1 << 22;
 const SEQUENCE_LOCKTIME_MASK: u32 = 0x0000_ffff;
 
 impl Relative {
+    /// A time lock's span: BIP-68 counts it in units of 512 seconds.
+    pub(crate) fn seconds(&self) -> u32 {
+        u32::from(self.value) * 512
+    }
+
     /// The lock's size, with its unit: `32768 BLOCKS` or `51200 SECONDS`.
     fn amount(&self) -> String {
         if self.time {
-            format!("{} SECONDS", u32::from(self.value) * 512)
+            format!("{} SECONDS", self.seconds())
         } else {
             format!("{} BLOCKS", self.value)
         }
@@ -164,6 +169,7 @@ pub struct Locks {
     pub relative: Vec<Relative>,
 }
 
+#[cfg(test)]
 impl From<Lock> for Locks {
     fn from(absolute: Lock) -> Self {
         Self {
@@ -219,7 +225,7 @@ impl Lock {
     /// The **`stderr` report** row, in §8.4's own spellings.
     ///
     /// Five of them, and no sixth: `mt` may not invent one.
-    pub fn report_row(&self, chain: Chain) -> String {
+    fn report_row(&self, chain: Chain) -> String {
         match *self {
             Lock::None => match chain.height {
                 Some(h) => format!("NO TIMELOCK                      current height {h}"),
@@ -263,7 +269,7 @@ impl Lock {
     /// decides that, so this is never engraved alone beside a relative lock.
     /// Engraving `IMMEDIATELY SPENDABLE` instead would be a positive claim about
     /// spendability that `mt` cannot substantiate: it does not evaluate scripts.
-    pub fn legend(&self) -> String {
+    fn legend(&self) -> String {
         match *self {
             // Both states, one spelling, 11 characters, normative everywhere.
             Lock::None | Lock::NotEnforced(_) => "NO TIMELOCK".to_string(),
@@ -280,7 +286,7 @@ impl Lock {
 
     /// §8.4's negative-subtraction warning: the lock height passed before this
     /// build's reference, so there is no future date to estimate.
-    pub fn below_reference_warning(&self) -> Option<crate::refusal::Warning> {
+    fn below_reference_warning(&self) -> Option<crate::refusal::Warning> {
         let Lock::Height(n) = *self else { return None };
         if n >= MT_REF_HEIGHT {
             return None;

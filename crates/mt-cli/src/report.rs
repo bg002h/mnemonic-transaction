@@ -612,7 +612,7 @@ pub fn render_json(r: &Report, warnings: &[String]) -> String {
                 r.input,
                 if r.time { "seconds" } else { "blocks" },
                 if r.time {
-                    u32::from(r.value) * 512
+                    r.seconds()
                 } else {
                     u32::from(r.value)
                 }
