@@ -22,6 +22,8 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
   a segwit v0 or legacy spend as one, and says the input carries no signature.
   Raw transaction hex names no spent output, so there this case is still read
   by shape; give `mt encode` the finalized PSBT.
+- **`--out` no longer writes into a FIFO or device that another user could
+  read from** (mnemonic-io-lib 0.1.7). Make a new FIFO with `mkfifo -m 600`.
 
 ## mt-cli [0.5.0] — 2026-12-23
 
