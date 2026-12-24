@@ -126,7 +126,8 @@ versions in lockstep.
   output. `mnemonic-io-lib` 0.1.3 -> 0.1.5 exempts an unnamed FIFO
   (`st_nlink` 0) from the stdout mode guard: the anonymous pipe behind `|` is
   0600 on Linux, which already passed, and 0660 on macOS, which was refused.
-  No flag or output changes. A test covers the unnamed-FIFO case, and the spec
+  The writer also rejects an output path ending in `/` before creating a
+  temporary file. A test covers the unnamed-FIFO case, and the spec
   and code comments now describe it.
 
 ## mt-cli [0.4.0] — 2026-12-02
