@@ -325,6 +325,15 @@ fn repair(
         );
         // No header is read, so no string is known to be the set's first:
         // every one is printed in full.
+        if req.elide_prefix {
+            let _ = writeln!(
+                call.io.stderr,
+                "{}: repair: --elide-prefix was not applied; every string is printed in full",
+                req.self_name
+                    .strip_suffix(" repair")
+                    .unwrap_or(req.self_name)
+            );
+        }
         let elide = vec![false; corrected.strings.len()];
         write_strings(req, call, destination, &corrected.strings, &elide);
         call.noted |= Exit::REPAIRED | Exit::UNVERIFIED | Exit::INVALID;
