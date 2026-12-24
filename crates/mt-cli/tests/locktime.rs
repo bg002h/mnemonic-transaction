@@ -160,6 +160,13 @@ fn the_row_uses_only_the_ruled_spellings() {
             );
         }
     }
+    // mt-t1-nondiscriminating-row: the relative row takes the sixth spelling;
+    // `NO TIMELOCK` would pass the list above.
+    assert!(
+        rows[4].contains("RELATIVE LOCK 32768 BLOCKS ON INPUT 0"),
+        "{}",
+        rows[4]
+    );
     // `NO TIMELOCK`, that exact spelling, 11 characters, normative everywhere.
     assert_eq!("NO TIMELOCK".len(), 11);
 }
