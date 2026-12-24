@@ -519,7 +519,9 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
     let mut text = format!("error: {line}\n");
     // mt's own definitions, which carry nothing the operator typed.
     if let Some(ContextValue::Strings(v)) = e.get(ContextKind::ValidValue) {
+        if !v.is_empty() {
         text.push_str(&format!("  [possible values: {}]\n", v.join(", ")));
+        }
     }
     let mut tips: Vec<String> = Vec::new();
     match e.get(ContextKind::SuggestedArg) {

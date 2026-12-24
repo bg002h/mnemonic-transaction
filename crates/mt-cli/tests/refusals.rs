@@ -2848,6 +2848,9 @@ fn clap_text_keeps_what_mt_defines_and_names_nothing_typed() {
         err.contains("unexpected argument '--nosuchflag' found"),
         "{err}"
     );
+    let (code, err) = run(&["repair", "--out"]);
+    assert_eq!(code, Some(USAGE));
+    assert!(!err.contains("[possible values: ]"));
     let (code, err) = run(&["verfy"]);
     assert_eq!(code, Some(USAGE), "{err}");
     assert!(err.contains("unrecognized subcommand 'verfy'"), "{err}");
