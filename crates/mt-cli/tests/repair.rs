@@ -1169,3 +1169,14 @@ fn repair_hidden_usage_error_prints_no_note() {
     assert_eq!(code, Some(USAGE), "{err}");
     assert!(!err.contains("deprecated"), "{err}");
 }
+
+#[test]
+fn differing_set_ids_do_not_suggest_skipped_plate() {
+    let s = strings("even");
+    let mut inputs = vec![s[0].clone(), s[0].clone()];
+    let h = ChunkHeader::new(0x12345, 2, 1).unwrap().to_symbols();
+    inputs.push(forge(&h, &bytes_to_5bit(&[7u8; 20])));
+    let (_, _, err) = repair(&[], &lines(&inputs));
+    assert!(err.contains("REFUSED"), "{err}");
+    assert!(!err.contains("arrived TWICE"), "{err}");
+}

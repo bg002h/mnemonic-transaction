@@ -3294,6 +3294,16 @@ pub fn explain_failure(
     if matches!(e, mt_codec::Error::UnknownVersion { .. }) {
         return Refusal::new(Exit::INVALID, verb, "§1.1", e.to_string(), "");
     }
+    // A spare copy or an unreadable line cannot explain an inconsistent
+    // set of readable chunks. Preserve the codec's actual diagnosis.
+    if matches!(
+        e,
+        mt_codec::Error::SetIdMismatch { .. }
+            | mt_codec::Error::ContentIdMismatch { .. }
+            | mt_codec::Error::ChunkLengthMismatch { .. }
+    ) {
+        return set_failure(verb, e, "");
+    }
     let strings = &read.strings;
     // Which strings could not be read at all. Recomputed here rather than
     // threaded through the codec's error type: this runs only on the failure
@@ -3333,7 +3343,7 @@ pub fn explain_failure(
         .filter(|&(_, n)| *n > 1)
         .map(|(&i, _)| i)
         .collect();
-    let stack_hint = if doubled.is_empty() {
+    let stack_hint = if doubled.is_empty() || !matches!(e, mt_codec::Error::MissingChunk { .. }) {
         String::new()
     } else {
         format!(
@@ -3425,6 +3435,10 @@ pub fn explain_failure(
              pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.",
         );
     }
+    set_failure(verb, e, &stack_hint)
+}
+
+fn set_failure(verb: &str, e: &mt_codec::Error, stack_hint: &str) -> Refusal {
     // `repair` was not asked to verify anything: its verdict says what it
     // could not do (a partial set's lengths, mixed sets, differing copies).
     let verdict = if verb == "repair" {
