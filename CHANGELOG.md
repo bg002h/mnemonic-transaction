@@ -14,6 +14,10 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [Unreleased]
 
+- The legend and reports show RELATIVE LOCK for active input delays. JSON includes `locktime.relative`.
+- The ms1 refusal covers grouped and quoted shares. A complete wrapped base64 PSBT remains accepted.
+- Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
+
 ### Fixed
 
 - **`mt encode` now refuses an unsigned segwit v0 spend it took as signed.**
