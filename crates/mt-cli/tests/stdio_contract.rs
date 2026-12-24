@@ -99,6 +99,45 @@ fn j2t(a: &str) -> String {
 const BEARER: &str =
     "WARNING: the strings went into r.txt — and they are BEARER, exactly like the plate.";
 
+/// stdio-pins-no-self-test: a row runs the build whatever the caller's shell
+/// carries. The test runs itself again with a fish `SHELL`, a `BASH_ENV`, an
+/// exported function and both displays set, and reads a row's environment.
+#[test]
+fn stdio_pins_no_self_test() {
+    const CHILD: &str = "MT_STDIO_PINS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let r = run_cmd(
+            "echo \"$SHELL ${DISPLAY-unset} ${WAYLAND_DISPLAY-unset}\"; type -t mt; command -v mt",
+        );
+        assert_eq!(
+            r.out,
+            format!(
+                "/bin/bash unset unset\nfile\n{}\n",
+                env!("CARGO_BIN_EXE_mt")
+            )
+        );
+        assert_eq!(r.err, "");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bash_env = dir.path().join("bash-env");
+    std::fs::write(&bash_env, "echo BASH_ENV-ran >&2\n").unwrap();
+    let o = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "stdio_pins_no_self_test", "--nocapture"])
+        .env(CHILD, "1")
+        .env("SHELL", "/usr/bin/fish")
+        .env("BASH_ENV", &bash_env)
+        .env("BASH_FUNC_mt%%", "() {  echo shadow\n}")
+        .env("DISPLAY", ":9")
+        .env("WAYLAND_DISPLAY", "wayland-9")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{out}{err}");
+    assert!(out.contains("1 passed"), "{out}");
+}
+
 // ---- J2: stdin is read once ----
 
 #[test]
