@@ -57,6 +57,8 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "mt_legend_label_newline":
+        "a usage refusal (64) of a flag value, judged before any input; not a §8 refusal of a transaction",
     "a1mt1_ms1_written_forms_are_refused":
         "pins further written forms against the §8.9 ms1 refusal of refusals.toml; adds no guard",
     "sighash_explanation_distinguishes_input_and_output_scope":
