@@ -212,8 +212,8 @@ fn known_signature_under_a_new_leaf_version_is_refused_as_unsigned_today() {
     }
 }
 
-/// Transactions `mt encode` would refuse, and one it accepts, as the strings
-/// another program could cut.
+/// For each signature size, encode both the lone and mixed witnesses as
+/// strings another program could cut, independent of the writer verdict.
 fn foreign_sets() -> Vec<(String, String)> {
     let spk = &spks()[1];
     let mut sets = Vec::new();
