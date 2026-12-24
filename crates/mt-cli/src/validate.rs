@@ -2171,6 +2171,49 @@ pub fn uncertain_script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Scri
     script_path(input, spent) == Some(true)
 }
 
+/// Count signature slots only for the exact CHECKMULTISIG template.
+/// This is a completeness hint, never a signature verification.
+pub fn multisig_shortfall(
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Option<(usize, usize)> {
+    let mut items = if input.witness.is_empty() {
+        script_sig_pushes(input.script_sig.as_bytes())
+    } else {
+        if spent.is_some_and(|s| !s.is_p2wsh() && !s.is_p2sh()) {
+            return None;
+        }
+        input.witness.to_vec()
+    };
+    let script = items.pop()?;
+    if !items.first()?.is_empty() {
+        return None;
+    }
+    let (&m, rest) = script.split_first()?;
+    if !(0x51..=0x60).contains(&m) {
+        return None;
+    }
+    let required = usize::from(m - 0x50);
+    let mut keys = 0u8;
+    let mut rest = rest;
+    while let [len @ (33 | 65), tail @ ..] = rest {
+        if keys == 16 {
+            return None;
+        }
+        rest = tail.get(usize::from(*len)..)?;
+        keys += 1;
+    }
+    if rest != [0x50 + keys, 0xae] || required > usize::from(keys) {
+        return None;
+    }
+    let filled = items
+        .iter()
+        .skip(1)
+        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+        .count();
+    (filled < required).then_some((filled, required))
+}
+
 /// Pull the pushed data out of a `scriptSig`. Every push opcode counts: `OP_0`,
 /// direct pushes, `OP_PUSHDATA1/2/4`, `OP_1NEGATE` and `OP_1`-`OP_16`; any other
 /// opcode ends the walk.
