@@ -128,17 +128,16 @@ impl Relative {
 /// `static_cast<uint32_t>(tx.version) >= 2`; an input with the disable flag set
 /// carries none; the value is `nSequence & 0xffff`. A value of 0 "indicates an
 /// input which can be included in any block" (BIP-68), so it is not a lock and
-/// is not reported. A coinbase input is exempt (BIP-68), and is skipped.
+/// is not reported. A coinbase transaction is exempt (BIP-68).
 pub fn read_relative(tx: &Transaction) -> Vec<Relative> {
     // The SIGNED field read unsigned, as Core compares it: a version with the
     // high bit set is >= 2 there.
-    if (tx.version.0 as u32) < 2 {
+    if (tx.version.0 as u32) < 2 || tx.is_coinbase() {
         return Vec::new();
     }
     tx.input
         .iter()
         .enumerate()
-        .filter(|(_, i)| !i.previous_output.is_null())
         .filter_map(|(n, i)| {
             let seq = i.sequence.0;
             if seq & SEQUENCE_LOCKTIME_DISABLE_FLAG != 0 {
@@ -548,6 +547,15 @@ mod tests {
         let mut tx = tx_with(2, &[0x0000_0090], 0);
         tx.input[0].previous_output = bitcoin::OutPoint::null();
         assert!(read(&tx).relative.is_empty());
+    }
+
+    /// mt-t1-coinbase-per-input: the exemption is the coinbase TRANSACTION's.
+    /// A null outpoint beside another input does not make one.
+    #[test]
+    fn mt_t1_coinbase_per_input() {
+        let mut tx = tx_with(2, &[0x0000_0090, 0x0000_0090], 0);
+        tx.input[0].previous_output = bitcoin::OutPoint::null();
+        assert_eq!(read(&tx).relative.len(), 2);
     }
 
     /// Bug hunt 2026-11-25 T1 (engrave E2): BIP-68 is a rule on the
