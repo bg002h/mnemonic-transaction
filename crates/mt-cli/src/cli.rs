@@ -655,7 +655,20 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
         return std::process::ExitCode::from(refusal.class.to_exit_code());
     }
 
+    // Keep the arguments parseable for the verb-specific usage diagnostics.
     let parsed = Cli::command()
+        .mut_subcommand("encode", |c| c.mut_arg("json", |a| a.hide(true)))
+        .mut_subcommand("decode", |c| c.mut_arg("transaction", |a| a.hide(true)))
+        .mut_subcommand("inspect", |c| {
+            c.mut_arg("transaction", |a| a.hide(true))
+                .mut_arg("quiet", |a| a.hide(true))
+        })
+        .mut_subcommand("verify", |c| {
+            c.mut_arg("quiet", |a| a.hide(true))
+                .mut_arg("json", |a| a.hide(true))
+                .mut_arg("bitcoin_cli", |a| a.hide(true))
+                .mut_arg("offline", |a| a.hide(true))
+        })
         .try_get_matches_from(&intake.argv)
         .and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)));
     let (cli, matches) = match parsed {
