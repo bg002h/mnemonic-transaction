@@ -1334,20 +1334,25 @@ fn encode(
         }
     }
 
-    // §8.6 again, for an input whose signature rests on its length alone: the
-    // node that answered for the coin also names its script. Without one, say so.
-    // A confirmed transaction is signed.
+    // §8.6 again, with the coin's own script where a node answered for the
+    // coin: a PSBT's `witness_utxo` script is only the wallet's word, and an
+    // input whose signature rests on its length alone names none. Without a
+    // script for the latter, say so. A confirmed transaction is signed.
     if !already_confirmed {
         spent_scripts.resize(tx.input.len(), None);
         for (n, inp) in tx.input.iter().enumerate() {
-            if !validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n)) {
-                continue;
+            let length_alone = validate::signature_by_length_alone(
+                inp,
+                validate::spent_at(&spent_scripts, n),
+            );
+            let ask = bound_by_chain[n] && (length_alone || spent_scripts[n].is_some());
+            if let (Some(nd), true) = (node.as_ref(), ask) {
+                let op = inp.previous_output;
+                if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
+                    spent_scripts[n] = Some(script);
+                }
             }
-            let op = inp.previous_output;
-            if let (Some(nd), true) = (node.as_ref(), bound_by_chain[n]) {
-                spent_scripts[n] = nd.txout_script(&op.txid.to_string(), op.vout);
-            }
-            if spent_scripts[n].is_none() {
+            if length_alone && spent_scripts[n].is_none() {
                 let _ = writeln!(stderr, "{}", validate::length_alone_warning(n));
             }
         }

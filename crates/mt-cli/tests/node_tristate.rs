@@ -921,3 +921,62 @@ fn mt_t1_relative_node_unchecked() {
     let o = report(96, 0xFFFF_FFFE, true);
     assert!(!o.contains(ROW), "{o}");
 }
+
+/// mt-witness-utxo-script-not-checked-with-node: with a node, the signature
+/// check reads the script of the coin, not the one the PSBT's `witness_utxo`
+/// claims. Here the claim is taproot and the coin is P2WSH: the one element is
+/// a witnessScript with no signature.
+#[test]
+fn mt_witness_utxo_script_not_checked_with_node() {
+    let mut ws = vec![0x61u8; 62]; // OP_NOP
+    ws.extend([0x01, 0x01]);
+    let ws = bitcoin::ScriptBuf::from(ws);
+    let real = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+    let mut claim = vec![0x51, 0x20];
+    claim.extend([0x44u8; 32]);
+    let claim = bitcoin::ScriptBuf::from(claim);
+    let mut psbt = bitcoin::Psbt::from_unsigned_tx(bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn {
+            previous_output: bitcoin::OutPoint {
+                txid: "11".repeat(32).parse().unwrap(),
+                vout: 0,
+            },
+            script_sig: bitcoin::ScriptBuf::new(),
+            sequence: bitcoin::Sequence(0xFFFF_FFFD),
+            witness: bitcoin::Witness::new(),
+        }],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(999_000),
+            script_pubkey: real.clone(),
+        }],
+    })
+    .unwrap();
+    psbt.inputs[0].witness_utxo = Some(bitcoin::TxOut {
+        value: bitcoin::Amount::from_sat(1_000_000),
+        script_pubkey: claim.clone(),
+    });
+    psbt.inputs[0].final_script_witness = Some(bitcoin::Witness::from_slice(&[ws.to_bytes()]));
+    let mut f = tempfile::NamedTempFile::new().unwrap();
+    f.write_all(&psbt.serialize()).unwrap();
+    f.flush().unwrap();
+    let encode = |script: &bitcoin::Script| {
+        let s = stub(&format!(
+            "  gettxout) echo '{{\"value\": 0.01000000, \"scriptPubKey\": {{\"hex\": \"{script:x}\"}}}}' ;;"
+        ));
+        let out = mt()
+            .args(["encode", "--bitcoin-cli"])
+            .arg(&s.path)
+            .arg("--in")
+            .arg(f.path())
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, err) = encode(&claim);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, err) = encode(&real);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("input 0's satisfaction carries no signature"), "{err}");
+}
