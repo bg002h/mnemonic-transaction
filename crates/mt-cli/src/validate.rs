@@ -2260,12 +2260,7 @@ pub fn has_signature_guard(
             "encode",
             "§8.6",
             format!("input {n}'s satisfaction carries no signature"),
-            "Nothing in this input's witness or scriptSig is shaped like a \
-             signature, so its satisfaction commits to NOTHING — any holder \
-             can rewrite every output and satisfy it again. A miniscript \
-             branch of a timelock and a hash preimage does exactly this, and \
-             it is strictly worse than a SIGHASH_NONE input, which at least \
-             binds the inputs.",
+            "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.",
         ));
     }
     Ok(())
@@ -2275,15 +2270,16 @@ pub fn has_signature_guard(
 /// a signature, in order: §8.6 (b)'s test, for `mt verify --transaction`. An
 /// unsigned input is one, and so is a nested segwit input that has its redeem
 /// script and no witness.
-pub fn inputs_without_signature(tx: &Transaction) -> Vec<usize> {
-    let signed = |i: &bitcoin::TxIn| {
-        satisfaction_elements(i, None)
+pub fn inputs_without_signature(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<usize> {
+    let signed = |n: usize| {
+        satisfaction_elements(&tx.input[n], spent_at(spent, n))
             .iter()
             .any(|(e, c)| sig_shape(e, *c).is_some())
     };
-    (0..tx.input.len())
-        .filter(|&n| !signed(&tx.input[n]))
-        .collect()
+    (0..tx.input.len()).filter(|&n| !signed(n)).collect()
 }
 
 /// §8.6 **(a)**: every signature must be `SIGHASH_ALL`, or taproot's

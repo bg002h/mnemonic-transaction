@@ -2801,6 +2801,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // The comparison channel (file or stdin) needs the same §8.9
             // check as the primary input before a format error names any bytes.
             validate::secret_guard(&supplied, "verify")?;
+            let mut supplied_spent = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 r
@@ -2835,6 +2836,9 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                             ),
                         )
                     })?;
+                    supplied_spent = (0..psbt.inputs.len())
+                        .map(|n| validate::psbt_spent_script(&psbt, n))
+                        .collect();
                     bitcoin::consensus::serialize(&psbt.extract_tx_unchecked_fee_rate())
                 }
             };
@@ -2846,7 +2850,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if bytes.as_slice() == supplied.as_slice() {
                 return Ok(true);
             }
-            supplied_signed_guard(&supplied)?;
+            supplied_signed_guard(&supplied, &supplied_spent)?;
             if want != got {
                 return Err(Refusal::new(
                     Exit::NO,
@@ -2901,9 +2905,12 @@ fn inputs_named(n: &[usize]) -> String {
 /// §1.1: the file given to `verify --transaction` must be a signed transaction, as a
 /// PSBT given there must be finalized. An unsigned or half-signed one is a fault of
 /// the file (2), and says nothing about the strings.
-fn supplied_signed_guard(supplied: &[u8]) -> Result<(), Refusal> {
+fn supplied_signed_guard(
+    supplied: &[u8],
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
     let tx = decode_tx(supplied, "verify", Subject::Input)?;
-    let bare = validate::inputs_without_signature(&tx);
+    let bare = validate::inputs_without_signature(&tx, spent);
     if bare.is_empty() {
         return Ok(());
     }
