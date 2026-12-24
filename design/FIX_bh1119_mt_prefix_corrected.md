@@ -114,9 +114,9 @@ restore source. Rule P2 applies T19 there; section 9 O1 names the one extension.
   All chunks of a decoded set share this value (version is checked by
   `header.rs:101`, set id and count equal by `pipeline.rs:292-304`), so the choice of chunk 1 is not a choice.
 - **P2 (I7).** `restore_elided` keeps its full-line selection
-  (`read_strings.rs:531-535`, the FIX-C order) and its refusals unchanged. Between
+  (`read_strings.rs:533-536`, `FIX_bughunt_mt_c.md` §2.1) and its refusals unchanged. Between
   the `full.len() < ELIDED_DROP` refusal (`:599`) and the typed-prefix
-  extraction (`:608`) it resolves lines exactly as step 3 of `read`
+  extraction (`:608`) it resolves lines exactly as the parse-or-autocorrect block of `read`
   resolves any line (`read_strings.rs:128-160`): `decode_chunk(line, None)` if it
   is Ok, else the `positional_autocorrect(line)` candidate that decodes with the
   fewest `corrected` (first on ties, as `min_by_key` there). P2 resolves each
@@ -292,8 +292,8 @@ none (the `string` line is authored under Brian's Q3 ruling).
      > once, where it is engraved: at its position on the full string that
      > supplied the prefix (e.g. `pos   8`), and no elided plate prints a row or
      > warning for it (operator ruling 2026-11-22). If that full string is itself
-     > unreadable, each chunk still counts the symbol it spent, and its one row
-     > prints under `string N of the input   its prefix was restored onto the
+     > unreadable, each chunk still counts the symbol it spent, and one row per corrected prefix symbol
+     > prints in total under `string N of the input   its prefix was restored onto the
      > elided strings`, after the chunk lines (operator ruling 2026-11-22). With
      > no full string the refusal above stays; the search is a later feature.`
   3. The positions rule (:1091-1095): after `Where the operator engraved with
