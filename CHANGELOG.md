@@ -12,6 +12,17 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
+## mt-cli [Unreleased]
+
+### Fixed
+
+- **`mt encode` now refuses an unsigned segwit v0 spend it took as signed.**
+  A P2WSH witness of one element, the script alone, of 64 or 65 bytes was read
+  as a taproot signature. Where the PSBT names the spent output, `mt` now reads
+  a segwit v0 or legacy spend as one, and says the input carries no signature.
+  Raw transaction hex names no spent output, so there this case is still read
+  by shape; give `mt encode` the finalized PSBT.
+
 ## mt-cli [0.5.0] — 2026-12-23
 
 Both crates are at 0.5.0, tagged `mt-cli-v0.5.0`.

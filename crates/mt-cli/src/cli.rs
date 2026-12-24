@@ -1101,6 +1101,8 @@ fn encode(
     check_input_value_indices(&asserted, &args)?;
 
     // Both payloads reach the same checks, each by ITS OWN VOCABULARY (§8.1).
+    // The spent scripts, kept from a PSBT for §8.6; raw hex has none.
+    let mut spent_scripts: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -1184,6 +1186,9 @@ fn encode(
                 }
             }
             let source_warnings = validate::source_script_warnings(&psbt);
+            spent_scripts = (0..psbt.inputs.len())
+                .map(|n| validate::psbt_spent_script(&psbt, n))
+                .collect();
             (
                 psbt.extract_tx_unchecked_fee_rate(),
                 values,
@@ -1210,7 +1215,7 @@ fn encode(
 
     // §8.6 binds both payloads: an input whose satisfaction does not bind the
     // outputs is redirectable by any holder, and the legend's TO line is a lie.
-    validate::satisfaction_guard(&tx)?;
+    validate::satisfaction_guard(&tx, &spent_scripts)?;
 
     // §6a: the node is consulted AUTOMATICALLY. It is where an unbound value
     // becomes a bound one, so it runs BEFORE §8.2b's arithmetic.
