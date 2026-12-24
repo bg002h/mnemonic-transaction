@@ -25,3 +25,38 @@ fn mt_legend_label_newline() {
         }
     }
 }
+
+/// mt-stdio-j9-out-paths: the `--out` write failure, the same-file refusal and
+/// the file-mode warning name a file by its flag, never by its path (§6j J9).
+#[test]
+#[cfg(unix)]
+fn mt_stdio_j9_out_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let corpus: serde_json::Value = serde_json::from_str(mt_codec::VECTORS_V1_JSON).unwrap();
+    let hex = corpus["vectors"][0]["raw_hex"].as_str().unwrap().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("SECRETNAME-in");
+    std::fs::write(&input, &hex).unwrap();
+    std::fs::set_permissions(&input, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let run = |out: &std::path::Path| {
+        let o = Command::cargo_bin("mt")
+            .unwrap()
+            .args(["encode", "--offline", "--in"])
+            .arg(&input)
+            .arg("--out")
+            .arg(out)
+            .output()
+            .unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let (code, err) = run(&dir.path().join("SECRETNAME-no-dir/out"));
+    assert_eq!(code, Some(32), "{err}");
+    assert!(err.contains("the --in file is mode 0644"), "{err}");
+    assert!(err.contains("the --out file: "), "{err}");
+    assert!(err.contains("Nothing was written."), "{err}");
+    assert!(!err.contains("SECRETNAME"), "{err}");
+    let (code, err) = run(&input);
+    assert_eq!(code, Some(8), "{err}");
+    assert!(err.contains("the --out file is the same file as the --in file"), "{err}");
+    assert!(!err.contains("SECRETNAME"), "{err}");
+}

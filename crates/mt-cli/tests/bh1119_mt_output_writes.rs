@@ -411,7 +411,7 @@ fn bh1119_mt_c3_failed_replacement_says_the_file_is_unchanged() {
     assert_write_failure(
         &o,
         &format!(
-            "mt: cannot write the output: {p}: File too large (os error 27). {p} is unchanged."
+            "mt: cannot write the output: the --out file: File too large (os error 27). The --out file is unchanged."
         ),
     );
     let e = err(&o);
@@ -438,7 +438,7 @@ fn bh1119_mt_c3_failed_new_file_leaves_nothing() {
     assert_write_failure(
         &o,
         &format!(
-            "mt: cannot write the output: {p}: File too large (os error 27). Nothing was written."
+            "mt: cannot write the output: the --out file: File too large (os error 27). Nothing was written."
         ),
     );
     let names: Vec<String> = std::fs::read_dir(d.path())
@@ -467,7 +467,7 @@ fn bh1119_mt_c3_missing_directory_says_nothing_was_written() {
     assert_write_failure(
         &o,
         &format!(
-            "mt: cannot write the output: {p}: No such file or directory (os error 2). \
+            "mt: cannot write the output: the --out file: No such file or directory (os error 2). \
              Nothing was written."
         ),
     );
@@ -488,7 +488,7 @@ fn bh1119_mt_c3_device_target_names_no_state() {
     assert_eq!(o.status.code(), Some(IO), "stderr:\n{e}");
     let last = last_line(&o);
     assert!(
-        last.starts_with("mt: cannot write the output: /dev/full: "),
+        last.starts_with("mt: cannot write the output: the --out file: "),
         "stderr:\n{e}"
     );
     assert!(!last.ends_with("is unchanged."), "{last}");
@@ -572,7 +572,7 @@ fn bh1119_mt_c3_stdio_alias_onto_a_file_names_no_state() {
     assert_eq!(o.status.code(), Some(IO), "stderr:\n{e}");
     let last = last_line(&o);
     assert!(
-        last.starts_with("mt: cannot write the output: /dev/stdout: "),
+        last.starts_with("mt: cannot write the output: the --out file: "),
         "stderr:\n{e}"
     );
     assert!(!last.ends_with("is unchanged."), "{last}");
@@ -626,8 +626,8 @@ fn bh1119_mt_i4_encode_in_equals_out_refused() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {p}"),
-        &format!("--in {p}"),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -648,8 +648,8 @@ fn bh1119_mt_i4_encode_out_hard_link_to_in_refused() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {}", relative(&d, &link).display()),
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -670,8 +670,8 @@ fn bh1119_mt_i4_encode_out_symlink_to_in_refused() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {}", relative(&d, &link).display()),
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -710,7 +710,7 @@ fn bh1119_mt_i4_encode_stdout_appends_to_in_refused() {
         &o,
         "encode",
         "standard output",
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -729,7 +729,7 @@ fn bh1119_mt_i4_decode_stdout_appends_to_in_refused() {
         &o,
         "decode",
         "standard output",
-        &format!("--in {}", relative(&d, &s).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&s).unwrap(), even_strings());
@@ -748,7 +748,7 @@ fn bh1119_mt_i4_inspect_stdout_appends_to_in_refused() {
         &o,
         "inspect",
         "standard output",
-        &format!("--in {}", relative(&d, &s).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&s).unwrap(), even_strings());
@@ -791,8 +791,8 @@ fn bh1119_mt_i4_refused_before_the_input_is_read() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {p}"),
-        &format!("--in {p}"),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&g).unwrap(), "not a transaction\n");
@@ -833,8 +833,8 @@ fn stream_alias_output_onto_the_input_is_refused() {
             REFUSED,
             &o,
             "encode",
-            &format!("--out {alias}"),
-            "--in tx.hex",
+            "the --out file",
+            "the --in file",
             false,
         );
         assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());

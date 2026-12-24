@@ -1786,7 +1786,8 @@ pub fn write_out_file_to(
             Ok(())
         }
         Err(e) => {
-            let p = validate::shown_path("--out", path);
+            // §6j J9: the file is named by its flag, never by its path.
+            let p = "the --out file";
             if validate::dense_value(&path.to_string_lossy()) {
                 let mut note = String::new();
                 for line in crate::refusal::wrap(crate::refusal::PURGE_LEAD, 68) {
@@ -1800,7 +1801,7 @@ pub fn write_out_file_to(
             }
             let state = match (&before, TargetState::look(path)) {
                 (TargetState::Regular(a), TargetState::Regular(b)) if *a == b => {
-                    format!(". {p} is unchanged.")
+                    ". The --out file is unchanged.".to_string()
                 }
                 (TargetState::Absent, TargetState::Absent) => ". Nothing was written.".to_string(),
                 _ => String::new(),

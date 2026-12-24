@@ -525,7 +525,7 @@ fn stdio_r48_repair_replaced_line() {
 fn stdio_r49_no_replaced_line_on_a_failed_write() {
     let r = row("R49");
     assert_eq!(
-        r.out, "mt: cannot write the output: d: Is a directory (os error 21)\n",
+        r.out, "mt: cannot write the output: the --out file: Is a directory (os error 21)\n",
         "{}",
         r.err
     );
@@ -542,7 +542,7 @@ fn stdio_r51_replaced_line_for_a_regular_file_under_dev_shm() {
 fn stdio_r52_in_equals_out_still_refused() {
     let r = row("R52");
     assert_eq!(
-        r.out, "mt encode: REFUSED — §8.2i, --out t.hex is the same file as --in t.hex\n1\n",
+        r.out, "mt encode: REFUSED — §8.2i, the --out file is the same file as the --in file\n1\n",
         "{}",
         r.err
     );
@@ -553,7 +553,7 @@ fn stdio_r52_in_equals_out_still_refused() {
 fn stdio_r53_out_dev_stdin_still_refused() {
     let r = row("R53");
     assert_eq!(
-        r.out, "mt encode: REFUSED — §8.2i, --out /dev/stdin is the same file as standard input\n",
+        r.out, "mt encode: REFUSED — §8.2i, the --out file is the same file as standard input\n",
         "{}",
         r.err
     );
@@ -589,7 +589,7 @@ fn stdio_q57_repair_out_equals_stdin_still_refused() {
     assert_eq!(r.code, Some(REFUSED), "{}", r.err);
     assert_eq!(
         r.out,
-        "mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input\nunchanged\n"
+        "mt repair: REFUSED — §8.2i, the --out file is the same file as standard input\nunchanged\n"
     );
 }
 
@@ -599,7 +599,7 @@ fn stdio_q58_repair_dash_out_equals_stdin_still_refused() {
     assert_eq!(r.code, Some(REFUSED), "{}", r.err);
     assert_eq!(
         r.out,
-        "mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input\nunchanged\n"
+        "mt repair: REFUSED — §8.2i, the --out file is the same file as standard input\nunchanged\n"
     );
 }
 
@@ -609,7 +609,7 @@ fn stdio_q59_repair_in_dash_out_equals_stdin_still_refused() {
     assert_eq!(r.code, Some(REFUSED), "{}", r.err);
     assert_eq!(
         r.out,
-        "mt repair: REFUSED — §8.2i, --out ty.txt is the same file as standard input\nunchanged\n"
+        "mt repair: REFUSED — §8.2i, the --out file is the same file as standard input\nunchanged\n"
     );
 }
 

@@ -1637,7 +1637,7 @@ pub fn grants_write(mode: u32) -> bool {
 #[cfg(not(unix))]
 pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     let what = match path {
-        Some(p) => shown_path("--in", p),
+        Some(_) => "the --in file".to_string(),
         None => "the redirected input".to_string(),
     };
     Some(Warning::new(
@@ -1659,7 +1659,8 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
     use std::os::unix::io::AsRawFd;
 
     let (md, label) = match path {
-        Some(p) => (std::fs::metadata(p).ok()?, shown_path("--in", p)),
+        // §6j J9: a file is named by its flag, never by its path.
+        Some(p) => (std::fs::metadata(p).ok()?, "the --in file".to_string()),
         None => {
             let f = std::io::stdin();
             let md = std::fs::File::from(
@@ -2826,11 +2827,9 @@ pub fn same_file_guard(
     if !same {
         return Ok(());
     }
+    // §6j J9: a file is named by its flag, never by its path.
     let name = |e: &Endpoint<'_>, flag: &str, std_name: &str| match e {
-        Endpoint::Path(p) => match dense_name(flag, &p.to_string_lossy()) {
-            Some(named) => named,
-            None => format!("{flag} {}", p.display()),
-        },
+        Endpoint::Path(_) => format!("the {flag} file"),
         _ => std_name.to_string(),
     };
     let out = name(&output, "--out", "standard output");

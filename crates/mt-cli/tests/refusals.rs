@@ -2969,9 +2969,11 @@ fn unclassified_bearer_flag_values_are_never_echoed() {
             let n = 2 + pl.before.len() + usize::from(!pl.joined);
             // FIX_stdio_contract D16 (§6j J9): an unreadable `--in` or
             // `--transaction` file is named by its flag, never by position or
-            // path; the purge block above still says mt did not print it.
+            // path; the purge block above still says mt did not print it. The
+            // `--out` write failure names it by its flag too.
             let phrase = match pl.flag {
                 "--in" | "--transaction" => format!("cannot read the {} file", pl.flag),
+                "--out" if want == IO => "cannot write the output: the --out file".to_string(),
                 _ => format!(
                     "the {} value (argument {n}, {} characters)",
                     pl.flag,
