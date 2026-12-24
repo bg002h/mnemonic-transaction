@@ -779,3 +779,12 @@ fn raw_fee_with_complete_operator_values_is_claimed() {
     assert!(r.err.contains("THE FEE IS CLAIMED"), "{}", r.err);
     assert!(!r.err.contains("THE FEE IS UNKNOWN"), "{}", r.err);
 }
+
+#[test]
+fn raw_fee_with_one_operator_value_missing_stays_unknown() {
+    let raw = mutated_raw_hex(|_| {});
+    let r = encode_offline(&raw, &["--input-value", "0:3"]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    assert!(r.err.contains("THE FEE IS UNKNOWN"), "{}", r.err);
+    assert!(!r.err.contains("THE FEE IS CLAIMED"), "{}", r.err);
+}

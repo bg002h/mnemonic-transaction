@@ -631,6 +631,10 @@ const Q3_BLOCK: &str = "\nCORRECTION APPLIED. 6 chunks needed repair:\n\
 /// Shared by the decode, verify and inspect text rows.
 fn assert_q3_block(err: &str) {
     assert!(!err.contains("complete WITHOUT it"), "{err}");
+    assert!(
+        err.contains("All chunks were recovered. A prefix may still have been used."),
+        "{err}"
+    );
     assert_eq!(
         err.matches("pos   8   read N, corrected to J\n").count(),
         1,

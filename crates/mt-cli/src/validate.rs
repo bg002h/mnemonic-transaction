@@ -304,7 +304,9 @@ pub fn value_guard(
             ),
         )
         .with_remedy(if node_answered {
-            "Before retrying, check the parent transactions and each input value."
+            "Before retrying, check the parent transactions and each input value. If \
+             they are right, mt will not encode this transaction: build one with a \
+             lower fee."
         } else {
             "Check the values with --input-value <index>:<amount>, or re-run with a \
              node reachable so mt can fetch them."

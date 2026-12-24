@@ -877,6 +877,12 @@ fn high_fee_after_node_answer_points_to_parent_values() {
     assert!(out.is_empty() && err.contains("§8.2b"), "{err}");
     let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("check the parent transactions"), "{err}");
+    assert!(
+        flat.contains(
+            "If they are right, mt will not encode this transaction: build one with a lower fee."
+        ),
+        "{err}"
+    );
     assert!(!flat.contains("re-run with a node reachable"), "{err}");
 }
 
