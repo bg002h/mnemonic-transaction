@@ -770,6 +770,83 @@ fn restore_elided(
 mod tests {
     use super::*;
 
+    /// The strings of a set over `txid`, 120 bytes long.
+    fn set(txid: char) -> Vec<String> {
+        pipeline::encode(&[0x5a; 120], &txid.to_string().repeat(64)).unwrap()
+    }
+
+    /// `s` with `n` symbols from position `at` replaced by others.
+    fn damaged(s: &str, at: usize, n: usize) -> String {
+        s.chars()
+            .enumerate()
+            .map(|(i, c)| match c {
+                'q' if (at..at + n).contains(&i) => 'p',
+                _ if (at..at + n).contains(&i) => 'q',
+                c => c,
+            })
+            .collect()
+    }
+
+    /// mt54-test-nits (mt20-noconflict): elided peers that disagree about the
+    /// prefix settle nothing, so no failed line is retried.
+    #[test]
+    fn mt54_test_nits_peer_prefix_conflict() {
+        let (a, b) = (set('1'), set('2'));
+        let failed = damaged(&a[1], 3, 5);
+        let mut lines = vec![b[0].clone(), a[0].clone(), failed.clone()];
+        retry_elided_with_peer_prefix(&mut lines, &[true; 3]);
+        assert_eq!(lines[2], failed);
+        // The control: with agreeing peers the same line is restored.
+        let mut lines = vec![a[0].clone(), a[0].clone(), failed];
+        retry_elided_with_peer_prefix(&mut lines, &[true; 3]);
+        assert_eq!(lines[2], a[1]);
+    }
+
+    /// mt54-test-nits (mt20-noverify): a retry that still does not read leaves
+    /// the line as it was.
+    #[test]
+    fn mt54_test_nits_peer_prefix_verified() {
+        let a = set('1');
+        let failed = damaged(&damaged(&a[1], 3, 5), 30, 8);
+        let mut lines = vec![a[0].clone(), failed.clone()];
+        retry_elided_with_peer_prefix(&mut lines, &[true; 2]);
+        assert_eq!(lines[1], failed);
+    }
+
+    /// mt54-test-nits (mt19-plural): one and several, in a set with elided
+    /// lines.
+    #[test]
+    fn mt54_test_nits_length_plural() {
+        let report = |extra: &[usize]| {
+            let line = |n: usize| format!("mt1{}", "q".repeat(n));
+            let mut strings = vec![line(40); 3];
+            strings.extend(extra.iter().map(|d| line(40 + d)));
+            let failed: Vec<usize> = (4..=strings.len()).collect();
+            let mut elided = vec![false; strings.len()];
+            elided[0] = true;
+            let read = ReadStrings {
+                strings,
+                notes: Vec::new(),
+                elided,
+                prefix_fallback: None,
+                free: true,
+            };
+            length_report(&read, &failed, "decode").unwrap().to_string()
+        };
+        let one = report(&[1]);
+        assert!(
+            one.contains("1 string is the wrong length for this set\n"),
+            "{one}"
+        );
+        assert!(one.contains("1 character is EXTRA"), "{one}");
+        let two = report(&[2, 2]);
+        assert!(
+            two.contains("2 strings are the wrong length for this set\n"),
+            "{two}"
+        );
+        assert!(two.contains("2 characters are EXTRA"), "{two}");
+    }
+
     const A: &str =
         "mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax";
     const B: &str =

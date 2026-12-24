@@ -36,11 +36,7 @@ fn run_rows(bindir: &str, bash_env: Option<&str>) -> (Option<i32>, String) {
         .current_dir(d)
         .env(
             "PATH",
-            format!(
-                "{}:{}",
-                installed.display(),
-                std::env::var("PATH").unwrap()
-            ),
+            format!("{}:{}", installed.display(), std::env::var("PATH").unwrap()),
         )
         .env("ROWTMP", d.join("tmp"))
         .env_remove("BASH_ENV");
