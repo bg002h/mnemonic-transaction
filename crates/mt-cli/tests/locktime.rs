@@ -378,3 +378,15 @@ fn hex_file(tx: &bitcoin::Transaction) -> tempfile::NamedTempFile {
     }
     f
 }
+
+/// mt-t1-report-row-width: the report row still says which confirmation the
+/// lock counts from, and is no wider than the rows around it.
+#[test]
+fn mt_t1_report_row_width_the_relative_row_is_short() {
+    let row = locktime_row(&with_relative(0x0000_FFFF, 0));
+    assert_eq!(
+        row,
+        "LOCKTIME  RELATIVE LOCK 65535 BLOCKS ON INPUT 0  after its coin confirms"
+    );
+    assert!(row.chars().count() <= 76, "{}: {row}", row.chars().count());
+}

@@ -18,6 +18,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The ms1 refusal covers grouped and quoted shares. A complete wrapped base64 PSBT remains accepted.
 - Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
 - The no-node texts no longer promise that a node answers for a relative lock. A report whose only lock is relative shows the current height again.
+- The report's RELATIVE LOCK row is shorter: `after its coin confirms`.
 
 ### Fixed
 

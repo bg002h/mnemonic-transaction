@@ -316,10 +316,7 @@ impl Locks {
             rows.push(self.absolute.report_row(chain));
         }
         for r in &self.relative {
-            rows.push(format!(
-                "{}   counted from the block that confirms the coin it spends",
-                r.legend()
-            ));
+            rows.push(format!("{}  after its coin confirms", r.legend()));
         }
         if self.absolute == Lock::None && !self.relative.is_empty() {
             if let Some(h) = chain.height {
