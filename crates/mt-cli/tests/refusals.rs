@@ -3216,3 +3216,78 @@ fn mt_half_signed_multisig_accepted() {
         );
     }
 }
+
+/// mt-half-signed-multisig-accepted, review-astra-a1-mt-5 M2: the
+/// byte-identical fast path of `verify` does not say OK to a half-signed
+/// multisig.
+#[test]
+fn mt_half_signed_multisig_verify_fast_path() {
+    let der = {
+        let mut s = vec![0x30, 68, 2, 32];
+        s.extend([0x11u8; 32]);
+        s.extend([2, 32]);
+        s.extend([0x22u8; 32]);
+        s.push(1);
+        s
+    };
+    let mut script = vec![0x52u8];
+    for i in 1..=3u8 {
+        script.extend([33, 2]);
+        script.extend([i; 32]);
+    }
+    script.extend([0x53, 0xae]);
+    let script_sig = |items: &[&[u8]]| {
+        let mut b = bitcoin::script::Builder::new();
+        for i in items {
+            b = b.push_slice(<&bitcoin::script::PushBytes>::try_from(*i).unwrap());
+        }
+        b.into_script()
+    };
+    let spend = |witness: bitcoin::Witness, script_sig: bitcoin::ScriptBuf| {
+        bitcoin::consensus::encode::serialize_hex(&bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn {
+                previous_output: bitcoin::OutPoint {
+                    txid: "11".repeat(32).parse().unwrap(),
+                    vout: 0,
+                },
+                script_sig,
+                sequence: bitcoin::Sequence(0xFFFF_FFFD),
+                witness,
+            }],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(999_000),
+                script_pubkey: bitcoin::ScriptBuf::from(vec![0x6a]),
+            }],
+        })
+    };
+    let raw = spend(
+        bitcoin::Witness::from_slice(&[vec![], der.clone(), vec![], script.clone()]),
+        bitcoin::ScriptBuf::new(),
+    );
+    let bytes = (0..raw.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).unwrap())
+        .collect::<Vec<u8>>();
+    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&bytes).unwrap();
+    let strings =
+        mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string()).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), &raw).unwrap();
+    let o = mt()
+        .args(["verify", "--transaction"])
+        .arg(file.path())
+        .write_stdin(strings.join("\n"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains(
+            "mt verify: REFUSED — §8.1, input 0 is half-signed: 1 of 2 required signatures present"
+        ),
+        "{err}"
+    );
+    assert!(!err.contains("mt verify: OK"), "{err}");
+}

@@ -2943,6 +2943,12 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let got = txid_display(&supplied, "verify", Subject::Input)?;
             if bytes.as_slice() == supplied.as_slice() {
                 let tx = decode_tx(&supplied, "verify", Subject::Input)?;
+                // Equal bytes are not a signed transaction: a half-signed
+                // multisig is refused here as `encode` refuses it.
+                validate::multisig_complete_guard(&tx, &supplied_spent).map_err(|mut r| {
+                    r.verb = "verify".into();
+                    r
+                })?;
                 let bare = validate::inputs_without_signature(&tx, &supplied_spent);
                 if !bare.is_empty() {
                     let _ = writeln!(

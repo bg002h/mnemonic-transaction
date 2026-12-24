@@ -24,7 +24,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 - Given both `--to` and `--to-label`, the legend prints a second `TO LABEL` line. An empty value counts as not supplied.
 - `--from`, `--to` and `--to-label` holding a line break or another control character are refused (exit 64).
-- A multisig input with fewer signatures than its script needs is refused (exit 2).
+- A multisig input with fewer signatures than its script needs is refused (exit 2), also by `mt verify --transaction` when the file holds the same bytes as the strings.
 - A set refused for mixed or inconsistent chunks also names the strings that did not read.
 - The high-fee refusal and the raw-hex fee warning say what a node or the typed input values already settled.
 - A repeated `-`, `--elide-prefix` on an unread version, a corrected character (now shown in uppercase) and an unreadable plate are reworded.
