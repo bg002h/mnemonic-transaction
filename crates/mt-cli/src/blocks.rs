@@ -434,23 +434,32 @@ pub fn redirected_output_warning(
 /// is *cut now or check first*. The recovery-time wording — *"look this txid up
 /// in a block explorer"* — is useless here, because there is nothing to look up
 /// yet and the choice is still open.
-pub fn encode_no_node_warning() -> crate::refusal::Warning {
+pub fn encode_no_node_warning(has_relative_lock: bool) -> crate::refusal::Warning {
+    // A node is never asked when a coin confirmed, so it is not promised to
+    // answer for a relative lock.
+    let relative = if has_relative_lock {
+        "\n(nLockTime only: a node does not tell mt whether a relative lock has passed)"
+    } else {
+        ""
+    };
     crate::refusal::Warning::new(
         if crate::node::is_offline() {
             "--offline: no node was asked — mt did not check the chain before you cut."
         } else {
             "no bitcoind reachable — mt could not check the chain before you cut."
         },
-        "These are the questions a node would have answered, and mt has NOT:\n\
-         \n\
-         \x20 - are these inputs still unspent, or did something else take them?\n\
-         \x20 - what fee does this actually pay?\n\
-         \x20 - how far away is the locktime, in real blocks?\n\
-         \n\
-         Engraving takes about 21 minutes per plate and is permanent. Running \
-         mt again with a node reachable takes seconds and answers all three. \
-         If the inputs turn out to be spent, the plate is scrap the moment it \
-         leaves the machine.",
+        format!(
+            "These are the questions a node would have answered, and mt has NOT:\n\
+             \n\
+             \x20 - are these inputs still unspent, or did something else take them?\n\
+             \x20 - what fee does this actually pay?\n\
+             \x20 - how far away is the locktime, in real blocks?{relative}\n\
+             \n\
+             Engraving takes about 21 minutes per plate and is permanent. Running \
+             mt again with a node reachable takes seconds and answers all three. \
+             If the inputs turn out to be spent, the plate is scrap the moment it \
+             leaves the machine."
+        ),
     )
 }
 

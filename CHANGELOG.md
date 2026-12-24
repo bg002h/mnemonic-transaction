@@ -24,6 +24,9 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The sighash refusal says what the flag it saw leaves bound.
 - The ms1 refusal covers shares grouped by any mark, quoted or labelled. A note naming ms1 beside an mt1 set, and a complete wrapped base64 PSBT, remain accepted.
 - Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
+- The no-node texts no longer promise that a node answers for a relative lock. A report whose only lock is relative shows the current height again.
+- The report's RELATIVE LOCK row is shorter: `after its coin confirms`.
+- The report says that a lock in SECONDS is measured by the median time of past blocks.
 
 ### Fixed
 
