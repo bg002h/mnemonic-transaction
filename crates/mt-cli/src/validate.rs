@@ -2363,23 +2363,20 @@ pub fn chunk_ceiling_guard(chunks: usize) -> Result<(), Refusal> {
 
 // ── §8.9 — secrets ───────────────────────────────────────────────────────────
 
-/// Bug hunt 2026-11-25 T2: the 64-byte head above missed an ms1 string later
-/// in the input (after a set of mt1 strings, or after a long comment line).
-/// This scans EVERY whitespace-separated token of a text input for an `ms1`
-/// codex32 string: the token, lowercased, starts `ms1` and the rest is
-/// non-empty and all bech32 characters. The charset test keeps a line of
-/// wrapped base64 (whose start is random) from tripping it.
-///
-/// The scan only reads the bytes; nothing is stripped from what `sniff`
-/// receives. A binary PSBT never reaches it: see [`is_binary_psbt`].
+/// A written share can be grouped, quoted, or attached to a label.
+/// Recognise a body even if its first symbol was mistyped. No body
+/// bytes are included in a diagnostic.
 fn ms1_token_anywhere(raw: &[u8]) -> bool {
     const BECH32: &[u8] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    raw.split(|b| b.is_ascii_whitespace()).any(|t| {
-        t.len() > 3
-            && t[..3].eq_ignore_ascii_case(b"ms1")
-            && t[3..]
-                .iter()
-                .all(|b| BECH32.contains(&b.to_ascii_lowercase()))
+    raw.windows(3).enumerate().any(|(i, prefix)| {
+        if !prefix.eq_ignore_ascii_case(b"ms1") || (i > 0 && raw[i - 1].is_ascii_alphanumeric()) {
+            return false;
+        }
+        let mut symbols = raw[i + 3..]
+            .iter()
+            .filter(|b| !b.is_ascii_whitespace() && **b != b'-');
+        let valid = |b: &u8| BECH32.contains(&b.to_ascii_lowercase());
+        symbols.next().is_some_and(valid) || symbols.take(4).filter(|b| valid(b)).count() == 4
     })
 }
 
@@ -2418,6 +2415,14 @@ pub fn secret_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         head.trim_start().starts_with("ms1") || head.contains("\nms1") || ms1_token_anywhere(raw);
     if !looks_secret {
         return Ok(());
+    }
+    // A line break may put an incidental ms1 at a base64 boundary.
+    // Only a complete parsed object establishes that every byte belongs to it.
+    if let Ok(crate::input::Input::Psbt(bytes)) = crate::input::sniff(raw) {
+        let mut rest = bytes.as_slice();
+        if bitcoin::Psbt::deserialize_from_reader(&mut rest).is_ok() && rest.is_empty() {
+            return Ok(());
+        }
     }
     // The refusal NEVER interpolates the input. Not a prefix, not a length in
     // characters, not "what was seen" -- an ms1 body is secret seed entropy and

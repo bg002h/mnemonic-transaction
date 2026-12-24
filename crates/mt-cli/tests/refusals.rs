@@ -924,6 +924,13 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
         format!("# backup of my seed, written 2026-11-25, keep safe and never share!!\n{MS1}\n");
     let mid_line = format!("{EVEN_MT1}seed: {} plate 1\n", MS1.to_uppercase());
     for (label, body) in [
+        ("spaced", &format!("{EVEN_MT1}ms1 {}", &MS1[3..])),
+        ("json", &format!("{EVEN_MT1}{{\"seed\":\"{MS1}\"}}")),
+        ("colon", &format!("{EVEN_MT1}seed:{MS1}")),
+        ("bom", &format!("{EVEN_MT1}\u{feff}{MS1}")),
+        ("nbsp", &format!("{EVEN_MT1}\u{a0}{MS1}")),
+        ("group", &format!("{EVEN_MT1}{}-{}", &MS1[..6], &MS1[6..])),
+        ("typo", &format!("{EVEN_MT1}ms1b{}", &MS1[4..])),
         ("after-set", &after_set),
         ("after-comment", &after_comment),
         ("mid-line", &mid_line),
@@ -948,6 +955,33 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
             assert!(out.stdout.is_empty(), "{label}/{verb} wrote to stdout");
         }
     }
+
+    // Place a line that reads as an ms1 token inside a complete PSBT.
+    let mut psbt =
+        bitcoin::Psbt::deserialize(&b64_decode(&s(&base(), "finalized_psbt_b64"))).unwrap();
+    let marker = "ms1qqqqq";
+    let wrapped = (0..3)
+        .find_map(|pad| {
+            let mut value = vec![0; pad];
+            value.extend(b64_decode(marker));
+            psbt.unknown.insert(
+                bitcoin::psbt::raw::Key {
+                    type_value: 0xaa,
+                    key: vec![1],
+                },
+                value,
+            );
+            let text = b64_encode(&psbt.serialize());
+            text.contains(marker)
+                .then(|| text.replace(marker, &format!("\n{marker}\n")))
+        })
+        .unwrap();
+    let (_, err, rc) = encode(&wrapped, &[]);
+    assert_eq!(rc, Some(OK), "{err}");
+    let (_, err, _) = encode(&format!("{wrapped}!!!!"), &[]);
+    assert!(err.contains("§8.9"));
+    let (_, err, _) = encode(&format!("{}\n{}", "12".repeat(32), "34".repeat(32)), &[]);
+    assert!(!err.contains("§8.9"));
 
     // The control: the same set with no ms1 still verifies.
     let f = tmp(EVEN_MT1);
@@ -2935,7 +2969,8 @@ fn the_low_fee_warning_prints_fee_then_size_and_stops_at_ten() {
 #[test]
 fn sighash_explanation_distinguishes_input_and_output_scope() {
     for (flag, phrase) in [(0x81, "all outputs"), (0x03, "corresponding output")] {
-        let mut tx: bitcoin::Transaction = deserialize(&hex_to_bytes(&s(&base(), "raw_hex"))).unwrap();
+        let mut tx: bitcoin::Transaction =
+            deserialize(&hex_to_bytes(&s(&base(), "raw_hex"))).unwrap();
         let mut sig = vec![1; 64];
         sig.push(flag);
         tx.input[0].witness = bitcoin::Witness::from_slice(&[sig]);
