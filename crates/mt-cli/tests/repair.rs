@@ -1216,6 +1216,83 @@ fn mt_set_mismatch_hides_unreadable_string() {
     assert!(err.contains("string 2:"), "{err}");
 }
 
+/// mt-unreadable-beside-foreign-false-count: a string holding characters that
+/// are not in the alphabet is said to, not to differ in more than 4, with a
+/// foreign plate beside it and without.
+#[test]
+fn mt_unreadable_beside_foreign_false_count() {
+    fn outside(s: &str) -> String {
+        let mut c: Vec<char> = s.chars().collect();
+        c[20] = '!';
+        c[25] = '!';
+        c.into_iter().collect()
+    }
+    let foreign = strings("uneven")[0].clone();
+    let run = |verb: &str, input: &[String]| {
+        let o = mt().arg(verb).write_stdin(lines(input)).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(o.status.code(), Some(INVALID), "{verb}: {err}");
+        err
+    };
+    for verb in ["decode", "verify", "inspect", "repair"] {
+        let mut one = strings("even");
+        one[1] = outside(&one[1]);
+        let mut two = one.clone();
+        two[0] = outside(&two[0]);
+        let mut mixed = one.clone();
+        mixed[0] = uncorrectable(&mixed[0]);
+        // Without a foreign plate.
+        let err = run(verb, &two);
+        assert!(
+            err.contains(
+                "strings 1, 2 could not be read: they hold characters that are not in the alphabet"
+            ),
+            "{verb}: {err}"
+        );
+        assert!(
+            !err.contains("more than 4 characters differ"),
+            "{verb}: {err}"
+        );
+        assert!(err.contains("Re-read that plate"), "{verb}: {err}");
+        // Beside one.
+        one.push(foreign.clone());
+        let err = run(verb, &one);
+        assert!(err.contains("set id"), "{verb}: {err}");
+        assert!(
+            err.contains("string 2 could not be read: it holds characters that are not in the alphabet. Read that plate again."),
+            "{verb}: {err}"
+        );
+        assert!(
+            !err.contains("more than 4 characters differ"),
+            "{verb}: {err}"
+        );
+        two.push(foreign.clone());
+        let err = run(verb, &two);
+        assert!(
+            err.contains("strings 1, 2 could not be read: they hold characters that are not in the alphabet. Read those plates again."),
+            "{verb}: {err}"
+        );
+        // Each string is named under its own reason.
+        mixed.push(foreign.clone());
+        let err = run(verb, &mixed);
+        assert!(
+            err.contains(
+                "string 1 could not be read: more than 4 characters differ from what was engraved."
+            ),
+            "{verb}: {err}"
+        );
+        assert!(
+            err.contains(
+                "string 2 could not be read: it holds characters that are not in the alphabet."
+            ),
+            "{verb}: {err}"
+        );
+    }
+}
+
 /// mt-repair-j2-before-separator: the separator setting is judged before
 /// stdin is claimed twice, as on the other verbs.
 #[test]

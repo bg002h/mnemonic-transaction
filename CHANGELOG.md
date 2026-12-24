@@ -29,7 +29,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The high-fee refusal and the raw-hex fee warning say what a node or the typed input values already settled.
 - A repeated `-`, `--elide-prefix` on an unread version, a corrected character (now shown in uppercase) and an unreadable plate are reworded.
 - A lone 64/65-byte witness element with an undefined opcode inside a branch also warns `may NOT be signed`.
-- With a node, the signature checks read the script of the coin, not the one a PSBT's `witness_utxo` claims.
+- With a node, the signature checks read the script of the coin, not the one a PSBT's `witness_utxo` claims; the first check uses the script the PSBT claims, before a node is asked.
 - The `--out` write failure, the same-file refusals and the file-mode warning name `the --in file` / `the --out file`, never the path.
 - The sighash refusal says what the flag it saw leaves bound.
 - The ms1 refusal covers shares grouped by any mark, quoted or labelled. A note naming ms1 beside an mt1 set, and a complete wrapped base64 PSBT, remain accepted.

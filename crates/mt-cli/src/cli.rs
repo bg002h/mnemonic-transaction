@@ -3513,11 +3513,18 @@ pub fn explain_failure(
             .iter()
             .filter_map(|&p| strings.get(p - 1).map(String::as_str))
             .collect();
-        let list = unreadable
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let (outside, others) = split_outside_alphabet(read, unreadable.iter());
+        let mut verdict = Vec::new();
+        if !others.is_empty() {
+            verdict.push(format!(
+                "string {} could not be read: more than 4 characters differ \
+                 from what was engraved",
+                others.join(", ")
+            ));
+        }
+        if !outside.is_empty() {
+            verdict.push(outside_alphabet_verdict(&outside));
+        }
         // An unreadable string could be ANY chunk, so the best case is that each
         // one is a chunk not otherwise present.
         let accounted = match count {
@@ -3545,10 +3552,7 @@ pub fn explain_failure(
             Exit::INVALID,
             verb,
             "§1.1",
-            format!(
-                "string {list} could not be read: more than 4 characters differ \
-                 from what was engraved"
-            ),
+            verdict.join("; "),
             format!(
                 "BCH repairs up to 4 wrong characters per string. Past that it \
                  cannot tell which are wrong, so it refuses rather than guessing \
@@ -3566,6 +3570,34 @@ pub fn explain_failure(
     set_failure(verb, e, &stack_hint)
 }
 
+/// The strings among `unreadable` (1-based) holding a character that is not in
+/// the alphabet, and the rest. BCH's limit of 4 says nothing about the former.
+fn split_outside_alphabet<'a>(
+    read: &read_strings::ReadStrings,
+    unreadable: impl Iterator<Item = &'a usize>,
+) -> (Vec<String>, Vec<String>) {
+    let (outside, rest): (Vec<usize>, Vec<usize>) = unreadable.copied().partition(|&n| {
+        matches!(
+            pipeline::decode_chunk(&read.strings[n - 1], None),
+            Err(mt_codec::Error::InvalidChar { .. })
+        )
+    });
+    let text = |v: Vec<usize>| v.iter().map(usize::to_string).collect();
+    (text(outside), text(rest))
+}
+
+fn outside_alphabet_verdict(list: &[String]) -> String {
+    let (s, they) = if list.len() == 1 {
+        ("", "it holds")
+    } else {
+        ("s", "they hold")
+    };
+    format!(
+        "string{s} {} could not be read: {they} characters that are not in the alphabet",
+        list.join(", ")
+    )
+}
+
 /// [`set_failure`], with the strings that did not read named after it: a
 /// wrong length by the length report's own verdict and list, any other by the
 /// unreadable verdict.
@@ -3580,15 +3612,14 @@ fn beside_set_failure(
         .as_ref()
         .and_then(|r| r.verbatim.clone())
         .unwrap_or_default();
-    let others: Vec<String> = unreadable
-        .iter()
-        .filter(|n| {
+    let (outside, others) = split_outside_alphabet(
+        read,
+        unreadable.iter().filter(|n| {
             !listed
                 .lines()
                 .any(|l| l.starts_with(&format!("string {n}:")))
-        })
-        .map(usize::to_string)
-        .collect();
+        }),
+    );
     let mut hint = String::new();
     if !others.is_empty() {
         hint = format!(
@@ -3596,6 +3627,17 @@ fn beside_set_failure(
              was engraved.",
             if others.len() == 1 { "" } else { "s" },
             others.join(", ")
+        );
+    }
+    if !outside.is_empty() {
+        let plates = if outside.len() == 1 {
+            "that plate"
+        } else {
+            "those plates"
+        };
+        hint = format!(
+            "{hint}\n\n{}. Read {plates} again.",
+            outside_alphabet_verdict(&outside)
         );
     }
     if let Some(r) = &length {

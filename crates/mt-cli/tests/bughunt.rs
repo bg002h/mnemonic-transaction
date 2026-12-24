@@ -1273,7 +1273,8 @@ fn bughunt_mt_07c_non_ascii_in_the_prefix_line_with_elided_lines_refuses() {
 
 /// R7 (architect QC2, option c): with a second intact full line, the prefix is
 /// taken from it, the set reads through the main path, and the unreadable
-/// string 1 is refused with the same first line (richer mechanism follows).
+/// string 1 is refused there (richer mechanism follows). The main path says
+/// its `é` is not in the alphabet (mt-unreadable-beside-foreign-false-count).
 #[test]
 fn bughunt_mt_07d_second_full_line_supplies_the_prefix() {
     let st = even_strings();
@@ -1293,7 +1294,7 @@ fn bughunt_mt_07d_second_full_line_supplies_the_prefix() {
     assert!(out.stdout.is_empty(), "stdout not empty");
     assert_eq!(
         e.lines().next().unwrap_or(""),
-        "mt decode: REFUSED — §1.1, string 1 could not be read: more than 4 characters differ from what was engraved"
+        "mt decode: REFUSED — §1.1, string 1 could not be read: it holds characters that are not in the alphabet"
     );
     let flat = e.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
