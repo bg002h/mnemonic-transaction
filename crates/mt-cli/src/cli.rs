@@ -233,7 +233,7 @@ struct EncodeArgs {
     #[arg(long, value_name = "N", conflicts_with = "qr")]
     group_size: Option<usize>,
 
-    /// Separator to use with `--group-size`. **Whitespace only, never a newline.**
+    /// Separator to use with `--group-size`. **Horizontal whitespace only.**
     ///
     /// `read_strings` strips whitespace within a line (a newline ends a string,
     /// so it is refused), so any other separator produces an artifact `mt`'s own
@@ -520,7 +520,7 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
     // mt's own definitions, which carry nothing the operator typed.
     if let Some(ContextValue::Strings(v)) = e.get(ContextKind::ValidValue) {
         if !v.is_empty() {
-        text.push_str(&format!("  [possible values: {}]\n", v.join(", ")));
+            text.push_str(&format!("  [possible values: {}]\n", v.join(", ")));
         }
     }
     let mut tips: Vec<String> = Vec::new();
@@ -1000,7 +1000,7 @@ fn encode(
     offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "encode")?;
     // A setting, judged from the command line alone, so before any input is
     // read (exit-code spec R2).
-    separator_guard(&args.separator, "encode")?;
+    separator_guard(args.group_size, &args.separator, "encode")?;
     in_with_dash_guard(
         in_names_path(&args.r#in),
         !args.stdin_dash.is_empty(),
@@ -4039,7 +4039,30 @@ fn parse_input_values(raw: &[String]) -> Result<Vec<(u32, u64)>, Refusal> {
 ///
 /// `encode` and `repair` both print strings to engrave, so both run it, before
 /// any input is read.
-pub fn separator_guard(sep: &str, verb: &str) -> Result<(), Refusal> {
+pub fn separator_guard(size: Option<usize>, sep: &str, verb: &str) -> Result<(), Refusal> {
+    let Some(size) = size else { return Ok(()) };
+    if size == 0 {
+        return Err(Refusal::new(
+            Exit::USAGE,
+            verb,
+            "§1.1e",
+            "--group-size must be positive",
+            "Omit --group-size for ungrouped output.",
+        ));
+    }
+    if !sep.contains('\n')
+        && sep
+            .chars()
+            .any(|c| c != '\t' && (c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')))
+    {
+        return Err(Refusal::new(
+            Exit::USAGE,
+            verb,
+            "§1.1e",
+            "unsafe control or line break in --separator",
+            "Use a space or tab to keep the whole string visible on one line.",
+        ));
+    }
     if sep.chars().all(read_strings::is_grouping_whitespace) {
         return Ok(());
     }

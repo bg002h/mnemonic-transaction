@@ -265,7 +265,7 @@ fn repair(
     call: &mut Call<'_, '_>,
 ) -> Result<(), Refusal> {
     const VERB: &str = "repair";
-    separator_guard(&req.separator, VERB)?;
+    separator_guard(req.group_size, &req.separator, VERB)?;
     in_with_dash_guard(req.input.is_some(), req.stdin_dash, VERB)?;
     // §6j J1 / FIX_in_dash_stdin D1: `--in -` is the `-` form from here on.
     let mut input = req.input.clone();

@@ -130,7 +130,15 @@ fn a_flag_combination_mt_checks_itself_is_usage() {
 #[test]
 fn a_bad_separator_is_usage_before_any_input_is_read() {
     let (code, _, err) = run(
-        &["encode", "--separator", "x", "--in", "/nonexistent/tx.hex"],
+        &[
+            "encode",
+            "--group-size",
+            "4",
+            "--separator",
+            "x",
+            "--in",
+            "/nonexistent/tx.hex",
+        ],
         "",
     );
     assert_eq!(code, Some(USAGE), "{err}");

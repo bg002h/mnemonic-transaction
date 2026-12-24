@@ -2517,7 +2517,7 @@ pub fn same_file_guard(
     output: mnemonic_io_lib::write::Endpoint<'_>,
     input: Option<mnemonic_io_lib::write::Endpoint<'_>>,
 ) -> Result<(), Refusal> {
-    use mnemonic_io_lib::write::{Endpoint, same_file};
+    use mnemonic_io_lib::write::{same_file, Endpoint};
     let Some(input) = input else {
         return Ok(());
     };
@@ -2633,7 +2633,7 @@ mod mode_wording_tests {
 
 #[cfg(test)]
 mod argv_carrier_tests {
-    use super::{Carrier, argv_carrier};
+    use super::{argv_carrier, Carrier};
 
     /// C2: the elided arm's threshold is 37 squashed symbols, its exclusions
     /// are a `1`/`b`/`i`/`o` anywhere and an all-hex run, and the grouped forms

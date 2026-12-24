@@ -144,14 +144,26 @@ fn bh1119_mt_i9_non_whitespace_wins_over_newline() {
     );
 }
 
-/// Guard: every whitespace separator without a newline is still admitted, and
+#[test]
+fn grouping_arguments_apply_only_to_active_grouping() {
+    assert_eq!(encode_with(&["--group-size", "0"]).0, Some(USAGE));
+    assert_eq!(encode_with(&["--separator", "-"]).0, Some(0));
+}
+#[test]
+fn unsafe_grouping_controls_are_refused() {
+    for sep in ["\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        assert_eq!(
+            encode_with(&["--group-size", "5", "--separator", sep]).0,
+            Some(USAGE)
+        );
+    }
+}
+/// Guard: supported horizontal whitespace remains admitted, and
 /// `mt decode` reads the result back to the same transaction.
 #[test]
 fn bh1119_mt_i9_encode_admits_every_separator_decode_admits() {
     let raw = raw_hex();
-    for sep in [
-        "", " ", "\t", "  ", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}",
-    ] {
+    for sep in ["", " ", "\t", "  ", "\u{a0}"] {
         let (rc, out, err) = encode_with(&["--group-size", "5", "--separator", sep]);
         assert_eq!(rc, Some(0), "separator {sep:?} refused:\n{err}");
         let f = file_with(&out);
