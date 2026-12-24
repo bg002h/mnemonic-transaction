@@ -204,6 +204,9 @@ pub fn legend(
         }
     );
 
+    let from = from.filter(|f| !f.trim().is_empty());
+    let to = to.filter(|f| !f.trim().is_empty());
+    let to_label = to_label.filter(|f| !f.trim().is_empty());
     match from {
         Some(f) => {
             let _ = writeln!(s, "    FROM WALLET {f}");
@@ -246,6 +249,9 @@ pub fn legend(
         (None, _) => {
             let _ = writeln!(s, "    TO ????????   <-- NOT SUPPLIED");
         }
+    }
+    if let (Some(_), Some(label)) = (to, to_label) {
+        let _ = writeln!(s, "    TO LABEL {label}   <-- LABEL ONLY, unverified");
     }
     for line in lock.legend() {
         let _ = writeln!(s, "    {line}");

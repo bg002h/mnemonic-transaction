@@ -1480,6 +1480,17 @@ fn the_legend_prints_the_amount_when_there_is_only_one_output() {
     assert!(!err.contains("NO AMOUNT on the TO line"), "{err}");
 }
 
+#[test]
+fn legend_empty_names_and_explicit_label() {
+    let raw = s(&base(), "raw_hex");
+    let (_, err, rc) = encode(&raw, &["--from", "", "--to", ""]);
+    assert_eq!(rc, Some(OK));
+    assert!(err.contains("FROM WALLET and TO are NOT SUPPLIED"));
+    let (_, err, rc) = encode(&raw, &["--to", "11223344", "--to-label", "alice"]);
+    assert_eq!(rc, Some(OK));
+    assert!(err.contains("TO 11223344") && err.contains("alice   <-- LABEL ONLY, unverified"));
+}
+
 /// **§8.2c's ACTUAL per-input requirement**, which has had no test since it was
 /// written. A fold check found that a `refusals.toml` entry I added claiming to
 /// cover it named `parse_input_values` — a **different guard with a confusingly
