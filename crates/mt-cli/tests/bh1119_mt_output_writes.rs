@@ -496,6 +496,56 @@ fn bh1119_mt_c3_device_target_names_no_state() {
     assert!(last.ends_with(')'), "ends with the OS error: {last}");
 }
 
+/// consumers-old-io-lib-fifo-guard (mnemonic-io-lib 0.1.7): `--out` naming a
+/// FIFO that other users could have opened is refused and gets no byte. (Another
+/// user's FIFO or device needs a second user; io-lib tests those itself.) The
+/// control is a 0600 FIFO, which is written.
+#[test]
+fn consumers_old_io_lib_fifo_guard() {
+    use std::io::{Read, Write};
+    for (mode, refused) in [("644", true), ("600", false)] {
+        let (d, tx) = even_hex_file();
+        let fifo = d.path().join("f");
+        let made = Command::new("mkfifo")
+            .args(["-m", mode])
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // Read-write: neither this open nor mt's blocks, and what mt wrote
+        // stays in the pipe until it is read below.
+        let mut held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let o = run(mt()
+            .args(["encode", "--in"])
+            .arg(&tx)
+            .arg("--out")
+            .arg(&fifo));
+        held.write_all(b"END").unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.ends_with(b"END") {
+            let n = held.read(&mut buf).unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        let e = err(&o);
+        if refused {
+            assert_eq!(o.status.code(), Some(IO), "{mode} stderr:\n{e}");
+            assert!(
+                norm(&e).contains("a FIFO other users could have opened"),
+                "stderr:\n{e}"
+            );
+            assert_eq!(got, b"END", "bytes reached a FIFO of mode {mode}");
+        } else {
+            assert_eq!(o.status.code(), Some(OK), "{mode} stderr:\n{e}");
+            assert!(got.starts_with(b"mt1"), "{mode}");
+        }
+    }
+}
+
 /// A standard-stream name is written through the open stream by io-lib 0.1.3,
 /// at the stream's own offset, even when it resolves to a regular file (stdout
 /// appended to `s.txt`). With s.txt at 1023 bytes and `ulimit -f 1`, one byte

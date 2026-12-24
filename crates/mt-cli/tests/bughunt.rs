@@ -1546,3 +1546,94 @@ fn reader_unknown_signature_size_is_refused_as_unsigned() {
         }
     }
 }
+
+// ---- v0-one-element-witness-reads-as-taproot-keypath --------------------------
+
+/// `len` bytes of keyless witnessScript: OP_NOP padding, then a push of 0x01.
+fn keyless_script(len: usize) -> bitcoin::ScriptBuf {
+    let mut ws = vec![0x61u8; len - 2];
+    ws.extend([0x01, 0x01]);
+    bitcoin::ScriptBuf::from(ws)
+}
+
+/// Where the PSBT carries the spent output, the witness is classified by the
+/// spent script: a v0 witness of one element is the witnessScript alone, never
+/// a taproot key path, at 64 bytes and at 65.
+#[test]
+fn v0_one_element_witness_reads_as_taproot_keypath() {
+    for len in [64usize, 65] {
+        let ws = keyless_script(len);
+        let w = bitcoin::Witness::from_slice(&[ws.to_bytes()]);
+        let spk = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+        let out = encode_psbt(&finalized(spk, None, Some(w)));
+        assert_refused_with(&out, INVALID, NOSIG);
+        assert!(out.stdout.is_empty(), "len {len}");
+    }
+}
+
+/// The same inside P2SH: there is no P2SH-wrapped taproot.
+#[test]
+fn v0_one_element_witness_in_p2sh_wrapper_refused() {
+    for len in [64usize, 65] {
+        let ws = keyless_script(len);
+        let w = bitcoin::Witness::from_slice(&[ws.to_bytes()]);
+        let redeem = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+        let script_sig = bitcoin::script::Builder::new()
+            .push_slice(pb(redeem.as_bytes()))
+            .into_script();
+        let spk = bitcoin::ScriptBuf::new_p2sh(&redeem.script_hash());
+        let out = encode_psbt(&finalized(spk, Some(script_sig), Some(w)));
+        assert_refused_with(&out, INVALID, NOSIG);
+    }
+}
+
+/// The parent transaction (`non_witness_utxo`) is bound to the input's txid, so
+/// it decides the spent script: alone, and over a `witness_utxo` that claims a
+/// taproot output.
+#[test]
+fn v0_one_element_witness_spent_script_from_the_bound_parent() {
+    for len in [64usize, 65] {
+        for claimed_taproot in [false, true] {
+            let ws = keyless_script(len);
+            let spk = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+            let parent = bitcoin::Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: vec![bitcoin::TxIn::default()],
+                output: vec![bitcoin::TxOut {
+                    value: bitcoin::Amount::from_sat(1_000_000),
+                    script_pubkey: spk.clone(),
+                }],
+            };
+            let unsigned = bitcoin::Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: vec![bitcoin::TxIn {
+                    previous_output: bitcoin::OutPoint {
+                        txid: parent.compute_txid(),
+                        vout: 0,
+                    },
+                    script_sig: bitcoin::ScriptBuf::new(),
+                    sequence: bitcoin::Sequence(0xFFFF_FFFD),
+                    witness: bitcoin::Witness::new(),
+                }],
+                output: vec![bitcoin::TxOut {
+                    value: bitcoin::Amount::from_sat(999_000),
+                    script_pubkey: spk,
+                }],
+            };
+            let mut psbt = bitcoin::Psbt::from_unsigned_tx(unsigned).unwrap();
+            psbt.inputs[0].non_witness_utxo = Some(parent);
+            if claimed_taproot {
+                psbt.inputs[0].witness_utxo = Some(bitcoin::TxOut {
+                    value: bitcoin::Amount::from_sat(1_000_000),
+                    script_pubkey: p2tr_spk(),
+                });
+            }
+            psbt.inputs[0].final_script_witness =
+                Some(bitcoin::Witness::from_slice(&[ws.to_bytes()]));
+            let out = encode_psbt(&b64_encode(&psbt.serialize()));
+            assert_refused_with(&out, INVALID, NOSIG);
+        }
+    }
+}

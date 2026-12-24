@@ -2065,7 +2065,21 @@ pub fn sig_shape(e: &[u8], ctx: SigCtx) -> Option<SigShape> {
 /// — and a length-based recognizer counts the control block as the signature it
 /// is looking for. So: last element is the control block, second-last the leaf
 /// script, and signatures are counted only among the rest.
-pub fn satisfaction_elements(input: &bitcoin::TxIn) -> Vec<(Vec<u8>, SigCtx)> {
+///
+/// `spent` is the spent output's script where the input came with one (a PSBT).
+/// Only a witness program of version 1 or higher can be spent the taproot way.
+/// A segwit v0 (bare or in P2SH) or legacy script rules it out: a one-element v0
+/// witness is then the witnessScript alone, not a 64- or 65-byte key-path
+/// signature. Without the script (raw hex) the witness's shape is all there is.
+pub fn satisfaction_elements(
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Vec<(Vec<u8>, SigCtx)> {
+    // A version-0 witness program begins with OP_0.
+    // BIP-141: a native witness program's scriptSig is exactly empty, and BIP-341
+    // has no P2SH-wrapped taproot, so a scriptSig rules taproot out without `spent`.
+    let may_be_taproot = input.script_sig.is_empty()
+        && spent.is_none_or(|s| s.is_witness_program() && s.as_bytes().first() != Some(&0x00));
     let mut v: Vec<(Vec<u8>, SigCtx)> = Vec::new();
 
     if !input.witness.is_empty() {
@@ -2076,12 +2090,13 @@ pub fn satisfaction_elements(input: &bitcoin::TxIn) -> Vec<(Vec<u8>, SigCtx)> {
             w.pop();
         }
         // The context is fixed before the script-path pops.
-        let ctx = if w.len() == 1 || is_taproot_script_path(&w) {
+        let script_path = may_be_taproot && is_taproot_script_path(&w);
+        let ctx = if may_be_taproot && (w.len() == 1 || script_path) {
             SigCtx::Taproot
         } else {
             SigCtx::Ecdsa
         };
-        if is_taproot_script_path(&w) {
+        if script_path {
             w.pop(); // control block
             w.pop(); // leaf script
         } else if ctx == SigCtx::Ecdsa {
@@ -2155,10 +2170,67 @@ fn script_sig_pushes(mut b: &[u8]) -> Vec<Vec<u8>> {
 ///    rust-miniscript accepted it. An input satisfied by preimage alone commits
 ///    to **nothing**: any holder can rewrite every output and re-satisfy it.
 ///    That is strictly worse than (a), which at least binds the inputs.
-pub fn satisfaction_guard(tx: &Transaction) -> Result<(), Refusal> {
-    has_signature_guard(tx)?;
-    sighash_all_guard(tx)?;
+pub fn satisfaction_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
+    has_signature_guard(tx, spent)?;
+    sighash_all_guard(tx, spent)?;
     Ok(())
+}
+
+/// The script of the output input `n` of a PSBT spends, when the PSBT says:
+/// from `non_witness_utxo` if it hashes to the input's txid, else from
+/// `witness_utxo`.
+pub fn psbt_spent_script(psbt: &bitcoin::Psbt, n: usize) -> Option<bitcoin::ScriptBuf> {
+    let inp = psbt.inputs.get(n)?;
+    let prevout = psbt.unsigned_tx.input.get(n)?.previous_output;
+    let bound = inp
+        .non_witness_utxo
+        .as_ref()
+        .filter(|p| p.compute_txid() == prevout.txid)
+        .and_then(|p| p.output.get(prevout.vout as usize));
+    bound
+        .or(inp.witness_utxo.as_ref())
+        .map(|o| o.script_pubkey.clone())
+}
+
+/// Does this input's signature rest on its length alone? True where the whole
+/// witness is one 64- or 65-byte element, no spent script is known, and the
+/// element also reads as a script: a segwit v0 witness of that shape is the
+/// witnessScript and nothing else. A script whose pushes do not parse can never
+/// succeed, so an element that does not read as one is no witnessScript.
+pub fn signature_by_length_alone(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    use bitcoin::script::Instruction;
+    if spent.is_some() || !input.script_sig.is_empty() || input.witness.len() != 1 {
+        return false;
+    }
+    let e = input.witness.nth(0).unwrap_or_default();
+    matches!(e.len(), 64 | 65)
+        && bitcoin::Script::from_bytes(e)
+            .instructions()
+            .all(|i| match i {
+                Ok(Instruction::PushBytes(_)) => true,
+                Ok(Instruction::Op(o)) => o.to_u8() <= 0xb9, // OP_NOP10, the last v0 opcode
+                Err(_) => false,
+            })
+}
+
+/// Said for each input [`signature_by_length_alone`] names.
+pub fn length_alone_warning(n: usize) -> Warning {
+    Warning::new(
+        format!("input {n} may NOT be signed: mt cannot see what it spends."),
+        "Its whole witness is one element of a taproot signature's length, but the \
+         element also reads as a script. If this input spends a segwit v0 output, that \
+         is the script alone, with no signature, and the transaction can never be \
+         broadcast. Check that the signing wallet said `\"complete\": true`, or encode \
+         the finalized PSBT instead.",
+    )
+}
+
+/// Entry `n` of a per-input list of spent scripts; a short list knows nothing.
+pub fn spent_at(spent: &[Option<bitcoin::ScriptBuf>], n: usize) -> Option<&bitcoin::Script> {
+    spent.get(n)?.as_deref()
 }
 
 /// §8.6 **(b)**: every input must carry at least one signature.
@@ -2168,9 +2240,12 @@ pub fn satisfaction_guard(tx: &Transaction) -> Result<(), Refusal> {
 /// check — two refusals sharing one function would make one of the two
 /// mutations untargeted, and an untargeted control is the vacuous kind this
 /// project has already paid for twice.
-pub fn has_signature_guard(tx: &Transaction) -> Result<(), Refusal> {
+pub fn has_signature_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
     for (n, inp) in tx.input.iter().enumerate() {
-        let elements = satisfaction_elements(inp);
+        let elements = satisfaction_elements(inp, spent_at(spent, n));
         if elements.iter().any(|(e, c)| sig_shape(e, *c).is_some()) {
             continue;
         }
@@ -2196,7 +2271,7 @@ pub fn has_signature_guard(tx: &Transaction) -> Result<(), Refusal> {
 /// script and no witness.
 pub fn inputs_without_signature(tx: &Transaction) -> Vec<usize> {
     let signed = |i: &bitcoin::TxIn| {
-        satisfaction_elements(i)
+        satisfaction_elements(i, None)
             .iter()
             .any(|(e, c)| sig_shape(e, *c).is_some())
     };
@@ -2211,9 +2286,12 @@ pub fn inputs_without_signature(tx: &Transaction) -> Vec<usize> {
 /// A `SIGHASH_NONE` input leaves the outputs unbound, so a holder — or anyone
 /// who photographs the plate — can redirect the funds while the signature stays
 /// valid, and the legend's `TO` line becomes false.
-pub fn sighash_all_guard(tx: &Transaction) -> Result<(), Refusal> {
+pub fn sighash_all_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
     for (n, inp) in tx.input.iter().enumerate() {
-        for s in satisfaction_elements(inp)
+        for s in satisfaction_elements(inp, spent_at(spent, n))
             .iter()
             .filter_map(|(e, c)| sig_shape(e, *c))
         {
