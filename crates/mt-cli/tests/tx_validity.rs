@@ -770,3 +770,12 @@ fn dust_warning_names_the_dust_output_its_value_and_the_threshold() {
     );
     assert!(!r.err.contains("possible dust at output 0"), "{}", r.err);
 }
+
+#[test]
+fn raw_fee_with_complete_operator_values_is_claimed() {
+    let raw = mutated_raw_hex(|_| {});
+    let r = encode_offline(&raw, &["--input-value", "0:3", "--input-value", "1:5"]);
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    assert!(r.err.contains("THE FEE IS CLAIMED"), "{}", r.err);
+    assert!(!r.err.contains("THE FEE IS UNKNOWN"), "{}", r.err);
+}

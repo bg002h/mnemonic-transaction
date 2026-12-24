@@ -1454,6 +1454,14 @@ fn encode(
              derivation paths, and the wallet's own record of what it meant to \
              spend. (§8.2e)"
                 .to_owned()
+        } else if !values.is_empty()
+            && values.iter().all(Option::is_some)
+            && sats
+                .iter()
+                .try_fold(0u64, |total, v| total.checked_add((*v)?))
+                .is_some()
+        {
+            "THE FEE IS CLAIMED. It depends on input values you supplied. Check them against the parent transactions before relying on the fee. (§8.2e)".to_owned()
         } else {
             format!(
                 "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
