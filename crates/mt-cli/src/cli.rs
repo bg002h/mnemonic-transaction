@@ -431,7 +431,12 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
                 .any(|a| validate::dense_value(validate::split_flag_value(a).1))
         {
             let mut text = e.to_string();
+            // Clap's own closing line stays last.
+            let footer = text
+                .rfind("\nFor more information")
+                .map(|at| text.split_off(at));
             append_purge_advice(&mut text, argv);
+            text.push_str(footer.as_deref().unwrap_or_default());
             return Some(text);
         }
         return None;
