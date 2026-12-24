@@ -8,3 +8,6 @@
 # script or CI step reads it.
 + ^design/
 + ^[^/]+\.md$
+# crates/mt-cli/tests/stdio_runner.rs runs the one and reads the other.
+- ^design/FIX_stdio_contract\.run-rows\.sh$
+- ^design/FIX_stdio_contract\.rows\.tsv$
