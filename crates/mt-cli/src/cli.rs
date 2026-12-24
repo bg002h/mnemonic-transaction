@@ -1331,6 +1331,19 @@ fn encode(
         validate::satisfaction_guard(&tx, &spent_scripts)?;
     }
 
+    for (n, input) in tx.input.iter().enumerate() {
+        if validate::uncertain_script_path(input, validate::spent_at(&spent_scripts, n)) {
+            let _ = writeln!(
+                stderr,
+                "{}",
+                refusal::Warning::new(
+                    format!("input {n}: signature recognition is uncertain."),
+                    "The witness may use a new script path or leaf version. Confirm the transaction is fully signed in the signing wallet before engraving."
+                )
+            );
+        }
+    }
+
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
     let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
     validate::value_guard(&tx, &sats, node.is_some())?;

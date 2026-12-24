@@ -2096,7 +2096,7 @@ pub fn satisfaction_elements(
             w.pop();
         }
         // The context is fixed before the script-path pops.
-        let script_path = may_be_taproot && is_taproot_script_path(&w);
+        let script_path = may_be_taproot && script_path(input, spent).is_some();
         let ctx = if may_be_taproot && (w.len() == 1 || script_path) {
             SigCtx::Taproot
         } else {
@@ -2121,11 +2121,54 @@ pub fn satisfaction_elements(
     v
 }
 
-/// A taproot script-path spend, by shape: at least two elements (BIP-341), the last a
-/// control block of `33 + 32m` bytes with a valid leaf version in its first byte.
-fn is_taproot_script_path(w: &[Vec<u8>]) -> bool {
-    let Some(last) = w.last() else { return false };
-    w.len() >= 2 && last.len() >= 33 && (last.len() - 33) % 32 == 0 && (last[0] & 0xfe) == 0xc0
+/// Some(true) means there is a plausible path, but signature recognition
+/// relies on a new control form or a leaf version mt cannot interpret.
+fn script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> Option<bool> {
+    let w = &input.witness;
+    if !input.script_sig.is_empty() || w.len() < 2 {
+        return None;
+    }
+    let annex = w.last()?.first() == Some(&0x50);
+    let count = w.len() - usize::from(annex);
+    if count < 2 {
+        return None;
+    }
+    let control = if annex {
+        w.second_to_last()?
+    } else {
+        w.last()?
+    };
+    let tag = *control.first()?;
+    let leaf = tag & 0xfe;
+    if leaf == 0x50 || (control.len() - 1) % 32 != 0 {
+        return None;
+    }
+    let hashes = (control.len() - 1) / 32;
+    let v2 = spent.is_some_and(|s| matches!(s.as_bytes(), [0x52, 0x20, ..]) && s.len() == 34);
+    let v1 = spent.is_some_and(bitcoin::Script::is_p2tr);
+    let classic = leaf == 0xc0 && (1..=129).contains(&hashes);
+    if v2 {
+        if tag & 1 == 0 || hashes > 128 {
+            return None;
+        }
+    } else if v1 {
+        if !(1..=129).contains(&hashes) {
+            return None;
+        }
+    } else if !classic {
+        // Do not reinterpret ordinary raw [DER signature, public key] pairs.
+        if spent.is_some() || count < 3 || hashes > 129 || (hashes == 0 && tag != 0xc1) {
+            return None;
+        }
+        if control.len() == 33 && matches!(tag, 2 | 3) {
+            return None;
+        }
+    }
+    Some(!classic)
+}
+
+pub fn uncertain_script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    script_path(input, spent) == Some(true)
 }
 
 /// Pull the pushed data out of a `scriptSig`. Every push opcode counts: `OP_0`,
