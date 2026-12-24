@@ -14,8 +14,15 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ## mt-cli [Unreleased]
 
+### Added
+
 - The legend and reports show RELATIVE LOCK for active input delays. JSON includes `locktime.relative`.
-- The ms1 refusal covers grouped and quoted shares. A complete wrapped base64 PSBT remains accepted.
+
+### Changed
+
+- Given both `--to` and `--to-label`, the legend prints a second `TO LABEL` line. An empty value counts as not supplied.
+- The sighash refusal says what the flag it saw leaves bound.
+- The ms1 refusal covers shares grouped by any mark, quoted or labelled. A note naming ms1 beside an mt1 set, and a complete wrapped base64 PSBT, remain accepted.
 - Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
 
 ### Fixed

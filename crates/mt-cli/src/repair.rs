@@ -49,7 +49,9 @@ pub struct RepairRequest {
     pub elide_prefix: bool,
     /// `--group-size <N>`.
     pub group_size: Option<usize>,
-    /// `--separator <S>`: whitespace only, never a newline (64 otherwise).
+    /// `--separator <S>`: horizontal whitespace only; a tab is allowed, no
+    /// control character or line break (64 otherwise). Not judged when
+    /// `group_size` is `None` or `Some(0)`.
     pub separator: String,
     /// `--allow-world-readable`: proceed though stdout is a world-readable
     /// file (§8.2h).

@@ -11,6 +11,7 @@
 //! warning printed in the shape of a refusal teaches operators to skim both.
 
 use crate::exit::Exit;
+use crate::read_strings;
 use crate::refusal::{Refusal, Warning};
 use bitcoin::{Transaction, TxOut, Txid};
 
@@ -2330,7 +2331,7 @@ fn sighash_name(b: u8) -> &'static str {
         0x81 => "SIGHASH_ALL|ANYONECANPAY",
         0x82 => "SIGHASH_NONE|ANYONECANPAY",
         0x83 => "SIGHASH_SINGLE|ANYONECANPAY",
-        _ => "this sighash flag",
+        _ => "This sighash flag",
     }
 }
 
@@ -2365,32 +2366,146 @@ pub fn chunk_ceiling_guard(chunks: usize) -> Result<(), Refusal> {
 
 // ── §8.9 — secrets ───────────────────────────────────────────────────────────
 
-/// A written share can be grouped, quoted, or attached to a label.
-/// Recognise a body even if its first symbol was mistyped. No body
-/// bytes are included in a diagnostic.
-fn ms1_token_anywhere(raw: &[u8]) -> bool {
-    const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    let text = String::from_utf8_lossy(raw).to_ascii_lowercase();
-    // One unbroken token, of any length.
-    let token = text
-        .split(|c: char| c.is_ascii_whitespace())
-        .any(|t| t.len() > 3 && t.starts_with("ms1") && t[3..].chars().all(|c| BECH32.contains(c)));
-    // A written share: 19 of the next 20 symbols are bech32, so that prose
-    // after the word "ms1" is not one. `char::is_whitespace` covers NBSP.
-    token
-        || text.match_indices("ms1").any(|(i, _)| {
-            if text[..i].ends_with(|c: char| c.is_ascii_alphanumeric()) {
-                return false;
-            }
-            let body: Vec<char> = text[i + 3..]
-                .chars()
-                .filter(|&c| !c.is_whitespace() && c != '-' && c != '"')
-                .take(20)
+const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+/// Is `s` (lowercase, no whitespace) a string of an mt1 set, as written or
+/// after the reader's positional autocorrect?
+fn reads_as_mt1(s: &str) -> bool {
+    mt_codec::string_layer::pipeline::check_string(s).is_ok()
+        || read_strings::positional_autocorrect(s)
+            .iter()
+            .any(|c| read_strings::checksum_holds(c))
+}
+
+/// Cut the input at the lines that are strings of an mt1 set, full or elided,
+/// so that a note's words are never read on into the set. The flag says
+/// whether any such line was there.
+fn outside_the_set(text: &str) -> (Vec<String>, bool) {
+    // Longer than any mt1 string; a longer line is never one.
+    const LONGEST: usize = 200;
+    let joined: Vec<Option<String>> = text
+        .lines()
+        .map(|l| {
+            let j: String = l
+                .split(read_strings::is_grouping_whitespace)
+                .take(LONGEST)
                 .collect();
-            body.len() == 20
-                && !body.windows(3).any(|w| w == ['m', 't', '1'])
-                && body.iter().filter(|&&c| BECH32.contains(c)).count() >= 19
+            (j.len() < LONGEST).then_some(j)
         })
+        .collect();
+    let full: Vec<bool> = joined
+        .iter()
+        .map(|j| {
+            j.as_deref()
+                .is_some_and(|j| j.starts_with("mt1") && reads_as_mt1(j))
+        })
+        .collect();
+    // `mt1` and the set's 8 invariant characters, which an elided line lacks.
+    let prefixes: std::collections::BTreeSet<&str> = joined
+        .iter()
+        .zip(&full)
+        .filter(|(_, f)| **f)
+        .filter_map(|(j, _)| j.as_deref()?.get(..11))
+        .take(4)
+        .collect();
+    let mut segments = vec![String::new()];
+    for ((line, j), &f) in text.lines().zip(&joined).zip(&full) {
+        let elided = j.as_deref().is_some_and(|j| {
+            // More than a checksum's 13 symbols, and no punctuation.
+            j.len() > 13
+                && j.chars().all(|c| c.is_ascii_alphanumeric())
+                && !j.starts_with("mt1")
+                && prefixes.iter().any(|p| reads_as_mt1(&format!("{p}{j}")))
+        });
+        if f || elided {
+            segments.push(String::new());
+        } else if let Some(last) = segments.last_mut() {
+            last.push_str(line);
+            last.push('\n');
+        }
+    }
+    (segments, !prefixes.is_empty())
+}
+
+/// A written share can be grouped by any mark, quoted, or attached to a
+/// label. `text` is lowercase. `beside_a_set`: the input also holds strings
+/// of an mt1 set, so what could be prose is left alone. No body bytes are
+/// included in a diagnostic.
+fn ms1_written_in(text: &str, beside_a_set: bool) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    // Only letters and digits count; every mark between them is a grouping.
+    let at: Vec<usize> = (0..chars.len())
+        .filter(|&i| chars[i].is_alphanumeric())
+        .collect();
+    let symbols: Vec<char> = at.iter().map(|&i| chars[i]).collect();
+    let bech32 = |c: &char| BECH32.contains(*c);
+    let line_edge = |c: Option<&char>| c.is_none_or(|&c| c == '\n');
+    let blank = |c: &char| *c != '\n' && c.is_whitespace();
+    (0..symbols.len().saturating_sub(2)).any(|k| {
+        if symbols[k..k + 3] != ['m', 's', '1'] {
+            return false;
+        }
+        let m = at[k];
+        let glued = m > 0 && chars[m - 1].is_ascii_alphanumeric();
+
+        // The characters attached to the prefix, when they are all bech32.
+        if at[k + 2] == m + 2 {
+            let run = chars[m + 3..].iter().take_while(|c| bech32(c)).count();
+            let end = m + 3 + run;
+            if run > 0 && !chars.get(end).is_some_and(|c| c.is_alphanumeric()) {
+                // 45: the body of the shortest share, whatever it is glued to.
+                if run >= 45 {
+                    return true;
+                }
+                let alone = line_edge(chars[..m].iter().rev().find(|c| !blank(c)))
+                    && line_edge(chars[end..].iter().find(|c| !blank(c)));
+                let share_like = run >= 8 || (run >= 4 && (chars[m + 3].is_ascii_digit() || alone));
+                if !glued && (!beside_a_set || share_like) {
+                    return true;
+                }
+            }
+        }
+        if glued {
+            return false;
+        }
+
+        // A written share: up to the 45 symbols the shortest one has, ending
+        // where an `mt1` string begins.
+        let mut body = &symbols[k + 3..symbols.len().min(k + 3 + 45)];
+        if let Some(n) = body.windows(3).position(|w| w == ['m', 't', '1']) {
+            body = &body[..n];
+        }
+        if body.len() < 20 {
+            return false;
+        }
+        let wrong = |b: &[char]| b.iter().filter(|c| !bech32(c)).count();
+        let typos = wrong(&body[..20]);
+        if typos > 2 || (typos == 2 && wrong(body) > 4) {
+            return false;
+        }
+        // A share has digits all through it, and starts with one.
+        let digit = |c: &char| c.is_ascii_digit() && *c != '1';
+        let runs = usize::from(digit(&body[0]))
+            + body
+                .windows(2)
+                .filter(|w| !digit(&w[0]) && digit(&w[1]))
+                .count();
+        if runs < if digit(&body[0]) { 2 } else { 3 } {
+            return false;
+        }
+        !beside_a_set || written_as_a_share(&chars[at[k + 3]..=at[k + 2 + body.len()]])
+    })
+}
+
+/// A long unbroken piece, or five groups in a row of one length. Words of a
+/// note are neither.
+fn written_as_a_share(span: &[char]) -> bool {
+    let lengths: Vec<usize> = span
+        .split(|c| !c.is_alphanumeric())
+        .map(<[char]>::len)
+        .filter(|&n| n > 0)
+        .collect();
+    lengths.iter().any(|&n| n >= 16) || lengths.windows(5).any(|w| w.iter().all(|&n| n == w[0]))
 }
 
 /// **A binary PSBT is not scanned for ms1 text.** It is recognised first,
@@ -2416,17 +2531,33 @@ fn is_binary_psbt(raw: &[u8]) -> bool {
 /// would print its intact secret body to stderr."* Same defect, same fix, and
 /// ordering is the whole of it.
 pub fn secret_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
+    refuse_ms1(raw, verb, false)
+}
+
+/// [`secret_guard`] for the verbs that read mt1 strings, where a note may
+/// stand beside the set.
+pub fn strings_secret_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
+    refuse_ms1(raw, verb, true)
+}
+
+fn refuse_ms1(raw: &[u8], verb: &str, reads_strings: bool) -> Result<(), Refusal> {
     if is_binary_psbt(raw) {
         return Ok(());
     }
+    let text = String::from_utf8_lossy(raw).to_ascii_lowercase();
+    let (segments, has_set) = outside_the_set(&text);
+    // The first 64 bytes are also judged by their start alone, so that nothing
+    // beginning `ms1`, however mangled, reaches a refusal that quotes its first
+    // bytes (§8.2e). Beside a set a reading verb quotes none, and `ms1 is in
+    // the safe` is a note.
     let head: String = raw
         .iter()
         .take(64)
         .map(|&b| (b as char).to_ascii_lowercase())
         .collect();
-    let looks_secret =
-        head.trim_start().starts_with("ms1") || head.contains("\nms1") || ms1_token_anywhere(raw);
-    if !looks_secret {
+    let by_head = !(reads_strings && has_set)
+        && (head.trim_start().starts_with("ms1") || head.contains("\nms1"));
+    if !by_head && !segments.iter().any(|s| ms1_written_in(s, has_set)) {
         return Ok(());
     }
     // A line break may put an incidental ms1 at a base64 boundary.

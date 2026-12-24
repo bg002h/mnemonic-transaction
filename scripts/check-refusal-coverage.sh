@@ -57,6 +57,8 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "a1mt1_ms1_written_forms_are_refused":
+        "pins further written forms against the §8.9 ms1 refusal of refusals.toml; adds no guard",
     "sighash_explanation_distinguishes_input_and_output_scope":
         "pins the wording of refusals.toml entry refuses_a_signature_that_is_not_sighash_all (§8.6a) per flag; adds no guard",
     "reader_unknown_signature_size_is_refused_as_unsigned":

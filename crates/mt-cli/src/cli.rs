@@ -233,7 +233,8 @@ struct EncodeArgs {
     #[arg(long, value_name = "N", conflicts_with = "qr")]
     group_size: Option<usize>,
 
-    /// Separator to use with `--group-size`. **Horizontal whitespace only.**
+    /// Separator to use with `--group-size`. **Horizontal whitespace only:** a tab is
+    /// allowed, no control character or line break.
     ///
     /// `read_strings` strips whitespace within a line (a newline ends a string,
     /// so it is refused), so any other separator produces an artifact `mt`'s own
@@ -358,8 +359,8 @@ struct RepairArgs {
     #[arg(long, value_name = "N")]
     group_size: Option<usize>,
 
-    /// Separator to use with `--group-size`. **Whitespace only, never a
-    /// newline**, as for `mt encode`: mt reads nothing else back.
+    /// Separator to use with `--group-size`. **Horizontal whitespace only:** a
+    /// tab is allowed, no control character or line break, as for `mt encode`.
     #[arg(long, value_name = "S", default_value = " ")]
     separator: String,
 
@@ -2140,7 +2141,7 @@ pub fn read_input_bytes_from(
     // §8.9 binds the READING verbs too, and this is where it has to sit: an
     // operator who reaches for the wrong tool pastes ms1 into `mt decode`, and
     // every refusal below this point quotes what it saw.
-    validate::secret_guard(&bytes, verb)?;
+    validate::strings_secret_guard(&bytes, verb)?;
     Ok(bytes)
 }
 
@@ -4055,7 +4056,8 @@ pub fn separator_guard(size: Option<usize>, sep: &str, verb: &str) -> Result<(),
             "§1.1e",
             "--group-size must be positive",
             "Omit --group-size for ungrouped output.",
-        ));
+        )
+        .with_purge_if(validate::dense_value(sep)));
     }
     if !sep.contains('\n')
         && sep
@@ -4068,7 +4070,8 @@ pub fn separator_guard(size: Option<usize>, sep: &str, verb: &str) -> Result<(),
             "§1.1e",
             "unsafe control or line break in --separator",
             "Use a space or tab to keep the whole string visible on one line.",
-        ));
+        )
+        .with_purge_if(validate::dense_value(sep)));
     }
     if sep.chars().all(read_strings::is_grouping_whitespace) {
         return Ok(());

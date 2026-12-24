@@ -1008,6 +1008,146 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
         .success();
 }
 
+/// Fold of the A1-mt-1 review: written forms of a share that a good set
+/// could still carry past the §8.9 scan.
+#[test]
+fn a1mt1_ms1_written_forms_are_refused() {
+    let body = &MS1[3..];
+    let groups = |mark: &str, n: usize| {
+        MS1.as_bytes()
+            .chunks(n)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(mark)
+    };
+    let two_typos = format!("ms1 {}b{}i{}", &body[..4], &body[5..11], &body[12..]);
+    let mut forms = vec![
+        ("two-typos", two_typos),
+        ("slash", groups("/", 4)),
+        ("dot", groups(".", 4)),
+        ("comma", groups(",", 4)),
+        ("underscore", groups("_", 4)),
+        ("size-2", groups(" ", 2)),
+        (
+            "json-split",
+            format!("{{\"hrp\":\"ms1\",\"data\":\"{body}\"}}"),
+        ),
+        ("json-escape", format!("{{\"note\":\"seed\\n{MS1}\"}}")),
+        ("glued-label", format!("seed{MS1}")),
+        ("labelled-fragment", format!("seed: {}", &MS1[..9])),
+        ("long-fragment", "seed: ms1qpzryqpz".to_string()),
+    ];
+    forms.push((
+        "prefix-marks",
+        format!("m.s.1 {}", groups(" ", 4).split_off(4)),
+    ));
+    let mut passed = Vec::new();
+    for (label, form) in forms {
+        let f = tmp(&format!("{EVEN_MT1}{form}\n"));
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        if out.status.code() != Some(INVALID) || !err.contains("REFUSED — §8.9,") {
+            passed.push(label);
+        }
+        assert!(!err.to_ascii_lowercase().contains(&body[..8]), "{label}");
+    }
+    assert!(passed.is_empty(), "not refused by §8.9: {passed:?}");
+    // With no good set in the input, any attached fragment is refused.
+    let f = tmp("seed: ms1qp\n");
+    let out = mt()
+        .args(["verify", "--in"])
+        .arg(f.path())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("§8.9"));
+}
+
+/// The first rule: a good set with a note that names ms1 is never refused.
+#[test]
+fn a1mt1_a_good_set_with_a_note_naming_ms1_is_accepted() {
+    let lines: Vec<&str> = EVEN_MT1.lines().collect();
+    // The same set as `--elide-prefix` writes it.
+    let elided: Vec<&str> = std::iter::once(lines[0])
+        .chain(lines[1..].iter().map(|l| &l[11..]))
+        .collect();
+    for note in [
+        "# the ms1 card is in the safe",
+        "# ms1 backup is elsewhere",
+        "my ms1 share: see other plate",
+        "# ms1 and mk1 stored apart",
+        "# ms1-card: vault",
+        "# see MS1 plates",
+        "# ms1",
+        "# ms1 is safe",
+        "ms1 is kept in the other safe",
+        "ms1s are stored apart from these plates",
+        "# the MS1 cards are at a safe depth",
+        "# ms1 plates stamped 2026-12-24, see page 2",
+        "# keep ms1/md1/mk1 away from these plates",
+        "# la copia ms1 está en la caja fuerte",
+        "# las tarjetas ms1 se guardan aparte",
+        "ms1 guardado en otra casa desde 2025",
+        "# ms1: 2 de 3 partes, ver la nota",
+        "# ver ms1 (sobre azul) antes de gastar",
+        "ms1: 2 de 3 partes, copia 4 en casa de mi madre",
+        "# 3 ms1 plates, 2 at home and 1 at the bank since 2025",
+    ] {
+        for (label, set) in [("full", &lines), ("elided", &elided)] {
+            for at in [0, 1, set.len()] {
+                let mut all = set.clone();
+                all.insert(at, note);
+                let f = tmp(&format!("{}\n", all.join("\n")));
+                let out = mt()
+                    .args(["verify", "--in"])
+                    .arg(f.path())
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{label}/{at}/{note}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+}
+
+/// A dense value typed as `--separator` still gets the purge recipe.
+#[test]
+fn a1mt1_new_separator_refusals_keep_the_purge_advice() {
+    let dense = MS1.to_string();
+    let cr = format!("{dense}\r");
+    for args in [
+        ["--group-size", "0", "--separator", dense.as_str()],
+        ["--group-size", "4", "--separator", cr.as_str()],
+    ] {
+        let out = mt().arg("repair").args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(USAGE), "{err}");
+        assert!(err.contains("TO PURGE"), "{args:?}: {err}");
+        assert!(!err.contains(&MS1[3..11]), "{err}");
+    }
+}
+
+#[test]
+fn a1mt1_separator_help_names_control_characters() {
+    for verb in ["encode", "repair"] {
+        let out = mt().args([verb, "--help"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains("no control character or line break"),
+            "{verb}: {text}"
+        );
+    }
+}
+
 /// §8.9 covers the comparison channel too. Its format diagnostic must
 /// never show even the first eight characters of the supplied share.
 #[test]
@@ -2985,7 +3125,11 @@ fn the_low_fee_warning_prints_fee_then_size_and_stops_at_ten() {
 
 #[test]
 fn sighash_explanation_distinguishes_input_and_output_scope() {
-    for (flag, phrase) in [(0x81, "all outputs"), (0x03, "corresponding output")] {
+    for (flag, phrase) in [
+        (0x81, "all outputs"),
+        (0x03, "corresponding output"),
+        (0x42, "This sighash flag is unsupported"),
+    ] {
         let mut tx: bitcoin::Transaction =
             deserialize(&hex_to_bytes(&s(&base(), "raw_hex"))).unwrap();
         let mut sig = vec![1; 64];

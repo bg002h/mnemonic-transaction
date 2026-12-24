@@ -268,7 +268,7 @@ fn resolve_line(s: &str) -> Option<pipeline::DecodedChunk> {
 /// string as written, and only then attempt correction. A preprocessing pass
 /// would silently rewrite valid input, and `b` → `6` on a string that was
 /// already right changes the payload.
-fn positional_autocorrect(s: &str) -> Vec<String> {
+pub(crate) fn positional_autocorrect(s: &str) -> Vec<String> {
     // Each confusable, with EVERY in-alphabet character it could have been.
     // `1`, `b`, `i` and `o` are absent from bech32 precisely because they are
     // confusable when engraved, so any of them on the page is a misreading —
