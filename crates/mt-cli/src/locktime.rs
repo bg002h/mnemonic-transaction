@@ -328,6 +328,11 @@ impl Locks {
                 rows.push(format!("current height {h}"));
             }
         }
+        // A node gave the chain's figures, and mt compared none of them with
+        // a relative lock: say so beside `STATUS LIVE`.
+        if !self.relative.is_empty() && (chain.height.is_some() || chain.mtp.is_some()) {
+            rows.push("mt did not check the relative lock".to_string());
+        }
         rows
     }
 

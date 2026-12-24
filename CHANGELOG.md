@@ -27,6 +27,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The no-node texts no longer promise that a node answers for a relative lock. A report whose only lock is relative shows the current height again.
 - The report's RELATIVE LOCK row is shorter: `after its coin confirms`.
 - The report says that a lock in SECONDS is measured by the median time of past blocks.
+- With a node, a report that shows a relative lock says `mt did not check the relative lock`.
 
 ### Fixed
 

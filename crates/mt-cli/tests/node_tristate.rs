@@ -879,3 +879,39 @@ fn high_fee_after_node_answer_points_to_parent_values() {
     assert!(flat.contains("check the parent transactions"), "{err}");
     assert!(!flat.contains("re-run with a node reachable"), "{err}");
 }
+
+/// mt-t1-relative-node-unchecked: with a node, a report that shows a relative
+/// lock says mt did not check it. Without a node, and without a relative lock,
+/// the row is absent.
+#[test]
+fn mt_t1_relative_node_unchecked() {
+    const ROW: &str = "mt did not check the relative lock";
+    let report = |lock_time: u32, sequence: u32, node: bool| {
+        let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&common::hex_to_bytes(
+            base()["raw_hex"].as_str().unwrap(),
+        ))
+        .unwrap();
+        tx.lock_time = bitcoin::absolute::LockTime::from_consensus(lock_time);
+        for i in &mut tx.input {
+            i.sequence = bitcoin::Sequence(sequence);
+        }
+        let s = stub("  gettxout) exit 0 ;;");
+        let f = file_with(&bitcoin::consensus::encode::serialize_hex(&tx));
+        let mut c = mt();
+        c.args(["inspect", "--in"]).arg(f.path());
+        if node {
+            c.arg("--bitcoin-cli").arg(&s.path);
+        } else {
+            c.arg("--offline");
+        }
+        String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned()
+    };
+    for lock_time in [0, 96] {
+        let o = report(lock_time, 0x0000_0090, true);
+        assert!(o.lines().any(|l| l.trim() == ROW), "{lock_time}:\n{o}");
+        let o = report(lock_time, 0x0000_0090, false);
+        assert!(!o.contains(ROW), "{lock_time}:\n{o}");
+    }
+    let o = report(96, 0xFFFF_FFFE, true);
+    assert!(!o.contains(ROW), "{o}");
+}
