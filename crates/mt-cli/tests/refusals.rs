@@ -3236,13 +3236,6 @@ fn mt_half_signed_multisig_verify_fast_path() {
         script.extend([i; 32]);
     }
     script.extend([0x53, 0xae]);
-    let script_sig = |items: &[&[u8]]| {
-        let mut b = bitcoin::script::Builder::new();
-        for i in items {
-            b = b.push_slice(<&bitcoin::script::PushBytes>::try_from(*i).unwrap());
-        }
-        b.into_script()
-    };
     let spend = |witness: bitcoin::Witness, script_sig: bitcoin::ScriptBuf| {
         bitcoin::consensus::encode::serialize_hex(&bitcoin::Transaction {
             version: bitcoin::transaction::Version::TWO,

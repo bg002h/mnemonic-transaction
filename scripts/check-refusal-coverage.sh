@@ -57,6 +57,8 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "mt_half_signed_multisig_verify_fast_path":
+        "verify's second call of multisig_complete_guard; mt_half_signed_multisig_accepted is the entry for the check",
     "mt_legend_label_newline":
         "a usage refusal (64) of a flag value, judged before any input; not a §8 refusal of a transaction",
     "a1mt1_ms1_written_forms_are_refused":
