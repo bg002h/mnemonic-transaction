@@ -1194,7 +1194,10 @@ fn mt_set_mismatch_hides_unreadable_string() {
     let input = lines(&mine);
     for verb in ["decode", "verify", "inspect", "repair"] {
         let o = mt().arg(verb).write_stdin(input.clone()).output().unwrap();
-        let err = String::from_utf8_lossy(&o.stderr).split_whitespace().collect::<Vec<_>>().join(" ");
+        let err = String::from_utf8_lossy(&o.stderr)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert_eq!(o.status.code(), Some(INVALID), "{verb}: {err}");
         assert!(err.contains("set id"), "{verb} of {n}: {err}");
         assert!(

@@ -1341,10 +1341,8 @@ fn encode(
     if !already_confirmed {
         spent_scripts.resize(tx.input.len(), None);
         for (n, inp) in tx.input.iter().enumerate() {
-            let length_alone = validate::signature_by_length_alone(
-                inp,
-                validate::spent_at(&spent_scripts, n),
-            );
+            let length_alone =
+                validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n));
             let ask = bound_by_chain[n] && (length_alone || spent_scripts[n].is_some());
             if let (Some(nd), true) = (node.as_ref(), ask) {
                 let op = inp.previous_output;
@@ -3573,7 +3571,11 @@ fn beside_set_failure(
         .unwrap_or_default();
     let others: Vec<String> = unreadable
         .iter()
-        .filter(|n| !listed.lines().any(|l| l.starts_with(&format!("string {n}:"))))
+        .filter(|n| {
+            !listed
+                .lines()
+                .any(|l| l.starts_with(&format!("string {n}:")))
+        })
         .map(usize::to_string)
         .collect();
     let mut hint = String::new();

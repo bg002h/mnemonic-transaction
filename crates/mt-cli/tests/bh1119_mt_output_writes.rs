@@ -407,12 +407,9 @@ fn bh1119_mt_c3_failed_replacement_says_the_file_is_unchanged() {
             relative(&d, &out).as_os_str(),
         ],
     );
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: the --out file: File too large (os error 27). The --out file is unchanged."
-        ),
+        "mt: cannot write the output: the --out file: File too large (os error 27). The --out file is unchanged.",
     );
     let e = err(&o);
     assert!(!e.contains("left behind"), "stderr:\n{e}");
@@ -434,12 +431,9 @@ fn bh1119_mt_c3_failed_new_file_leaves_nothing() {
             relative(&d, &out).as_os_str(),
         ],
     );
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: the --out file: File too large (os error 27). Nothing was written."
-        ),
+        "mt: cannot write the output: the --out file: File too large (os error 27). Nothing was written.",
     );
     let names: Vec<String> = std::fs::read_dir(d.path())
         .unwrap()
@@ -463,13 +457,10 @@ fn bh1119_mt_c3_missing_directory_says_nothing_was_written() {
         .arg(relative(&d, &tx))
         .arg("--out")
         .arg(relative(&d, &out)));
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: the --out file: No such file or directory (os error 2). \
-             Nothing was written."
-        ),
+        "mt: cannot write the output: the --out file: No such file or directory (os error 2). \
+             Nothing was written.",
     );
 }
 
@@ -621,7 +612,6 @@ fn bh1119_mt_i4_encode_in_equals_out_refused() {
         .arg(relative(&d, &tx))
         .arg("--out")
         .arg(relative(&d, &tx)));
-    let p = relative(&d, &tx).display();
     assert_same_file_refusal(
         REFUSED,
         &o,
@@ -786,7 +776,6 @@ fn bh1119_mt_i4_refused_before_the_input_is_read() {
         .arg(relative(&d, &g))
         .arg("--out")
         .arg(relative(&d, &g)));
-    let p = relative(&d, &g).display();
     assert_same_file_refusal(
         REFUSED,
         &o,

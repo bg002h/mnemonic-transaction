@@ -2198,9 +2198,7 @@ pub fn multisig_complete_guard(
             Exit::INVALID,
             "encode",
             "§8.1",
-            format!(
-                "input {n} is half-signed: {filled} of {required} required signatures present"
-            ),
+            format!("input {n} is half-signed: {filled} of {required} required signatures present"),
             "Its multisig script needs every one of them, so no node will accept this \
              transaction.",
         )

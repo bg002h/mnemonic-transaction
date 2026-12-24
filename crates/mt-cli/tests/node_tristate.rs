@@ -972,11 +972,17 @@ fn mt_witness_utxo_script_not_checked_with_node() {
             .arg(f.path())
             .output()
             .unwrap();
-        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
     };
     let (code, err) = encode(&claim);
     assert_eq!(code, Some(0), "{err}");
     let (code, err) = encode(&real);
     assert_eq!(code, Some(2), "{err}");
-    assert!(err.contains("input 0's satisfaction carries no signature"), "{err}");
+    assert!(
+        err.contains("input 0's satisfaction carries no signature"),
+        "{err}"
+    );
 }
