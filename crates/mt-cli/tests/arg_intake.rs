@@ -362,6 +362,7 @@ fn bh1119_mt_i24_non_utf8_argument_is_refused_exit_64() {
     let (rc, out, err) = run_os(&[b"verify", b"--in", b"plate-\xff.txt"]);
     assert_refusal(rc, &out, &err, USAGE, &u_verdict("verify", 3), U_PHRASE);
     assert!(!err.contains("panicked"), "stderr:\n{err}");
+    assert!(err.contains("retype") && err.contains("new file"));
     assert!(!err.contains("plate-"), "the argument was echoed:\n{err}");
 }
 

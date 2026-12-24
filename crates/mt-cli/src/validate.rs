@@ -1129,7 +1129,7 @@ pub fn utf8_argv_guard(args: Vec<std::ffi::OsString>) -> Result<Vec<String>, Ref
                 )
                 .with_remedy(
                     "If the argument is a file name, rename the file or make a link to it \
-                     under a UTF-8 name, and pass that name instead.",
+                     under a UTF-8 name, and pass that name instead. For a new file or other argument, retype the value in UTF-8.",
                 ));
             }
         }
