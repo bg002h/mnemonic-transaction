@@ -855,3 +855,15 @@ fn full_plate_at_the_limit_with_a_prefix_repair_still_says_recut() {
     assert!(err.contains("Re-cut it."), "{err}");
     assert!(!err.contains("restored prefix"), "{err}");
 }
+
+#[test]
+fn unreadable_elided_position_is_printed_position() {
+    let mut s = even();
+    s.push(put(&s[1][11..], 4, '!'));
+    for args in [&[][..], &["--json"][..]] {
+        let o = run("decode", args, &join(&s));
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(err.contains("plate character 5"), "{err}");
+        assert!(!err.contains("data-part offset 12"), "{err}");
+    }
+}

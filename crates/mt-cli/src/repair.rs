@@ -360,7 +360,7 @@ fn repair(
     let mut notices: Vec<u8> = Vec::new();
     let _ = write!(notices, "{}", repair_notice(&set, &read, req.self_name));
     transliteration_notices(&read, &mut notices);
-    set_notices(&set.duplicates, &set.unreadable, VERB, &mut notices);
+    set_notices(&read, &set.duplicates, &set.unreadable, VERB, &mut notices);
     margin_report(&set.chunks, &read, &mut notices);
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');

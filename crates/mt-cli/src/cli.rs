@@ -2447,10 +2447,28 @@ pub fn transliteration_notices(read: &read_strings::ReadStrings, out: &mut impl 
     let _ = writeln!(out);
 }
 
+fn unreadable_reason(read: &read_strings::ReadStrings, u: &pipeline::Unreadable) -> String {
+    let i = u.input_position - 1;
+    if read.elided[i] {
+        if let Err(mt_codec::Error::InvalidChar { ch, position }) =
+            pipeline::decode_chunk(&read.strings[i], None)
+        {
+            if let Some(offset) = position.checked_sub(mt_codec::consts::INVARIANT_PREFIX_SYMBOLS) {
+                return format!(
+                    "character {ch:?} at plate character {} is not in the bech32 alphabet",
+                    offset + 1
+                );
+            }
+        }
+    }
+    u.reason.clone()
+}
+
 /// `verb` chooses one sentence: under `repair` nothing was verified, so an
 /// unreadable plate is re-cut from the string `repair` printed for its chunk,
 /// never "from the strings mt has just verified" (decision 1f, M6).
 pub fn set_notices(
+    read: &read_strings::ReadStrings,
     duplicates: &[mt_codec::string_layer::pipeline::Duplicate],
     unreadable: &[mt_codec::string_layer::pipeline::Unreadable],
     verb: &str,
@@ -2500,7 +2518,7 @@ pub fn set_notices(
             "\nUNREADABLE STRING. string {} of the input could not be read:",
             u.input_position
         );
-        let _ = writeln!(out, "  {}", u.reason);
+        let _ = writeln!(out, "  {}", unreadable_reason(read, u));
         // WHAT mt KNOWS, AND NOTHING MORE. It could not read the string, so it
         // does not know which chunk it was, or whether it belonged to this set
         // at all -- it may be a plate from a DIFFERENT engraving that got typed
@@ -2623,7 +2641,8 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             for u in &set.unreadable {
                 warnings.push(format!(
                     "string {} could not be read: {}",
-                    u.input_position, u.reason
+                    u.input_position,
+                    unreadable_reason(&read, u)
                 ));
             }
             for d in &set.duplicates {
@@ -2670,7 +2689,13 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
+        set_notices(
+            &read,
+            &set.duplicates,
+            &set.unreadable,
+            "decode",
+            &mut stderr,
+        );
         margin_report(&set.chunks, &read, &mut stderr);
     } else {
         let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
@@ -2691,7 +2716,13 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
+        set_notices(
+            &read,
+            &set.duplicates,
+            &set.unreadable,
+            "decode",
+            &mut stderr,
+        );
         margin_report(&set.chunks, &read, &mut stderr);
     }
     let bytes = set.bytes;
@@ -2871,7 +2902,13 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     match compared {
         Err(e) => {
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
+            set_notices(
+                &read,
+                &set.duplicates,
+                &set.unreadable,
+                "verify",
+                &mut stderr,
+            );
             margin_report(&set.chunks, &read, &mut stderr);
             return Err(e);
         }
@@ -2882,7 +2919,13 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 set.chunks.len()
             );
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
+            set_notices(
+                &read,
+                &set.duplicates,
+                &set.unreadable,
+                "verify",
+                &mut stderr,
+            );
             margin_report(&set.chunks, &read, &mut stderr);
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
@@ -3224,7 +3267,8 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     for u in &set.unreadable {
         warnings.push(format!(
             "string {} could not be read: {}",
-            u.input_position, u.reason
+            u.input_position,
+            unreadable_reason(&read, u)
         ));
     }
     for d in &set.duplicates {
@@ -3266,6 +3310,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     }
     transliteration_notices(&read, &mut std::io::stderr());
     set_notices(
+        &read,
         &set.duplicates,
         &set.unreadable,
         "inspect",
