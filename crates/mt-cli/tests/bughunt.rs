@@ -1719,3 +1719,42 @@ fn verify_identical_unsigned_psbt_is_named() {
     let err = s(&out.stderr);
     assert!(err.contains("no signature for input 0"), "{err}");
 }
+
+/// mt-one-element-script-undefined-opcode: an undefined opcode inside a branch
+/// does not stop a lone element from being a v0 script, so mt says it cannot
+/// see what the input spends. Outside a branch it fails every time, so the
+/// element is no script and there is nothing to say.
+#[test]
+fn mt_one_element_script_undefined_opcode() {
+    let element = |head: &[u8]| {
+        let mut e = head.to_vec();
+        e.resize(63, 0x61); // OP_NOP
+        e.push(0x51);
+        e
+    };
+    let run = |e: Vec<u8>| {
+        let raw = bitcoin::consensus::encode::serialize_hex(&bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn {
+                previous_output: bitcoin::OutPoint {
+                    txid: "11".repeat(32).parse().unwrap(),
+                    vout: 0,
+                },
+                script_sig: bitcoin::ScriptBuf::new(),
+                sequence: bitcoin::Sequence(0xFFFF_FFFD),
+                witness: bitcoin::Witness::from_slice(&[e]),
+            }],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(999_000),
+                script_pubkey: bitcoin::ScriptBuf::from(vec![0x6a]),
+            }],
+        });
+        let out = run_in("encode", &[], &raw);
+        assert!(out.status.success(), "{}", s(&out.stderr));
+        s(&out.stderr).contains("input 0 may NOT be signed")
+    };
+    // OP_0 OP_IF <0xbb> OP_ENDIF
+    assert!(run(element(&[0x00, 0x63, 0xbb, 0x68])));
+    assert!(!run(element(&[0xbb])));
+}

@@ -2330,19 +2330,32 @@ pub fn psbt_spent_script(psbt: &bitcoin::Psbt, n: usize) -> Option<bitcoin::Scri
 /// witnessScript and nothing else. A script whose pushes do not parse can never
 /// succeed, so an element that does not read as one is no witnessScript.
 pub fn signature_by_length_alone(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
-    use bitcoin::script::Instruction;
     if spent.is_some() || !input.script_sig.is_empty() || input.witness.len() != 1 {
         return false;
     }
     let e = input.witness.nth(0).unwrap_or_default();
-    matches!(e.len(), 64 | 65)
-        && bitcoin::Script::from_bytes(e)
-            .instructions()
-            .all(|i| match i {
-                Ok(Instruction::PushBytes(_)) => true,
-                Ok(Instruction::Op(o)) => o.to_u8() <= 0xb9, // OP_NOP10, the last v0 opcode
-                Err(_) => false,
-            })
+    matches!(e.len(), 64 | 65) && may_succeed_as_v0(bitcoin::Script::from_bytes(e))
+}
+
+/// Could this element be a segwit v0 script that succeeds? Its pushes must
+/// parse, and an opcode past `OP_NOP10` (the last v0 opcode) fails a script
+/// only where it is executed: inside `OP_IF`/`OP_NOTIF` it may never be.
+fn may_succeed_as_v0(script: &bitcoin::Script) -> bool {
+    use bitcoin::script::Instruction;
+    let mut depth = 0usize;
+    for i in script.instructions() {
+        match i {
+            Ok(Instruction::PushBytes(_)) => {}
+            Ok(Instruction::Op(o)) => match o.to_u8() {
+                0x63 | 0x64 => depth += 1,
+                0x68 => depth = depth.saturating_sub(1),
+                0xba.. if depth == 0 => return false,
+                _ => {}
+            },
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 /// Said for each input [`signature_by_length_alone`] names.

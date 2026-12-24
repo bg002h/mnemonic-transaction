@@ -26,6 +26,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - A set refused for mixed or inconsistent chunks also names the strings that did not read.
 - The high-fee refusal and the raw-hex fee warning say what a node or the typed input values already settled.
 - A repeated `-`, `--elide-prefix` on an unread version, a corrected character (now shown in uppercase) and an unreadable plate are reworded.
+- A lone 64/65-byte witness element with an undefined opcode inside a branch also warns `may NOT be signed`.
 - The sighash refusal says what the flag it saw leaves bound.
 - The ms1 refusal covers shares grouped by any mark, quoted or labelled. A note naming ms1 beside an mt1 set, and a complete wrapped base64 PSBT, remain accepted.
 - Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
