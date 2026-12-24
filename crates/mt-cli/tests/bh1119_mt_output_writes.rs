@@ -31,9 +31,9 @@ const NO_NODE_PATH: &str = "/nonexistent";
 const FULL: &str = "mt: cannot write the output: No space left on device (os error 28)";
 const BADF: &str = "mt: cannot write the output: Bad file descriptor (os error 9)";
 const WRITE_LINE_PREFIX: &str = "mt: cannot write the output: ";
-const MECH_OUT: &str = "They are one file (the same path, a symlink or a hard link), so \
+const MECH_OUT: &str = "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
      writing the output would replace the input mt is reading.";
-const MECH_STDOUT: &str = "They are one file (the same path, a symlink or a hard link), so \
+const MECH_STDOUT: &str = "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
      the output would go into the file mt reads its input from. A > redirect empties that \
      file before mt starts, so check that it still holds what you expect.";
 const REMEDY: &str = "Write to a new name.";

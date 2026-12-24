@@ -2548,10 +2548,10 @@ pub fn same_file_guard(
     let out = name(&output, "--out", "standard output");
     let inp = name(&input, "--in", "standard input");
     let mechanism = if matches!(output, Endpoint::Path(_)) {
-        "They are one file (the same path, a symlink or a hard link), so \
+        "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
          writing the output would replace the input mt is reading."
     } else {
-        "They are one file (the same path, a symlink or a hard link), so the \
+        "They are one file (the same path, a symlink, a hard link or a redirected stream), so the \
          output would go into the file mt reads its input from. A > redirect \
          empties that file before mt starts, so check that it still holds \
          what you expect."
