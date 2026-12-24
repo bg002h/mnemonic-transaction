@@ -1022,6 +1022,13 @@ fn encode(
     // A setting, judged from the command line alone, so before any input is
     // read (exit-code spec R2).
     separator_guard(args.group_size, &args.separator, "encode")?;
+    for (flag, value) in [
+        ("--from", &args.from),
+        ("--to", &args.to),
+        ("--to-label", &args.to_label),
+    ] {
+        one_line_guard(flag, value.as_deref(), "encode")?;
+    }
     in_with_dash_guard(
         in_names_path(&args.r#in),
         !args.stdin_dash.is_empty(),
@@ -3977,6 +3984,27 @@ fn quiet_unsupported_guard(quiet: bool, verb: &str) -> Result<(), Refusal> {
         format!("{verb}'s output is its report; mt refuses rather than print it anyway."),
     )
     .with_remedy("Drop `--quiet`."))
+}
+
+/// A legend field is one line of the plate. A line break in it forges a second
+/// legend line, and another control character can rewrite what the terminal
+/// shows. The value is not printed back.
+fn one_line_guard(flag: &str, value: Option<&str>, verb: &str) -> Result<(), Refusal> {
+    let Some(v) = value else { return Ok(()) };
+    if !v
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Exit::USAGE,
+        verb,
+        "§10.10",
+        format!("{flag} must be one line; it holds a line break or another control character."),
+        "",
+    )
+    .with_purge_if(validate::dense_value(v)))
 }
 
 /// A flag that cannot work must REFUSE, not sit there inert.
