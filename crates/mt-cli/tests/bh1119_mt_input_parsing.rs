@@ -565,7 +565,7 @@ fn bh1119_mt_i2_encode_refuses_equals_before_end_with_matching_length() {
     let s = b64(&padded_psbt());
     assert!(s.ends_with("=="));
     let r = qr(format!("{}=A\n", &s[..s.len() - 2]).as_bytes());
-    refused(&r, &format!("mt encode: {B64_DAMAGED}"));
+    refused(INVALID, &r, &format!("mt encode: {B64_DAMAGED}"));
 }
 
 /// One `=` where two are needed.
@@ -573,15 +573,15 @@ fn bh1119_mt_i2_encode_refuses_equals_before_end_with_matching_length() {
 fn bh1119_mt_i2_encode_refuses_short_padding() {
     let s = b64(&padded_psbt());
     let r = qr(format!("{}\n", &s[..s.len() - 1]).as_bytes());
-    refused(&r, &format!("mt encode: {B64_DAMAGED}"));
+    refused(INVALID, &r, &format!("mt encode: {B64_DAMAGED}"));
 }
 
 /// Padding on text that needs none, and three `=`.
 #[test]
 fn bh1119_mt_i2_encode_refuses_spurious_and_excess_padding() {
     let r = qr(format!("{}=\n", p5("finalized_psbt_b64")).as_bytes());
-    refused(&r, &format!("mt encode: {B64_DAMAGED}"));
+    refused(INVALID, &r, &format!("mt encode: {B64_DAMAGED}"));
     let s = b64(&padded_psbt());
     let r = qr(format!("{}=\n", s).as_bytes());
-    refused(&r, &format!("mt encode: {B64_DAMAGED}"));
+    refused(INVALID, &r, &format!("mt encode: {B64_DAMAGED}"));
 }
