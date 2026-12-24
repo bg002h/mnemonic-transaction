@@ -191,7 +191,11 @@ pub fn output_range_warning(tx: &Transaction) -> Option<Warning> {
 /// Also refuses an out-of-range output set (no outputs, one above
 /// [`MAX_MONEY`], or a running total above it) before the duplicate check and
 /// before the "values unknown" skip, so it holds on every input form.
-pub fn value_guard(tx: &Transaction, input_values: &[Option<u64>]) -> Result<(), Refusal> {
+pub fn value_guard(
+    tx: &Transaction,
+    input_values: &[Option<u64>],
+    node_answered: bool,
+) -> Result<(), Refusal> {
     // `vin` non-empty.
     if tx.input.is_empty() {
         return Err(Refusal::new(
@@ -298,10 +302,12 @@ pub fn value_guard(tx: &Transaction, input_values: &[Option<u64>]) -> Result<(),
                 thousands(MAX_FEE_RATE_SAT_VB)
             ),
         )
-        .with_remedy(
+        .with_remedy(if node_answered {
+            "Before retrying, check the parent transactions and each input value."
+        } else {
             "Check the values with --input-value <index>:<amount>, or re-run with a \
-             node reachable so mt can fetch them.",
-        ));
+             node reachable so mt can fetch them."
+        }));
     }
     Ok(())
 }

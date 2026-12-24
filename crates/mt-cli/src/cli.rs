@@ -1320,7 +1320,7 @@ fn encode(
 
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
     let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
-    validate::value_guard(&tx, &sats)?;
+    validate::value_guard(&tx, &sats, node.is_some())?;
 
     // §8.7b — before chunking, so the ceiling is named rather than a codec error.
     let tx_bytes = bitcoin::consensus::serialize(&tx);
