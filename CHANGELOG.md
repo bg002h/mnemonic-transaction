@@ -149,8 +149,9 @@ Both crates are at 0.4.0 (`mt-cli-v0.4.0`); the tag is cut after this merges.
   prints one stderr line, `note: \`mt repair\` is deprecated and will be
   removed in a later release; use \`mnemonic repair --mt1\`, which reads the
   same input and exits the same way.`, after decision 1f's notice (never
-  first) and before the write-failure line, which stays last. A usage error
-  prints its error alone.
+  first) and before the write-failure line, which stays last. A clap parsing error
+  prints its error alone. A later usage refusal such as combining `--in`
+  with `-` also prints the deprecation notice.
 - **`mt-codec` no longer depends on `bitcoin`** (it was unused); `mt-cli` is
   unchanged in this respect.
 
