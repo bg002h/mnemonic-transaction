@@ -323,7 +323,7 @@ fn mt_t1_node_relative_answer_no_node_texts_do_not_promise() {
     assert!(
         encode.contains(
             "how far away is the locktime, in real blocks? (nLockTime only: \
-             a node does not tell mt whether a relative lock has passed)"
+             mt does not check a relative lock, with a node or without)"
         ),
         "{encode}"
     );
@@ -341,7 +341,7 @@ fn mt_t1_node_relative_answer_no_node_texts_do_not_promise() {
     assert!(
         locked.contains(
             "(mt does not answer a relative lock, with a node or without: it does \
-             not ask when the coin each input spends confirmed)"
+             not compare it with when the coin each input spends confirmed)"
         ),
         "{locked}"
     );

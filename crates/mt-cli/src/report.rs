@@ -724,7 +724,7 @@ pub fn no_node_warning(
     // "locked to block 0" — mt contradicting itself about the one fact §8.4
     // calls the most actionable on the plate.
     // A relative lock leaves the question open too: it counts from the block
-    // that confirmed each input's coin, and no node is asked for that.
+    // that confirmed each input's coin, and mt does not compare them.
     let relative = !lock.relative.is_empty();
     let _ = writeln!(
         s,
@@ -738,7 +738,7 @@ pub fn no_node_warning(
         let _ = writeln!(
             s,
             "             (mt does not answer a relative lock, with a node or without:\n\
-             \x20             it does not ask when the coin each input spends confirmed)"
+             \x20             it does not compare it with when the coin each input spends confirmed)"
         );
     }
     if fee_known {
