@@ -3158,3 +3158,16 @@ mod argv_carrier_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ms1_charset_tests {
+    use super::ms1_written_in;
+
+    /// mt-t1-t2-unpinned-conditions: what follows `ms1` is a share only when
+    /// it is mostly bech32. The first row is the control of the second.
+    #[test]
+    fn mt_t1_t2_unpinned_conditions_bech32_charset() {
+        assert!(ms1_written_in("x ms1 a2a3a4a5a6a7a8a9a0a2a3x", false));
+        assert!(!ms1_written_in("x ms1 b2b3b4b5b6b7b8b9b0b2b3x", false));
+    }
+}

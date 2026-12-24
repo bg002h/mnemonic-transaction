@@ -541,6 +541,15 @@ mod tests {
         }
     }
 
+    /// mt-t1-t2-unpinned-conditions: the one input of a coinbase transaction
+    /// spends nothing, and its `nSequence` is no relative lock.
+    #[test]
+    fn mt_t1_t2_unpinned_conditions_coinbase() {
+        let mut tx = tx_with(2, &[0x0000_0090], 0);
+        tx.input[0].previous_output = bitcoin::OutPoint::null();
+        assert!(read(&tx).relative.is_empty());
+    }
+
     /// Bug hunt 2026-11-25 T1 (engrave E2): BIP-68 is a rule on the
     /// transaction's FIELDS. A version-2 spend through an `older(32768)` path
     /// has `nLockTime = 0` and `nSequence = 0x00008000`, and it was reported and
