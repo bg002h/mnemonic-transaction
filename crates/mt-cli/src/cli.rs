@@ -1298,6 +1298,26 @@ fn encode(
         }
     }
 
+    // §8.6 again, for an input whose signature rests on its length alone: the
+    // node that answered for the coin also names its script. Without one, say so.
+    // A confirmed transaction is signed.
+    if !already_confirmed {
+        spent_scripts.resize(tx.input.len(), None);
+        for (n, inp) in tx.input.iter().enumerate() {
+            if !validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n)) {
+                continue;
+            }
+            let op = inp.previous_output;
+            if let (Some(nd), true) = (node.as_ref(), bound_by_chain[n]) {
+                spent_scripts[n] = nd.txout_script(&op.txid.to_string(), op.vout);
+            }
+            if spent_scripts[n].is_none() {
+                let _ = writeln!(stderr, "{}", validate::length_alone_warning(n));
+            }
+        }
+        validate::satisfaction_guard(&tx, &spent_scripts)?;
+    }
+
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
     let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
     validate::value_guard(&tx, &sats)?;

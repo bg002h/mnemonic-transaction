@@ -20,8 +20,14 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
   A P2WSH witness of one element, the script alone, of 64 or 65 bytes was read
   as a taproot signature. Where the PSBT names the spent output, `mt` now reads
   a segwit v0 or legacy spend as one, and says the input carries no signature.
-  Raw transaction hex names no spent output, so there this case is still read
-  by shape; give `mt encode` the finalized PSBT.
+  Raw transaction hex names no spent output. A node that still holds the coin
+  names it, and `mt` then refuses too. A scriptSig (P2SH-wrapped segwit) rules
+  taproot out without one. Otherwise `mt` cannot tell: it warns
+  `input <n> may NOT be signed` and writes the strings; encode the finalized
+  PSBT instead. A real taproot key-path spend gets this warning about 1 time
+  in 60.
+- **The bearer warning claims less:** `mt` checked that every input carries
+  something shaped like a signature, not that it carries a signature.
 - **`--out` no longer writes into a FIFO or device that another user could
   read from** (mnemonic-io-lib 0.1.7). Make a new FIFO with `mkfifo -m 600`.
 

@@ -2076,8 +2076,10 @@ pub fn satisfaction_elements(
     spent: Option<&bitcoin::Script>,
 ) -> Vec<(Vec<u8>, SigCtx)> {
     // A version-0 witness program begins with OP_0.
-    let may_be_taproot =
-        spent.is_none_or(|s| s.is_witness_program() && s.as_bytes().first() != Some(&0x00));
+    // BIP-141: a native witness program's scriptSig is exactly empty, and BIP-341
+    // has no P2SH-wrapped taproot, so a scriptSig rules taproot out without `spent`.
+    let may_be_taproot = input.script_sig.is_empty()
+        && spent.is_none_or(|s| s.is_witness_program() && s.as_bytes().first() != Some(&0x00));
     let mut v: Vec<(Vec<u8>, SigCtx)> = Vec::new();
 
     if !input.witness.is_empty() {
@@ -2193,8 +2195,41 @@ pub fn psbt_spent_script(psbt: &bitcoin::Psbt, n: usize) -> Option<bitcoin::Scri
         .map(|o| o.script_pubkey.clone())
 }
 
+/// Does this input's signature rest on its length alone? True where the whole
+/// witness is one 64- or 65-byte element, no spent script is known, and the
+/// element also reads as a script: a segwit v0 witness of that shape is the
+/// witnessScript and nothing else. A script whose pushes do not parse can never
+/// succeed, so an element that does not read as one is no witnessScript.
+pub fn signature_by_length_alone(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    use bitcoin::script::Instruction;
+    if spent.is_some() || !input.script_sig.is_empty() || input.witness.len() != 1 {
+        return false;
+    }
+    let e = input.witness.nth(0).unwrap_or_default();
+    matches!(e.len(), 64 | 65)
+        && bitcoin::Script::from_bytes(e)
+            .instructions()
+            .all(|i| match i {
+                Ok(Instruction::PushBytes(_)) => true,
+                Ok(Instruction::Op(o)) => o.to_u8() <= 0xb9, // OP_NOP10, the last v0 opcode
+                Err(_) => false,
+            })
+}
+
+/// Said for each input [`signature_by_length_alone`] names.
+pub fn length_alone_warning(n: usize) -> Warning {
+    Warning::new(
+        format!("input {n} may NOT be signed: mt cannot see what it spends."),
+        "Its whole witness is one element of a taproot signature's length, but the \
+         element also reads as a script. If this input spends a segwit v0 output, that \
+         is the script alone, with no signature, and the transaction can never be \
+         broadcast. Check that the signing wallet said `\"complete\": true`, or encode \
+         the finalized PSBT instead.",
+    )
+}
+
 /// Entry `n` of a per-input list of spent scripts; a short list knows nothing.
-fn spent_at(spent: &[Option<bitcoin::ScriptBuf>], n: usize) -> Option<&bitcoin::Script> {
+pub fn spent_at(spent: &[Option<bitcoin::ScriptBuf>], n: usize) -> Option<&bitcoin::Script> {
     spent.get(n)?.as_deref()
 }
 
