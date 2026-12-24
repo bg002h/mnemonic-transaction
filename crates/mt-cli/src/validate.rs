@@ -2221,33 +2221,46 @@ fn multisig_shortfall(
         }
         input.witness.to_vec()
     };
-    let script = items.pop()?;
+    // A bare multisig's script is the spent output's own, not a push.
+    let bare = spent
+        .filter(|s| input.witness.is_empty() && multisig_template_required(s.as_bytes()).is_some());
+    let script = match bare {
+        Some(s) => s.to_bytes(),
+        None => items.pop()?,
+    };
     if !items.first()?.is_empty() {
         return None;
     }
-    let (&m, rest) = script.split_first()?;
-    if !(0x51..=0x60).contains(&m) {
-        return None;
-    }
-    let required = usize::from(m - 0x50);
-    let mut keys = 0u8;
-    let mut rest = rest;
-    while let [len @ (33 | 65), tail @ ..] = rest {
-        if keys == 16 {
-            return None;
-        }
-        rest = tail.get(usize::from(*len)..)?;
-        keys += 1;
-    }
-    if rest != [0x50 + keys, 0xae] || required > usize::from(keys) {
-        return None;
-    }
+    let required = multisig_template_required(&script)?;
     let filled = items
         .iter()
         .skip(1)
         .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
         .count();
-    (filled < required).then_some((filled, required))
+    (1..required)
+        .contains(&filled)
+        .then_some((filled, required))
+}
+
+/// The signatures `<m> <key>... <n> OP_CHECKMULTISIG` needs, for that exact
+/// template and nothing else. A P2WSH script holds up to 20 keys
+/// (`MAX_PUBKEYS_PER_MULTISIG`), and a count above 16 is a one-byte push.
+fn multisig_template_required(script: &[u8]) -> Option<usize> {
+    fn count(b: &[u8]) -> Option<(usize, &[u8])> {
+        match b {
+            [op @ 0x51..=0x60, rest @ ..] => Some((usize::from(op - 0x50), rest)),
+            [0x01, n @ 17..=20, rest @ ..] => Some((usize::from(*n), rest)),
+            _ => None,
+        }
+    }
+    let (required, mut rest) = count(script)?;
+    let mut keys = 0usize;
+    while let [len @ (33 | 65), tail @ ..] = rest {
+        rest = tail.get(usize::from(*len)..)?;
+        keys += 1;
+    }
+    let (n, end) = count(rest)?;
+    (n == keys && end == [0xae] && required <= keys).then_some(required)
 }
 
 /// Pull the pushed data out of a `scriptSig`. Every push opcode counts: `OP_0`,
@@ -3167,5 +3180,85 @@ mod ms1_charset_tests {
     fn mt_t1_t2_unpinned_conditions_bech32_charset() {
         assert!(ms1_written_in("x ms1 a2a3a4a5a6a7a8a9a0a2a3x", false));
         assert!(!ms1_written_in("x ms1 b2b3b4b5b6b7b8b9b0b2b3x", false));
+    }
+}
+
+#[cfg(test)]
+mod half_signed_multisig_tests {
+    /// A P2WSH multisig may hold 20 keys (`MAX_PUBKEYS_PER_MULTISIG`), and a count
+    /// above 16 is a one-byte push, not `OP_1`..`OP_16`. A bare multisig's script is
+    /// the spent output's. No signature at all is not "half-signed".
+    #[test]
+    fn mt_half_signed_multisig_large_and_bare() {
+        let mut der = vec![0x30, 68, 2, 32];
+        der.extend([0x11u8; 32]);
+        der.extend([2, 32]);
+        der.extend([0x22u8; 32]);
+        der.push(1);
+        let count = |n: u8| {
+            if n > 16 { vec![1, n] } else { vec![0x50 + n] }
+        };
+        let script = |m: u8, n: u8| {
+            let mut s = count(m);
+            for i in 1..=n {
+                s.extend([33, 2]);
+                s.extend([i; 32]);
+            }
+            s.extend(count(n));
+            s.push(0xae);
+            s
+        };
+        let judge = |witness: bitcoin::Witness, script_sig: Vec<u8>, spent: Option<Vec<u8>>| {
+            let tx = bitcoin::Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: vec![bitcoin::TxIn {
+                    script_sig: script_sig.into(),
+                    witness,
+                    ..Default::default()
+                }],
+                output: vec![],
+            };
+            super::multisig_complete_guard(&tx, &[spent.map(Into::into)])
+                .err()
+                .map(|r| r.verdict)
+        };
+        let short = |filled: u8, m: u8| {
+            Some(format!(
+                "input 0 is half-signed: {filled} of {m} required signatures present"
+            ))
+        };
+        for (m, n) in [(2, 3), (16, 16), (2, 17), (11, 20), (17, 18), (20, 20)] {
+            let wsh = |filled: u8| {
+                let mut w = vec![vec![]];
+                w.extend((0..m).map(|i| if i < filled { der.clone() } else { vec![] }));
+                w.push(script(m, n));
+                judge(bitcoin::Witness::from_slice(&w), vec![], None)
+            };
+            assert_eq!(wsh(m - 1), short(m - 1, m), "{m} of {n}");
+            assert_eq!(wsh(m), None, "{m} of {n} finished");
+            assert_eq!(
+                wsh(0),
+                None,
+                "{m} of {n} unsigned: the no-signature check's"
+            );
+        }
+        let sig_script = |filled: usize| {
+            let mut s = vec![0u8];
+            for _ in 0..filled {
+                s.push(der.len() as u8);
+                s.extend(&der);
+            }
+            s
+        };
+        let bare = |filled| {
+            judge(
+                bitcoin::Witness::new(),
+                sig_script(filled),
+                Some(script(2, 3)),
+            )
+        };
+        assert_eq!(bare(1), short(1, 2));
+        assert_eq!(bare(2), None);
     }
 }

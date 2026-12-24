@@ -3592,8 +3592,9 @@ fn beside_set_failure(
     let mut hint = String::new();
     if !others.is_empty() {
         hint = format!(
-            "\n\nstring {} could not be read: more than 4 characters differ from what \
+            "\n\nstring{} {} could not be read: more than 4 characters differ from what \
              was engraved.",
+            if others.len() == 1 { "" } else { "s" },
             others.join(", ")
         );
     }
