@@ -12,7 +12,11 @@ if [ -n "${BASH_ENV+x}" ]; then exec /usr/bin/env -u BASH_ENV bash "$0" "$@"; ex
 rows=$1 bindir=$2 out=$3
 unset -f $(compgen -A function) || exit 2  # an exported function named like the binary would shadow it
 # Each row runs in its own directory, so a relative BIN_DIR would name nothing there.
+# CDPATH would send a relative name to another directory of that name.
+unset CDPATH
 [ -n "$bindir" ] && bindir=$(cd -- "$bindir" >/dev/null && pwd) || exit 2
+# A directory without the build would leave every row to the installed binary on PATH.
+[ -f "$bindir/mt" ] && [ -x "$bindir/mt" ] || { echo "run-rows: no mt binary in $bindir" >&2; exit 2; }
 : > "$out"
 while IFS=$'\t' read -r -u 3 id cmd; do
   [ -z "$id" ] && continue

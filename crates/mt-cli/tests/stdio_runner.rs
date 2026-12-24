@@ -56,15 +56,24 @@ fn assert_the_build_ran(case: &str, (code, out): (Option<i32>, String)) {
 }
 
 /// stdio-runner-relative-bindir: a relative BIN_DIR runs the build, and one
-/// that names no directory stops the runner.
+/// that names no directory, or a directory without `mt`, stops the runner.
 #[test]
 fn stdio_runner_relative_bindir() {
     assert_the_build_ran("relative", run_rows("build", None));
-    for bad in ["no-such-dir", ""] {
+    for bad in ["no-such-dir", "", "."] {
         let (code, out) = run_rows(bad, None);
         assert_eq!(code, Some(2), "{bad:?}: {out}");
         assert_eq!(out, "", "{bad:?}");
     }
+}
+
+/// A relative BIN_DIR is read from the caller's directory, not from `CDPATH`.
+#[test]
+fn stdio_runner_ignores_cdpath() {
+    let other = tempfile::tempdir().unwrap();
+    fake_mt(other.path(), "build", "OTHER");
+    let cdpath = format!("export CDPATH={}\n", other.path().display());
+    assert_the_build_ran("CDPATH", run_rows("build", Some(&cdpath)));
 }
 
 /// stdio-runner-bash-env-preamble: a caller's BASH_ENV cannot put anything
