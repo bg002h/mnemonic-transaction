@@ -2931,3 +2931,16 @@ fn the_low_fee_warning_prints_fee_then_size_and_stops_at_ten() {
         }
     }
 }
+
+#[test]
+fn sighash_explanation_distinguishes_input_and_output_scope() {
+    for (flag, phrase) in [(0x81, "all outputs"), (0x03, "corresponding output")] {
+        let mut tx: bitcoin::Transaction = deserialize(&hex_to_bytes(&s(&base(), "raw_hex"))).unwrap();
+        let mut sig = vec![1; 64];
+        sig.push(flag);
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[sig]);
+        let (out, err, rc) = encode(&hex_of(&serialize(&tx)), &[]);
+        assert_refused(&out, &err, rc, INVALID, "§8.6");
+        assert!(err.contains(phrase) && !err.contains("UNBOUND"), "{err}");
+    }
+}

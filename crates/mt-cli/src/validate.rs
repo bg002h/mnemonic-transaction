@@ -2303,12 +2303,14 @@ pub fn sighash_all_guard(
                     "§8.6",
                     format!("input {n} is signed with sighash 0x{byte:02x}, not SIGHASH_ALL"),
                     format!(
-                        "{} leaves this transaction's outputs UNBOUND. A holder — \
-                         or anyone who photographs the plate — can redirect the \
-                         funds while the signature stays valid, and the legend's TO \
-                         line becomes false. Accepted: SIGHASH_ALL, and taproot's \
-                         SIGHASH_DEFAULT.",
-                        sighash_name(byte)
+                        "{} {} Accepted: SIGHASH_ALL, and taproot's SIGHASH_DEFAULT.",
+                        sighash_name(byte),
+                        match byte {
+                            0x81 => "binds all outputs but does not commit to the other inputs.",
+                            0x02 | 0x82 => "leaves all outputs UNBOUND. The payment can be redirected.",
+                            0x03 | 0x83 => "can bind only the corresponding output, leaving the others unprotected.",
+                            _ => "is unsupported. mt cannot establish which outputs are bound.",
+                        }
                     ),
                 ));
             }
