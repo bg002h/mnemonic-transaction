@@ -3832,7 +3832,7 @@ pub fn in_with_dash_guard(has_in: bool, dash: bool, verb: &str) -> Result<(), Re
          \n\
          mt refuses rather than choosing for you.",
     )
-    .with_remedy("Drop `-` to read the file, or drop `--in` to read standard input."))
+    .with_remedy("Drop every `-` to read the file, or remove `--in FILE` and keep one `-` for standard input."))
 }
 
 /// §10.10, R11: `inspect` and `verify` have no report to suppress; their

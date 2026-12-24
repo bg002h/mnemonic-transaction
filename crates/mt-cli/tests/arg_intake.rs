@@ -482,3 +482,11 @@ fn bh1119_mt_i24_non_utf8_program_path_is_not_refused() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn repeated_dash_remedy_removes_all_stdin_arguments() {
+    let set = strings_file();
+    let (rc, out, err) = run_read("decode", set.path(), &["-".as_ref(), "-".as_ref()]);
+    assert_refusal(rc, &out, &err, USAGE, &d_verdict("decode"), D_PHRASE);
+    assert!(err.contains("Drop every `-`"), "{err}");
+}
