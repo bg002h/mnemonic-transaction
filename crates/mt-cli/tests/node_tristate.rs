@@ -865,3 +865,17 @@ fn an_unanswered_own_recheck_is_not_dead() {
         }
     }
 }
+
+#[test]
+fn high_fee_after_node_answer_points_to_parent_values() {
+    let s = stub("  getindexinfo) echo '{}' ;;\n  gettxout) exit 0 ;;");
+    let (_, out, err) = run(
+        "encode",
+        &s,
+        &["--input-value", "0:100", "--input-value", "1:5"],
+    );
+    assert!(out.is_empty() && err.contains("§8.2b"), "{err}");
+    let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("check the parent transactions"), "{err}");
+    assert!(!flat.contains("re-run with a node reachable"), "{err}");
+}

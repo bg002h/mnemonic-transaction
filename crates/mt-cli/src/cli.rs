@@ -658,7 +658,20 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
         return std::process::ExitCode::from(refusal.class.to_exit_code());
     }
 
+    // Keep the arguments parseable for the verb-specific usage diagnostics.
     let parsed = Cli::command()
+        .mut_subcommand("encode", |c| c.mut_arg("json", |a| a.hide(true)))
+        .mut_subcommand("decode", |c| c.mut_arg("transaction", |a| a.hide(true)))
+        .mut_subcommand("inspect", |c| {
+            c.mut_arg("transaction", |a| a.hide(true))
+                .mut_arg("quiet", |a| a.hide(true))
+        })
+        .mut_subcommand("verify", |c| {
+            c.mut_arg("quiet", |a| a.hide(true))
+                .mut_arg("json", |a| a.hide(true))
+                .mut_arg("bitcoin_cli", |a| a.hide(true))
+                .mut_arg("offline", |a| a.hide(true))
+        })
         .try_get_matches_from(&intake.argv)
         .and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)));
     let (cli, matches) = match parsed {
@@ -1328,9 +1341,34 @@ fn encode(
         validate::satisfaction_guard(&tx, &spent_scripts)?;
     }
 
+    for (n, input) in tx.input.iter().enumerate() {
+        if let Some((filled, required)) =
+            validate::multisig_shortfall(input, validate::spent_at(&spent_scripts, n))
+        {
+            let _ = writeln!(
+                stderr,
+                "{}",
+                refusal::Warning::new(
+                    format!("input {n}: {filled} of {required} required signatures present."),
+                    "This multisig input appears incomplete. Finish signing in the wallet before engraving."
+                )
+            );
+        }
+        if validate::uncertain_script_path(input, validate::spent_at(&spent_scripts, n)) {
+            let _ = writeln!(
+                stderr,
+                "{}",
+                refusal::Warning::new(
+                    format!("input {n}: signature recognition is uncertain."),
+                    "The witness may use a new script path or leaf version. Confirm the transaction is fully signed in the signing wallet before engraving."
+                )
+            );
+        }
+    }
+
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
     let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
-    validate::value_guard(&tx, &sats)?;
+    validate::value_guard(&tx, &sats, node.is_some())?;
 
     // §8.7b — before chunking, so the ceiling is named rather than a codec error.
     let tx_bytes = bitcoin::consensus::serialize(&tx);
@@ -1468,6 +1506,14 @@ fn encode(
              derivation paths, and the wallet's own record of what it meant to \
              spend. (§8.2e)"
                 .to_owned()
+        } else if !values.is_empty()
+            && values.iter().all(Option::is_some)
+            && sats
+                .iter()
+                .try_fold(0u64, |total, v| total.checked_add((*v)?))
+                .is_some()
+        {
+            "THE FEE IS CLAIMED. It depends on input values you supplied. Check them against the parent transactions before relying on the fee. (§8.2e)".to_owned()
         } else {
             format!(
                 "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
@@ -2368,7 +2414,9 @@ fn chunk_is_elided(c: &mt_codec::DecodedChunk, read: &read_strings::ReadStrings)
 /// A bech32 symbol value as the character an operator sees on steel.
 fn symbol_char(v: u8) -> char {
     const ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    ALPHABET.get(v as usize).map_or('?', |&b| b as char)
+    ALPHABET
+        .get(v as usize)
+        .map_or('?', |&b| b.to_ascii_uppercase() as char)
 }
 
 /// What a set carried besides its bytes: duplicates resolved, strings that
@@ -2451,10 +2499,28 @@ pub fn transliteration_notices(read: &read_strings::ReadStrings, out: &mut impl 
     let _ = writeln!(out);
 }
 
+fn unreadable_reason(read: &read_strings::ReadStrings, u: &pipeline::Unreadable) -> String {
+    let i = u.input_position - 1;
+    if read.elided[i] {
+        if let Err(mt_codec::Error::InvalidChar { ch, position }) =
+            pipeline::decode_chunk(&read.strings[i], None)
+        {
+            if let Some(offset) = position.checked_sub(mt_codec::consts::INVARIANT_PREFIX_SYMBOLS) {
+                return format!(
+                    "character {ch:?} at plate character {} is not in the bech32 alphabet",
+                    offset + 1
+                );
+            }
+        }
+    }
+    u.reason.clone()
+}
+
 /// `verb` chooses one sentence: under `repair` nothing was verified, so an
 /// unreadable plate is re-cut from the string `repair` printed for its chunk,
 /// never "from the strings mt has just verified" (decision 1f, M6).
 pub fn set_notices(
+    read: &read_strings::ReadStrings,
     duplicates: &[mt_codec::string_layer::pipeline::Duplicate],
     unreadable: &[mt_codec::string_layer::pipeline::Unreadable],
     verb: &str,
@@ -2504,7 +2570,7 @@ pub fn set_notices(
             "\nUNREADABLE STRING. string {} of the input could not be read:",
             u.input_position
         );
-        let _ = writeln!(out, "  {}", u.reason);
+        let _ = writeln!(out, "  {}", unreadable_reason(read, u));
         // WHAT mt KNOWS, AND NOTHING MORE. It could not read the string, so it
         // does not know which chunk it was, or whether it belonged to this set
         // at all -- it may be a plate from a DIFFERENT engraving that got typed
@@ -2525,7 +2591,7 @@ pub fn set_notices(
             ]
         };
         for line in [
-            "This set is complete WITHOUT it, so nothing here is missing. mt",
+            "All chunks were recovered. A prefix may still have been used. mt",
             "cannot tell you which chunk that string was, or whether it belongs",
             "to this set at all — it could not read it. Do not discard the plate",
             "on this message alone: check whether it is from another engraving",
@@ -2627,7 +2693,8 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             for u in &set.unreadable {
                 warnings.push(format!(
                     "string {} could not be read: {}",
-                    u.input_position, u.reason
+                    u.input_position,
+                    unreadable_reason(&read, u)
                 ));
             }
             for d in &set.duplicates {
@@ -2674,7 +2741,13 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
+        set_notices(
+            &read,
+            &set.duplicates,
+            &set.unreadable,
+            "decode",
+            &mut stderr,
+        );
         margin_report(&set.chunks, &read, &mut stderr);
     } else {
         let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
@@ -2695,7 +2768,13 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             );
         }
         transliteration_notices(&read, &mut stderr);
-        set_notices(&set.duplicates, &set.unreadable, "decode", &mut stderr);
+        set_notices(
+            &read,
+            &set.duplicates,
+            &set.unreadable,
+            "decode",
+            &mut stderr,
+        );
         margin_report(&set.chunks, &read, &mut stderr);
     }
     let bytes = set.bytes;
@@ -2805,6 +2884,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // The comparison channel (file or stdin) needs the same §8.9
             // check as the primary input before a format error names any bytes.
             validate::secret_guard(&supplied, "verify")?;
+            let mut supplied_spent = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 r
@@ -2839,6 +2919,9 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                             ),
                         )
                     })?;
+                    supplied_spent = (0..psbt.inputs.len())
+                        .map(|n| validate::psbt_spent_script(&psbt, n))
+                        .collect();
                     bitcoin::consensus::serialize(&psbt.extract_tx_unchecked_fee_rate())
                 }
             };
@@ -2850,7 +2933,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if bytes.as_slice() == supplied.as_slice() {
                 return Ok(true);
             }
-            supplied_signed_guard(&supplied)?;
+            supplied_signed_guard(&supplied, &supplied_spent)?;
             if want != got {
                 return Err(Refusal::new(
                     Exit::NO,
@@ -2871,7 +2954,13 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     match compared {
         Err(e) => {
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
+            set_notices(
+                &read,
+                &set.duplicates,
+                &set.unreadable,
+                "verify",
+                &mut stderr,
+            );
             margin_report(&set.chunks, &read, &mut stderr);
             return Err(e);
         }
@@ -2882,7 +2971,13 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 set.chunks.len()
             );
             transliteration_notices(&read, &mut stderr);
-            set_notices(&set.duplicates, &set.unreadable, "verify", &mut stderr);
+            set_notices(
+                &read,
+                &set.duplicates,
+                &set.unreadable,
+                "verify",
+                &mut stderr,
+            );
             margin_report(&set.chunks, &read, &mut stderr);
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
@@ -2905,9 +3000,12 @@ fn inputs_named(n: &[usize]) -> String {
 /// §1.1: the file given to `verify --transaction` must be a signed transaction, as a
 /// PSBT given there must be finalized. An unsigned or half-signed one is a fault of
 /// the file (2), and says nothing about the strings.
-fn supplied_signed_guard(supplied: &[u8]) -> Result<(), Refusal> {
+fn supplied_signed_guard(
+    supplied: &[u8],
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
     let tx = decode_tx(supplied, "verify", Subject::Input)?;
-    let bare = validate::inputs_without_signature(&tx);
+    let bare = validate::inputs_without_signature(&tx, spent);
     if bare.is_empty() {
         return Ok(());
     }
@@ -3221,7 +3319,8 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     for u in &set.unreadable {
         warnings.push(format!(
             "string {} could not be read: {}",
-            u.input_position, u.reason
+            u.input_position,
+            unreadable_reason(&read, u)
         ));
     }
     for d in &set.duplicates {
@@ -3263,6 +3362,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     }
     transliteration_notices(&read, &mut std::io::stderr());
     set_notices(
+        &read,
         &set.duplicates,
         &set.unreadable,
         "inspect",
@@ -3290,6 +3390,16 @@ pub fn explain_failure(
     // re-wrapped), with nothing after it.
     if matches!(e, mt_codec::Error::UnknownVersion { .. }) {
         return Refusal::new(Exit::INVALID, verb, "§1.1", e.to_string(), "");
+    }
+    // A spare copy or an unreadable line cannot explain an inconsistent
+    // set of readable chunks. Preserve the codec's actual diagnosis.
+    if matches!(
+        e,
+        mt_codec::Error::SetIdMismatch { .. }
+            | mt_codec::Error::ContentIdMismatch { .. }
+            | mt_codec::Error::ChunkLengthMismatch { .. }
+    ) {
+        return set_failure(verb, e, "");
     }
     let strings = &read.strings;
     // Which strings could not be read at all. Recomputed here rather than
@@ -3330,7 +3440,7 @@ pub fn explain_failure(
         .filter(|&(_, n)| *n > 1)
         .map(|(&i, _)| i)
         .collect();
-    let stack_hint = if doubled.is_empty() {
+    let stack_hint = if doubled.is_empty() || !matches!(e, mt_codec::Error::MissingChunk { .. }) {
         String::new()
     } else {
         format!(
@@ -3422,6 +3532,10 @@ pub fn explain_failure(
              pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.",
         );
     }
+    set_failure(verb, e, &stack_hint)
+}
+
+fn set_failure(verb: &str, e: &mt_codec::Error, stack_hint: &str) -> Refusal {
     // `repair` was not asked to verify anything: its verdict says what it
     // could not do (a partial set's lengths, mixed sets, differing copies).
     let verdict = if verb == "repair" {
@@ -3846,7 +3960,7 @@ pub fn in_with_dash_guard(has_in: bool, dash: bool, verb: &str) -> Result<(), Re
          \n\
          mt refuses rather than choosing for you.",
     )
-    .with_remedy("Drop `-` to read the file, or drop `--in` to read standard input."))
+    .with_remedy("Drop every `-` to read the file, or remove `--in FILE` and keep one `-` for standard input."))
 }
 
 /// §10.10, R11: `inspect` and `verify` have no report to suppress; their

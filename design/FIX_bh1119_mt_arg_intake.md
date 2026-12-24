@@ -304,12 +304,12 @@ of H3 (same code path as any `--in` value).
 
     bash design/FIX_bh1119_mt_arg_intake/gate.sh > /scratch/cache/mt-arg-intake-gate.log 2>&1
 
-The script (committed with this document) runs the CI `test` job's steps
+For the merged FIX-H snapshot (57c0a7e), the script runs the CI `test` job's steps
 (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
 `cargo build --locked`, `cargo nextest run --locked` expecting
-`424 tests run: 424 passed`, doc tests, `check-refusal-coverage.sh` expecting
-`59 refusal tests over 18 ruled refusals`, `mutate-refusals.sh` expecting
-`all 59 refusal tests go red`, `journeys.sh`, the `ci/` doc checks), then the
+`545 tests run: 545 passed`, doc tests, `check-refusal-coverage.sh` expecting
+`84 refusal tests over 18 ruled refusals`, `mutate-refusals.sh` expecting
+`all 84 refusal tests go red`, `journeys.sh`, the `ci/` doc checks), then the
 row binary (`22 tests run: 22 passed`), the sidecar identity, the shared-predicate
 greps and the absence of `std::env::args()`. It ends `GATE PASS`. What it does
 not cover is stated in its header (wording, the docs-only CI job, release

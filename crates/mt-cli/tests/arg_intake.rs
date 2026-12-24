@@ -496,3 +496,39 @@ fn bh1119_mt_i24_non_utf8_program_path_is_not_refused() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn repeated_dash_remedy_removes_all_stdin_arguments() {
+    let set = strings_file();
+    let (rc, out, err) = run_read("decode", set.path(), &["-".as_ref(), "-".as_ref()]);
+    assert_refusal(rc, &out, &err, USAGE, &d_verdict("decode"), D_PHRASE);
+    assert!(err.contains("Drop every `-`"), "{err}");
+}
+
+#[test]
+fn verb_help_lists_only_supported_shared_options() {
+    for (verb, shown) in [
+        ("encode", "quiet bitcoin-cli offline"),
+        ("decode", "quiet json bitcoin-cli offline"),
+        ("inspect", "json bitcoin-cli offline"),
+        ("verify", "transaction"),
+        ("repair", ""),
+    ] {
+        let out = Command::cargo_bin("mt")
+            .unwrap()
+            .args([verb, "--help"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        for name in ["transaction", "quiet", "json", "bitcoin-cli", "offline"] {
+            let opt = format!("--{name}");
+            assert_eq!(
+                text.lines()
+                    .any(|l| l.split_whitespace().next() == Some(opt.as_str())),
+                shown.split_whitespace().any(|v| v == name),
+                "{verb} {opt}"
+            );
+        }
+    }
+}

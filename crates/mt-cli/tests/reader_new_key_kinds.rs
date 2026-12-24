@@ -195,25 +195,36 @@ fn known_signature_with_a_path_in_its_control_block_is_accepted_on_any_witness_v
     }
 }
 
-/// BIP-360: a one-leaf tree's control block is the single byte `0xc1`. `mt`
-/// does not take that for a script path, reads the witness as segwit v0, and
-/// says there is no signature.
 #[test]
-fn known_signature_in_a_one_leaf_bip360_spend_is_refused_as_unsigned_today() {
-    assert_refused(&spks()[1], &[sig(64, 0x07), leaf(), control_block(0xc1, 0)]);
-    assert_refused(&spks()[1], &[sig(65, 0x01), leaf(), control_block(0xc1, 0)]);
-}
-
-/// Only leaf version `0xc0` is taken for a script path.
-#[test]
-fn known_signature_under_a_new_leaf_version_is_refused_as_unsigned_today() {
-    for spk in &spks()[..2] {
-        assert_refused(spk, &[sig(64, 0x07), leaf(), control_block(0xc3, 1)]);
+fn one_leaf_bip360_with_known_signature_is_warned() {
+    for signature in [sig(64, 0x07), sig(65, 0x01)] {
+        let w = [signature, leaf(), control_block(0xc1, 0)];
+        for (code, out, err) in [
+            encode(&spks()[1], &w),
+            run(
+                "encode",
+                consensus::encode::serialize_hex(&tx(&spks()[1], &w)).as_bytes(),
+            ),
+        ] {
+            assert_eq!(code, Some(OK), "{err}");
+            assert!(out.starts_with("mt1"));
+            assert!(err.contains("signature recognition is uncertain"), "{err}");
+        }
+        assert_refused(&spks()[0], &w);
     }
 }
 
-/// Transactions `mt encode` would refuse, and one it accepts, as the strings
-/// another program could cut.
+#[test]
+fn new_leaf_version_reports_uncertain_signature_context() {
+    for spk in &spks()[..2] {
+        let (code, _, err) = encode(spk, &[sig(64, 0x07), leaf(), control_block(0xc3, 1)]);
+        assert_eq!(code, Some(OK), "{err}");
+        assert!(err.contains("signature recognition is uncertain"), "{err}");
+    }
+}
+
+/// For each signature size, encode both the lone and mixed witnesses as
+/// strings another program could cut, independent of the writer verdict.
 fn foreign_sets() -> Vec<(String, String)> {
     let spk = &spks()[1];
     let mut sets = Vec::new();

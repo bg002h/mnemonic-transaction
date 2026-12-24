@@ -330,6 +330,15 @@ fn repair(
         );
         // No header is read, so no string is known to be the set's first:
         // every one is printed in full.
+        if req.elide_prefix {
+            let _ = writeln!(
+                call.io.stderr,
+                "{}: repair: --elide-prefix was not applied; every string is printed in full",
+                req.self_name
+                    .strip_suffix(" repair")
+                    .unwrap_or(req.self_name)
+            );
+        }
         let elide = vec![false; corrected.strings.len()];
         write_strings(req, call, destination, &corrected.strings, &elide);
         call.noted |= Exit::REPAIRED | Exit::UNVERIFIED | Exit::INVALID;
@@ -356,7 +365,7 @@ fn repair(
     let mut notices: Vec<u8> = Vec::new();
     let _ = write!(notices, "{}", repair_notice(&set, &read, req.self_name));
     transliteration_notices(&read, &mut notices);
-    set_notices(&set.duplicates, &set.unreadable, VERB, &mut notices);
+    set_notices(&read, &set.duplicates, &set.unreadable, VERB, &mut notices);
     margin_report(&set.chunks, &read, &mut notices);
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
@@ -629,8 +638,7 @@ fn repair_notice(
         if !set.unreadable.is_empty() {
             let _ = writeln!(
                 out,
-                "  A string mt could not read was set aside (below); the set is complete \
-                 without it."
+                "  All chunks were recovered. See the unreadable string below."
             );
         }
     };

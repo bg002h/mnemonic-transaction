@@ -710,8 +710,8 @@ fn repair_r6_an_unreadable_spare_keeps_the_sets_code() {
         "{err}"
     );
     assert!(
-        err.lines().any(|l| l
-            == "  A string mt could not read was set aside (below); the set is complete without it."),
+        err.lines()
+            .any(|l| l == "  All chunks were recovered. See the unreadable string below."),
         "{err}"
     );
     // M6: repair's strings are not "verified".
@@ -1168,4 +1168,15 @@ fn repair_hidden_usage_error_prints_no_note() {
     let (code, _, err) = repair(&["--no-such-flag"], "");
     assert_eq!(code, Some(USAGE), "{err}");
     assert!(!err.contains("deprecated"), "{err}");
+}
+
+#[test]
+fn differing_set_ids_do_not_suggest_skipped_plate() {
+    let s = strings("even");
+    let mut inputs = vec![s[0].clone(), s[0].clone()];
+    let h = ChunkHeader::new(0x12345, 2, 1).unwrap().to_symbols();
+    inputs.push(forge(&h, &bytes_to_5bit(&[7u8; 20])));
+    let (_, _, err) = repair(&[], &lines(&inputs));
+    assert!(err.contains("REFUSED"), "{err}");
+    assert!(!err.contains("arrived TWICE"), "{err}");
 }

@@ -192,7 +192,11 @@ pub fn output_range_warning(tx: &Transaction) -> Option<Warning> {
 /// Also refuses an out-of-range output set (no outputs, one above
 /// [`MAX_MONEY`], or a running total above it) before the duplicate check and
 /// before the "values unknown" skip, so it holds on every input form.
-pub fn value_guard(tx: &Transaction, input_values: &[Option<u64>]) -> Result<(), Refusal> {
+pub fn value_guard(
+    tx: &Transaction,
+    input_values: &[Option<u64>],
+    node_answered: bool,
+) -> Result<(), Refusal> {
     // `vin` non-empty.
     if tx.input.is_empty() {
         return Err(Refusal::new(
@@ -299,10 +303,12 @@ pub fn value_guard(tx: &Transaction, input_values: &[Option<u64>]) -> Result<(),
                 thousands(MAX_FEE_RATE_SAT_VB)
             ),
         )
-        .with_remedy(
+        .with_remedy(if node_answered {
+            "Before retrying, check the parent transactions and each input value."
+        } else {
             "Check the values with --input-value <index>:<amount>, or re-run with a \
-             node reachable so mt can fetch them.",
-        ));
+             node reachable so mt can fetch them."
+        }));
     }
     Ok(())
 }
@@ -2091,7 +2097,7 @@ pub fn satisfaction_elements(
             w.pop();
         }
         // The context is fixed before the script-path pops.
-        let script_path = may_be_taproot && is_taproot_script_path(&w);
+        let script_path = may_be_taproot && script_path(input, spent).is_some();
         let ctx = if may_be_taproot && (w.len() == 1 || script_path) {
             SigCtx::Taproot
         } else {
@@ -2116,11 +2122,97 @@ pub fn satisfaction_elements(
     v
 }
 
-/// A taproot script-path spend, by shape: at least two elements (BIP-341), the last a
-/// control block of `33 + 32m` bytes with a valid leaf version in its first byte.
-fn is_taproot_script_path(w: &[Vec<u8>]) -> bool {
-    let Some(last) = w.last() else { return false };
-    w.len() >= 2 && last.len() >= 33 && (last.len() - 33) % 32 == 0 && (last[0] & 0xfe) == 0xc0
+/// Some(true) means there is a plausible path, but signature recognition
+/// relies on a new control form or a leaf version mt cannot interpret.
+fn script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> Option<bool> {
+    let w = &input.witness;
+    if !input.script_sig.is_empty() || w.len() < 2 {
+        return None;
+    }
+    let annex = w.last()?.first() == Some(&0x50);
+    let count = w.len() - usize::from(annex);
+    if count < 2 {
+        return None;
+    }
+    let control = if annex {
+        w.second_to_last()?
+    } else {
+        w.last()?
+    };
+    let tag = *control.first()?;
+    let leaf = tag & 0xfe;
+    if leaf == 0x50 || (control.len() - 1) % 32 != 0 {
+        return None;
+    }
+    let hashes = (control.len() - 1) / 32;
+    let v2 = spent.is_some_and(|s| matches!(s.as_bytes(), [0x52, 0x20, ..]) && s.len() == 34);
+    let v1 = spent.is_some_and(bitcoin::Script::is_p2tr);
+    let classic = leaf == 0xc0 && (1..=129).contains(&hashes);
+    if v2 {
+        if tag & 1 == 0 || hashes > 128 {
+            return None;
+        }
+    } else if v1 {
+        if !(1..=129).contains(&hashes) {
+            return None;
+        }
+    } else if !classic {
+        // Do not reinterpret ordinary raw [DER signature, public key] pairs.
+        if spent.is_some() || count < 3 || hashes > 129 || (hashes == 0 && tag != 0xc1) {
+            return None;
+        }
+        if control.len() == 33 && matches!(tag, 2 | 3) {
+            return None;
+        }
+    }
+    Some(!classic)
+}
+
+pub fn uncertain_script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    script_path(input, spent) == Some(true)
+}
+
+/// Count signature slots only for the exact CHECKMULTISIG template.
+/// This is a completeness hint, never a signature verification.
+pub fn multisig_shortfall(
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Option<(usize, usize)> {
+    let mut items = if input.witness.is_empty() {
+        script_sig_pushes(input.script_sig.as_bytes())
+    } else {
+        if spent.is_some_and(|s| !s.is_p2wsh() && !s.is_p2sh()) {
+            return None;
+        }
+        input.witness.to_vec()
+    };
+    let script = items.pop()?;
+    if !items.first()?.is_empty() {
+        return None;
+    }
+    let (&m, rest) = script.split_first()?;
+    if !(0x51..=0x60).contains(&m) {
+        return None;
+    }
+    let required = usize::from(m - 0x50);
+    let mut keys = 0u8;
+    let mut rest = rest;
+    while let [len @ (33 | 65), tail @ ..] = rest {
+        if keys == 16 {
+            return None;
+        }
+        rest = tail.get(usize::from(*len)..)?;
+        keys += 1;
+    }
+    if rest != [0x50 + keys, 0xae] || required > usize::from(keys) {
+        return None;
+    }
+    let filled = items
+        .iter()
+        .skip(1)
+        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+        .count();
+    (filled < required).then_some((filled, required))
 }
 
 /// Pull the pushed data out of a `scriptSig`. Every push opcode counts: `OP_0`,
@@ -2255,12 +2347,7 @@ pub fn has_signature_guard(
             "encode",
             "§8.6",
             format!("input {n}'s satisfaction carries no signature"),
-            "Nothing in this input's witness or scriptSig is shaped like a \
-             signature, so its satisfaction commits to NOTHING — any holder \
-             can rewrite every output and satisfy it again. A miniscript \
-             branch of a timelock and a hash preimage does exactly this, and \
-             it is strictly worse than a SIGHASH_NONE input, which at least \
-             binds the inputs.",
+            "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.",
         ));
     }
     Ok(())
@@ -2270,15 +2357,16 @@ pub fn has_signature_guard(
 /// a signature, in order: §8.6 (b)'s test, for `mt verify --transaction`. An
 /// unsigned input is one, and so is a nested segwit input that has its redeem
 /// script and no witness.
-pub fn inputs_without_signature(tx: &Transaction) -> Vec<usize> {
-    let signed = |i: &bitcoin::TxIn| {
-        satisfaction_elements(i, None)
+pub fn inputs_without_signature(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<usize> {
+    let signed = |n: usize| {
+        satisfaction_elements(&tx.input[n], spent_at(spent, n))
             .iter()
             .any(|(e, c)| sig_shape(e, *c).is_some())
     };
-    (0..tx.input.len())
-        .filter(|&n| !signed(&tx.input[n]))
-        .collect()
+    (0..tx.input.len()).filter(|&n| !signed(n)).collect()
 }
 
 /// §8.6 **(a)**: every signature must be `SIGHASH_ALL`, or taproot's

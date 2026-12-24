@@ -203,6 +203,18 @@ fn bughunt_mt_03_p2sh_multisig_op0_dummy_counts_signatures() {
         .push_opcode(OP_PUSHNUM_3)
         .push_opcode(OP_CHECKMULTISIG)
         .into_script();
+    for (slot, warn) in [(vec![], true), (sig.clone(), false)] {
+        let w = bitcoin::Witness::from_slice(&[vec![], sig.clone(), slot, redeem.to_bytes()]);
+        let spk = bitcoin::ScriptBuf::new_p2wsh(&redeem.wscript_hash());
+        let output = encode_psbt(&finalized(spk, None, Some(w)));
+        assert!(output.status.success(), "{}", s(&output.stderr));
+        assert_eq!(
+            s(&output.stderr).contains("1 of 2 required signatures"),
+            warn,
+            "{}",
+            s(&output.stderr)
+        );
+    }
     let script_sig = bitcoin::script::Builder::new()
         .push_opcode(OP_PUSHBYTES_0)
         .push_slice(pb(&sig))
@@ -1567,6 +1579,7 @@ fn v0_one_element_witness_reads_as_taproot_keypath() {
         let spk = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
         let out = encode_psbt(&finalized(spk, None, Some(w)));
         assert_refused_with(&out, INVALID, NOSIG);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("finish signing"));
         assert!(out.stdout.is_empty(), "len {len}");
     }
 }
@@ -1636,4 +1649,24 @@ fn v0_one_element_witness_spent_script_from_the_bound_parent() {
             assert_refused_with(&out, INVALID, NOSIG);
         }
     }
+}
+
+#[test]
+fn verify_psbt_uses_spent_script_for_signature_context() {
+    let ws = keyless_script(64);
+    let w = bitcoin::Witness::from_slice(&[ws.to_bytes()]);
+    let spk = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+    let f = tmp(&finalized(spk, None, Some(w)));
+    let out = mt()
+        .args(["verify", "--transaction"])
+        .arg(f.path())
+        .write_stdin(even_strings().join("\n"))
+        .output()
+        .unwrap();
+    let e = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        e.contains("the supplied transaction has no signature"),
+        "{e}"
+    );
+    assert_eq!(out.status.code(), Some(INVALID));
 }
