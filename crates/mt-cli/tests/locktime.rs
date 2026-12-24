@@ -421,3 +421,34 @@ fn mt_t1_time_lock_wording_seconds_are_median_time() {
     let blocks_only = encode_stderr(&with_relative(0x0000_0090, 0));
     assert!(!blocks_only.contains("median"), "{blocks_only}");
 }
+
+/// mt-t1-json-relative-untested mt-t1-json-legend-shape: `--json` keeps the
+/// legend as one string of newline-joined lines, and names each relative
+/// lock's size by its unit, `blocks` or `seconds`.
+#[test]
+fn mt_t1_json_relative_untested_mixed_units_and_several_legend_lines() {
+    let mut tx = with_relative(0x0040_0064, 1_383_520);
+    assert_eq!(tx.input.len(), 2);
+    tx.input[0].sequence = bitcoin::Sequence(0x0000_0090);
+    let f = hex_file(&tx);
+    let out = mt()
+        .args(["inspect", "--json", "--in"])
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        doc["locktime"],
+        serde_json::json!({
+            "legend": "LOCKED TO BLOCK 1383520 ~SUMMER 2034\n\
+                       RELATIVE LOCK 144 BLOCKS ON INPUT 0\n\
+                       RELATIVE LOCK 51200 SECONDS ON INPUT 1",
+            "relative": [
+                { "input": 0, "blocks": 144 },
+                { "input": 1, "seconds": 51200 },
+            ],
+            "height": null,
+            "mtp": null,
+        })
+    );
+}
