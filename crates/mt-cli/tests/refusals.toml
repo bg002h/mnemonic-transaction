@@ -47,6 +47,14 @@ test  = "refuses_an_unfinalized_psbt"
 check = "src/validate.rs::finalized_guard_psbt"
 class = "INVALID"
 
+# A multisig with too few signatures for its exact CHECKMULTISIG template can
+# never pass.
+[[refusal]]
+spec  = "§8.1"
+test  = "mt_half_signed_multisig_accepted"
+check = "src/validate.rs::multisig_complete_guard"
+class = "INVALID"
+
 [[refusal]]
 spec  = "§8.2b"
 test  = "refuses_an_absurd_fee_rate"

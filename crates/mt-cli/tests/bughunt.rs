@@ -203,14 +203,19 @@ fn bughunt_mt_03_p2sh_multisig_op0_dummy_counts_signatures() {
         .push_opcode(OP_PUSHNUM_3)
         .push_opcode(OP_CHECKMULTISIG)
         .into_script();
-    for (slot, warn) in [(vec![], true), (sig.clone(), false)] {
+    for (slot, half) in [(vec![], true), (sig.clone(), false)] {
         let w = bitcoin::Witness::from_slice(&[vec![], sig.clone(), slot, redeem.to_bytes()]);
         let spk = bitcoin::ScriptBuf::new_p2wsh(&redeem.wscript_hash());
         let output = encode_psbt(&finalized(spk, None, Some(w)));
-        assert!(output.status.success(), "{}", s(&output.stderr));
+        assert_eq!(
+            output.status.code(),
+            Some(if half { INVALID } else { 0 }),
+            "{}",
+            s(&output.stderr)
+        );
         assert_eq!(
             s(&output.stderr).contains("1 of 2 required signatures"),
-            warn,
+            half,
             "{}",
             s(&output.stderr)
         );

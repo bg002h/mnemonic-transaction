@@ -3140,3 +3140,77 @@ fn sighash_explanation_distinguishes_input_and_output_scope() {
         assert!(err.contains(phrase) && !err.contains("UNBOUND"), "{err}");
     }
 }
+
+/// mt-half-signed-multisig-accepted: a multisig with fewer signatures than its
+/// exact CHECKMULTISIG template needs is refused, in P2WSH and in P2SH, from a
+/// PSBT and from raw hex.
+#[test]
+fn mt_half_signed_multisig_accepted() {
+    let der = {
+        let mut s = vec![0x30, 68, 2, 32];
+        s.extend([0x11u8; 32]);
+        s.extend([2, 32]);
+        s.extend([0x22u8; 32]);
+        s.push(1);
+        s
+    };
+    let mut script = vec![0x52u8];
+    for i in 1..=3u8 {
+        script.extend([33, 2]);
+        script.extend([i; 32]);
+    }
+    script.extend([0x53, 0xae]);
+    let script_sig = |items: &[&[u8]]| {
+        let mut b = bitcoin::script::Builder::new();
+        for i in items {
+            b = b.push_slice(<&bitcoin::script::PushBytes>::try_from(*i).unwrap());
+        }
+        b.into_script()
+    };
+    let spend = |witness: bitcoin::Witness, script_sig: bitcoin::ScriptBuf| {
+        bitcoin::consensus::encode::serialize_hex(&bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn {
+                previous_output: bitcoin::OutPoint {
+                    txid: "11".repeat(32).parse().unwrap(),
+                    vout: 0,
+                },
+                script_sig,
+                sequence: bitcoin::Sequence(0xFFFF_FFFD),
+                witness,
+            }],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(999_000),
+                script_pubkey: bitcoin::ScriptBuf::from(vec![0x6a]),
+            }],
+        })
+    };
+    for raw in [
+        spend(
+            bitcoin::Witness::from_slice(&[vec![], der.clone(), vec![], script.clone()]),
+            bitcoin::ScriptBuf::new(),
+        ),
+        spend(
+            bitcoin::Witness::new(),
+            script_sig(&[&[], &der, &[], &script]),
+        ),
+    ] {
+        let (out, err, rc) = encode(&raw, &[]);
+        assert_refused(&out, &err, rc, INVALID, "§8.1");
+        assert!(
+            err.contains(
+                "REFUSED — §8.1, input 0 is half-signed: 1 of 2 required signatures present"
+            ),
+            "{err}"
+        );
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "Its multisig script needs every one of them, so no node will accept this \
+                 transaction. Finish signing in the wallet, then encode the finalized PSBT."
+            ),
+            "{err}"
+        );
+    }
+}

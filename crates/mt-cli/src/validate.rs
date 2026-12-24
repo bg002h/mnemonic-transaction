@@ -2181,9 +2181,34 @@ pub fn uncertain_script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Scri
     script_path(input, spent) == Some(true)
 }
 
+/// §8.1: a multisig with fewer signatures than its template needs can never
+/// pass, so it is not a backup. An input with none at all is §8.6(b)'s.
+pub fn multisig_complete_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
+    for (n, input) in tx.input.iter().enumerate() {
+        let Some((filled, required)) = multisig_shortfall(input, spent_at(spent, n)) else {
+            continue;
+        };
+        return Err(Refusal::new(
+            Exit::INVALID,
+            "encode",
+            "§8.1",
+            format!(
+                "input {n} is half-signed: {filled} of {required} required signatures present"
+            ),
+            "Its multisig script needs every one of them, so no node will accept this \
+             transaction.",
+        )
+        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT."));
+    }
+    Ok(())
+}
+
 /// Count signature slots only for the exact CHECKMULTISIG template.
-/// This is a completeness hint, never a signature verification.
-pub fn multisig_shortfall(
+/// This counts signature shapes; it never verifies a signature.
+fn multisig_shortfall(
     input: &bitcoin::TxIn,
     spent: Option<&bitcoin::Script>,
 ) -> Option<(usize, usize)> {

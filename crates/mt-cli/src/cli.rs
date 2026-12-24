@@ -1352,21 +1352,10 @@ fn encode(
             }
         }
         validate::satisfaction_guard(&tx, &spent_scripts)?;
+        validate::multisig_complete_guard(&tx, &spent_scripts)?;
     }
 
     for (n, input) in tx.input.iter().enumerate() {
-        if let Some((filled, required)) =
-            validate::multisig_shortfall(input, validate::spent_at(&spent_scripts, n))
-        {
-            let _ = writeln!(
-                stderr,
-                "{}",
-                refusal::Warning::new(
-                    format!("input {n}: {filled} of {required} required signatures present."),
-                    "This multisig input appears incomplete. Finish signing in the wallet before engraving."
-                )
-            );
-        }
         if validate::uncertain_script_path(input, validate::spent_at(&spent_scripts, n)) {
             let _ = writeln!(
                 stderr,
