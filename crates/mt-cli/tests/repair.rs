@@ -1180,3 +1180,35 @@ fn differing_set_ids_do_not_suggest_skipped_plate() {
     assert!(err.contains("REFUSED"), "{err}");
     assert!(!err.contains("arrived TWICE"), "{err}");
 }
+
+/// mt-set-mismatch-hides-unreadable-string: with a foreign plate and an
+/// unreadable one, the refusal names both. A string of the wrong length is
+/// named too.
+#[test]
+fn mt_set_mismatch_hides_unreadable_string() {
+    let mut mine = strings("even");
+    let foreign = strings("uneven")[0].clone();
+    let n = mine.len() + 1;
+    mine[1] = uncorrectable(&mine[1]);
+    mine.push(foreign);
+    let input = lines(&mine);
+    for verb in ["decode", "verify", "inspect", "repair"] {
+        let o = mt().arg(verb).write_stdin(input.clone()).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(o.status.code(), Some(INVALID), "{verb}: {err}");
+        assert!(err.contains("set id"), "{verb} of {n}: {err}");
+        assert!(
+            err.contains(
+                "string 2 could not be read: more than 4 characters differ from what was engraved."
+            ),
+            "{verb}: {err}"
+        );
+    }
+    let mut short = strings("even");
+    short[1].remove(20);
+    short.push(strings("uneven")[0].clone());
+    let (code, _, err) = repair(&[], &lines(&short));
+    assert_eq!(code, Some(INVALID), "{err}");
+    assert!(err.contains("wrong length for this set"), "{err}");
+    assert!(err.contains("string 2:"), "{err}");
+}

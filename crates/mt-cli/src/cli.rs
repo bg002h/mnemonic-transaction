@@ -3405,16 +3405,6 @@ pub fn explain_failure(
     if matches!(e, mt_codec::Error::UnknownVersion { .. }) {
         return Refusal::new(Exit::INVALID, verb, "§1.1", e.to_string(), "");
     }
-    // A spare copy or an unreadable line cannot explain an inconsistent
-    // set of readable chunks. Preserve the codec's actual diagnosis.
-    if matches!(
-        e,
-        mt_codec::Error::SetIdMismatch { .. }
-            | mt_codec::Error::ContentIdMismatch { .. }
-            | mt_codec::Error::ChunkLengthMismatch { .. }
-    ) {
-        return set_failure(verb, e, "");
-    }
     let strings = &read.strings;
     // Which strings could not be read at all. Recomputed here rather than
     // threaded through the codec's error type: this runs only on the failure
@@ -3426,6 +3416,18 @@ pub fn explain_failure(
         .filter(|(_, s)| !read_strings::checksum_holds(s))
         .map(|(i, _)| i + 1)
         .collect();
+    // A spare copy or an unreadable line cannot explain an inconsistent
+    // set of readable chunks. Preserve the codec's actual diagnosis, and
+    // name the plate that did not read beside it: it would otherwise be
+    // met only on the next run.
+    if matches!(
+        e,
+        mt_codec::Error::SetIdMismatch { .. }
+            | mt_codec::Error::ContentIdMismatch { .. }
+            | mt_codec::Error::ChunkLengthMismatch { .. }
+    ) {
+        return beside_set_failure(read, &unreadable, verb, e);
+    }
     if let Some(r) = read_strings::length_report(read, &unreadable, verb) {
         return r;
     }
@@ -3547,6 +3549,44 @@ pub fn explain_failure(
         );
     }
     set_failure(verb, e, &stack_hint)
+}
+
+/// [`set_failure`], with the strings that did not read named after it: a
+/// wrong length by the length report's own verdict and list, any other by the
+/// unreadable verdict.
+fn beside_set_failure(
+    read: &read_strings::ReadStrings,
+    unreadable: &[usize],
+    verb: &str,
+    e: &mt_codec::Error,
+) -> Refusal {
+    let length = read_strings::length_report(read, unreadable, verb);
+    let listed = length
+        .as_ref()
+        .and_then(|r| r.verbatim.clone())
+        .unwrap_or_default();
+    let others: Vec<String> = unreadable
+        .iter()
+        .filter(|n| !listed.lines().any(|l| l.starts_with(&format!("string {n}:"))))
+        .map(usize::to_string)
+        .collect();
+    let mut hint = String::new();
+    if !others.is_empty() {
+        hint = format!(
+            "\n\nstring {} could not be read: more than 4 characters differ from what \
+             was engraved.",
+            others.join(", ")
+        );
+    }
+    if let Some(r) = &length {
+        hint = format!("{hint}\n\n{}", r.verdict);
+    }
+    let mut refusal = set_failure(verb, e, &hint);
+    if let Some(r) = length {
+        refusal.remedy = r.remedy;
+        refusal.verbatim = r.verbatim;
+    }
+    refusal
 }
 
 fn set_failure(verb: &str, e: &mt_codec::Error, stack_hint: &str) -> Refusal {
