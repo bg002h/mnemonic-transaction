@@ -1670,3 +1670,47 @@ fn verify_psbt_uses_spent_script_for_signature_context() {
     );
     assert_eq!(out.status.code(), Some(INVALID));
 }
+
+/// Byte-identical strings and PSBT still say so when the PSBT's spent script
+/// shows an input has no signature.
+#[test]
+fn verify_identical_unsigned_psbt_is_named() {
+    let ws = keyless_script(64);
+    let w = bitcoin::Witness::from_slice(&[ws.to_bytes()]);
+    let spk = bitcoin::ScriptBuf::new_p2wsh(&ws.wscript_hash());
+    let raw = bitcoin::consensus::encode::serialize_hex(&bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn {
+            previous_output: bitcoin::OutPoint {
+                txid: "11".repeat(32).parse().unwrap(),
+                vout: 0,
+            },
+            script_sig: bitcoin::ScriptBuf::new(),
+            sequence: bitcoin::Sequence(0xFFFF_FFFD),
+            witness: w.clone(),
+        }],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(999_000),
+            script_pubkey: spk.clone(),
+        }],
+    });
+    let psbt = finalized(spk, None, Some(w));
+    let f = tmp(&raw);
+    let enc = mt()
+        .args(["encode", "--in"])
+        .arg(f.path())
+        .output()
+        .unwrap();
+    assert!(enc.status.success(), "{}", s(&enc.stderr));
+    let f = tmp(&psbt);
+    let out = mt()
+        .args(["verify", "--transaction"])
+        .arg(f.path())
+        .write_stdin(enc.stdout)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let err = s(&out.stderr);
+    assert!(err.contains("no signature for input 0"), "{err}");
+}

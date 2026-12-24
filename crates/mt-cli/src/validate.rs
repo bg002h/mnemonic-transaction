@@ -2098,7 +2098,9 @@ pub fn satisfaction_elements(
         }
         // The context is fixed before the script-path pops.
         let script_path = may_be_taproot && script_path(input, spent).is_some();
-        let ctx = if may_be_taproot && (w.len() == 1 || script_path) {
+        // BIP-360: "Fail if the witness stack does not have two or more elements."
+        let key_path = w.len() == 1 && !spent.is_some_and(is_p2mr);
+        let ctx = if may_be_taproot && (key_path || script_path) {
             SigCtx::Taproot
         } else {
             SigCtx::Ecdsa
@@ -2120,6 +2122,11 @@ pub fn satisfaction_elements(
         v.push((push, SigCtx::Ecdsa));
     }
     v
+}
+
+/// A BIP-360 output: `OP_2` and a 32-byte program.
+fn is_p2mr(s: &bitcoin::Script) -> bool {
+    s.len() == 34 && s.as_bytes().starts_with(&[0x52, 0x20])
 }
 
 /// Some(true) means there is a plausible path, but signature recognition
@@ -2145,7 +2152,7 @@ fn script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> Option
         return None;
     }
     let hashes = (control.len() - 1) / 32;
-    let v2 = spent.is_some_and(|s| matches!(s.as_bytes(), [0x52, 0x20, ..]) && s.len() == 34);
+    let v2 = spent.is_some_and(is_p2mr);
     let v1 = spent.is_some_and(bitcoin::Script::is_p2tr);
     let classic = leaf == 0xc0 && (1..=129).contains(&hashes);
     if v2 {
@@ -2157,11 +2164,13 @@ fn script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> Option
             return None;
         }
     } else if !classic {
-        // Do not reinterpret ordinary raw [DER signature, public key] pairs.
-        if spent.is_some() || count < 3 || hashes > 129 || (hashes == 0 && tag != 0xc1) {
-            return None;
-        }
-        if control.len() == 33 && matches!(tag, 2 | 3) {
+        // The spent script is unknown, so this may be a segwit v0 witness whose
+        // last element is a witnessScript of 1 + 32m bytes (m-of-15 is 513).
+        // Only the leaf versions BIP-341 lists as compliant can never begin a
+        // P2WPKH public key or a P2WSH script.
+        let never_v0 = matches!(leaf, 0x66 | 0x7e | 0x80 | 0x84 | 0x96 | 0x98 | 0xba..=0xfe);
+        if spent.is_some() || !never_v0 || count < 3 || hashes > 129 || (hashes == 0 && tag != 0xc1)
+        {
             return None;
         }
     }

@@ -200,6 +200,8 @@ EXEMPT = {
         "like CountMismatch -- there is no CLI guard fn for mutate-refusals.sh "
         "to neuter; the codec check is held by the codec rows r1-r8 of "
         "crates/mt-codec/tests/bh1119_mt_decode_strictness.rs",
+    "one_element_bip360_witness_is_refused":
+        "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
     "one_leaf_bip360_with_known_signature_is_warned":
         "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
     "lone_new_signature_under_a_control_block_is_refused_wanted":

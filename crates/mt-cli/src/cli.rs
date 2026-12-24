@@ -609,6 +609,25 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// The clap command, with each verb's refused shared flags hidden: `--help` and
+/// `mt gui-schema` list only what the verb takes. The flags stay parseable for
+/// the verb-specific usage diagnostics.
+fn command() -> clap::Command {
+    Cli::command()
+        .mut_subcommand("encode", |c| c.mut_arg("json", |a| a.hide(true)))
+        .mut_subcommand("decode", |c| c.mut_arg("transaction", |a| a.hide(true)))
+        .mut_subcommand("inspect", |c| {
+            c.mut_arg("transaction", |a| a.hide(true))
+                .mut_arg("quiet", |a| a.hide(true))
+        })
+        .mut_subcommand("verify", |c| {
+            c.mut_arg("quiet", |a| a.hide(true))
+                .mut_arg("json", |a| a.hide(true))
+                .mut_arg("bitcoin_cli", |a| a.hide(true))
+                .mut_arg("offline", |a| a.hide(true))
+        })
+}
+
 /// `mt`'s `main`. `stdout_closed_at_start` is the binary's pre-main probe:
 /// fd 1 was closed at exec (`mt ... >&-`), before std plugged it.
 pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
@@ -658,20 +677,7 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
         return std::process::ExitCode::from(refusal.class.to_exit_code());
     }
 
-    // Keep the arguments parseable for the verb-specific usage diagnostics.
-    let parsed = Cli::command()
-        .mut_subcommand("encode", |c| c.mut_arg("json", |a| a.hide(true)))
-        .mut_subcommand("decode", |c| c.mut_arg("transaction", |a| a.hide(true)))
-        .mut_subcommand("inspect", |c| {
-            c.mut_arg("transaction", |a| a.hide(true))
-                .mut_arg("quiet", |a| a.hide(true))
-        })
-        .mut_subcommand("verify", |c| {
-            c.mut_arg("quiet", |a| a.hide(true))
-                .mut_arg("json", |a| a.hide(true))
-                .mut_arg("bitcoin_cli", |a| a.hide(true))
-                .mut_arg("offline", |a| a.hide(true))
-        })
+    let parsed = command()
         .try_get_matches_from(&intake.argv)
         .and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)));
     let (cli, matches) = match parsed {
@@ -771,7 +777,7 @@ pub fn main(stdout_closed_at_start: bool) -> std::process::ExitCode {
         Command::Inspect(args) => run(inspect(args, intake.material)),
         Command::Repair(args) => repair(args, intake.material),
         Command::GuiSchema => {
-            let line = serde_json::to_string(&crate::gui_schema::build_schema(&Cli::command()))
+            let line = serde_json::to_string(&crate::gui_schema::build_schema(&command()))
                 .unwrap_or_default();
             out::stdout_write(&format!("{line}\n"));
             out::exit_code(Exit::OK)
@@ -2938,6 +2944,18 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let want = txid_display(bytes, "verify", Subject::Set)?;
             let got = txid_display(&supplied, "verify", Subject::Input)?;
             if bytes.as_slice() == supplied.as_slice() {
+                let tx = decode_tx(&supplied, "verify", Subject::Input)?;
+                let bare = validate::inputs_without_signature(&tx, &supplied_spent);
+                if !bare.is_empty() {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "{}",
+                        refusal::Warning::new(
+                            format!("no signature for {}.", inputs_named(&bare)),
+                            "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel."
+                        )
+                    );
+                }
                 return Ok(true);
             }
             supplied_signed_guard(&supplied, &supplied_spent)?;
