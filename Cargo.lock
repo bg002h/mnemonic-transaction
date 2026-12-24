@@ -413,7 +413,7 @@ checksum = "d93b5b3b4ecffffba3073f0ab02cf89607ce1363ef6315fe28e45526f1d7cf72"
 
 [[package]]
 name = "mt-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "assert_cmd",
  "bitcoin",

@@ -12,7 +12,9 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [Unreleased]
+## mt-cli [0.6.0] — 2026-12-24
+
+`mt-codec` is unchanged and stays at 0.5.0.
 
 ### Added
 
@@ -36,6 +38,8 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The report's RELATIVE LOCK row is shorter: `after its coin confirms`.
 - The report says that a lock in SECONDS is measured by the median time of past blocks.
 - With a node, a report that shows a relative lock says `mt did not check the relative lock`.
+- `mt repair` judges `--group-size` and `--separator` before it refuses a second reader of stdin, as `encode` does.
+- On a repeated option, the purge advice prints before the `For more information` line.
 
 ### Fixed
 
