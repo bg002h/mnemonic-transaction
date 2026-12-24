@@ -982,7 +982,7 @@ fn the_margin_report_gives_before_and_after_values() {
     assert_eq!(reads, 2, "expected one before-value per correction: {err}");
     assert_eq!(err.matches("corrected to ").count(), 2, "{err}");
     // The characters actually on the plate. `damage` wrote 'q' or 'p'.
-    for (pos, was) in [(41usize, 'q'), (56, 'q')] {
+    for (pos, was) in [(41usize, 'Q'), (56, 'Q')] {
         assert!(
             err.contains(&format!("pos {pos:>3}   read {was}, corrected to ")),
             "position {pos} is missing its before-value: {err}"

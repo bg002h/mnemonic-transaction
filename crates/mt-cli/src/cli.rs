@@ -2362,7 +2362,9 @@ fn chunk_is_elided(c: &mt_codec::DecodedChunk, read: &read_strings::ReadStrings)
 /// A bech32 symbol value as the character an operator sees on steel.
 fn symbol_char(v: u8) -> char {
     const ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    ALPHABET.get(v as usize).map_or('?', |&b| b as char)
+    ALPHABET
+        .get(v as usize)
+        .map_or('?', |&b| b.to_ascii_uppercase() as char)
 }
 
 /// What a set carried besides its bytes: duplicates resolved, strings that
