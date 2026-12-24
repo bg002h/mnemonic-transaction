@@ -633,8 +633,7 @@ fn repair_notice(
         if !set.unreadable.is_empty() {
             let _ = writeln!(
                 out,
-                "  A string mt could not read was set aside (below); the set is complete \
-                 without it."
+                "  All chunks were recovered. See the unreadable string below."
             );
         }
     };

@@ -2519,7 +2519,7 @@ pub fn set_notices(
             ]
         };
         for line in [
-            "This set is complete WITHOUT it, so nothing here is missing. mt",
+            "All chunks were recovered. A prefix may still have been used. mt",
             "cannot tell you which chunk that string was, or whether it belongs",
             "to this set at all — it could not read it. Do not discard the plate",
             "on this message alone: check whether it is from another engraving",

@@ -710,8 +710,8 @@ fn repair_r6_an_unreadable_spare_keeps_the_sets_code() {
         "{err}"
     );
     assert!(
-        err.lines().any(|l| l
-            == "  A string mt could not read was set aside (below); the set is complete without it."),
+        err.lines()
+            .any(|l| l == "  All chunks were recovered. See the unreadable string below."),
         "{err}"
     );
     // M6: repair's strings are not "verified".
