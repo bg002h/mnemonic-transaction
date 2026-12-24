@@ -224,6 +224,7 @@ fn bh1119_mt_i11_inspect_raw_tx_refuses_existing_transaction() {
         &["--transaction".as_ref(), tx.path().as_os_str()],
     );
     assert_refusal(rc, &out, &err, USAGE, &t_verdict("inspect"), T_PHRASE);
+    assert!(err.contains("mt1 strings") && err.contains("--in <set>"));
 }
 
 /// Guard: verify still compares.

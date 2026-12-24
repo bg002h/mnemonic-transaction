@@ -3612,7 +3612,7 @@ fn json_quiet_guard(json: bool, quiet: bool, verb: &str) -> Result<(), Refusal> 
     ))
 }
 
-/// §10.10, T12 (I11): `--transaction` compares the set against a transaction,
+/// §10.10, T12 (I11): `--transaction` compares a set of mt1 strings against a transaction,
 /// and only `verify` does that. On `decode` and `inspect` the flag was accepted
 /// and the file never opened; whatever the path (missing, unreadable, matching)
 /// it is refused here, before any input is read.
@@ -3629,7 +3629,7 @@ fn transaction_unsupported_guard(
         "§10.10",
         format!("--transaction has no meaning for `{verb}`"),
         format!(
-            "`--transaction` compares the set against a transaction by its full txid, \
+            "`--transaction` compares a set of mt1 strings against a transaction by its full txid, \
              and only `verify` makes that comparison. `{verb}` would accept the flag \
              and never open the file, so a caller would take the transaction as checked \
              when nothing compared it.\n\
@@ -3638,7 +3638,7 @@ fn transaction_unsupported_guard(
         ),
     )
     .with_remedy(
-        "Run `mt verify --transaction <path>` for the comparison, or drop `--transaction`.",
+        "Run `mt verify --transaction <path> --in <set>` with the mt1 strings, or drop `--transaction`.",
     ))
 }
 
