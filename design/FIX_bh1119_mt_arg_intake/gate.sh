@@ -28,7 +28,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --locked
 
 out=$(cargo nextest run --locked --build-jobs 6 -j 6 --no-fail-fast 2>&1) || { echo "$out" | tail -40; fail "nextest"; }
-echo "$out" | grep -E 'Summary .* 424 tests run: 424 passed' || fail "expected 424 tests run, 424 passed"
+echo "$out" | grep -E 'Summary .* 545 tests run: 545 passed' || fail "expected 545 tests run, 545 passed"
 
 rows=$(cargo nextest run --locked -p mt-cli --test arg_intake 2>&1) || fail "arg_intake rows"
 echo "$rows" | grep -E '22 tests run: 22 passed' || fail "expected 22 arg_intake rows"
@@ -36,10 +36,10 @@ echo "$rows" | grep -E '22 tests run: 22 passed' || fail "expected 22 arg_intake
 cargo test --locked --workspace --doc
 
 cov=$(./scripts/check-refusal-coverage.sh) || { echo "$cov"; fail "refusal coverage"; }
-echo "$cov" | grep 'check-refusal-coverage: 59 refusal tests over 18 ruled refusals' || fail "coverage count"
+echo "$cov" | grep 'check-refusal-coverage: 84 refusal tests over 18 ruled refusals' || fail "coverage count"
 
 mut=$(./scripts/mutate-refusals.sh) || { echo "$mut"; fail "mutate-refusals"; }
-echo "$mut" | grep 'mutate-refusals: all 59 refusal tests go red' || fail "mutation count"
+echo "$mut" | grep 'mutate-refusals: all 84 refusal tests go red' || fail "mutation count"
 
 ./scripts/journeys.sh
 bash ci/docs-only.test.sh
