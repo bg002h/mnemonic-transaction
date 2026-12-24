@@ -720,6 +720,36 @@ fn timelocked_hex() -> String {
     bitcoin::consensus::encode::serialize_hex(&tx)
 }
 
+/// mt-t1-node-relative-answer: a transaction whose only lock is relative still
+/// shows the chain height a node gave.
+#[test]
+fn mt_t1_node_relative_answer_keeps_the_current_height() {
+    let mut tx: bitcoin::Transaction =
+        bitcoin::consensus::deserialize(&common::hex_to_bytes(base()["raw_hex"].as_str().unwrap()))
+            .unwrap();
+    tx.lock_time = bitcoin::absolute::LockTime::ZERO;
+    for i in &mut tx.input {
+        i.sequence = bitcoin::Sequence(0x0000_0090);
+    }
+    let s = stub("  gettxout) exit 0 ;;");
+    let f = file_with(&bitcoin::consensus::encode::serialize_hex(&tx));
+    let out = mt()
+        .args(["inspect", "--bitcoin-cli"])
+        .arg(&s.path)
+        .arg("--in")
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let o = String::from_utf8_lossy(&out.stdout).into_owned();
+    let lines: Vec<&str> = o.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("LOCKTIME"))
+        .unwrap_or_else(|| panic!("no LOCKTIME row:\n{o}"));
+    assert_eq!(lines[at + 2].trim(), "current height 963832", "{o}");
+    assert!(!o.contains("NO TIMELOCK"), "{o}");
+}
+
 /// `code`: IO when the reply's `mediantime` is unusable (R9), else 0.
 fn locktime_row_with(blockchaininfo: &str, code: i32) -> String {
     let s = stub(&format!(

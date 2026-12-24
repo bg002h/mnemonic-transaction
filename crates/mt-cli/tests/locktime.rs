@@ -308,3 +308,73 @@ fn bh1125_t1_absolute_and_relative_rows_both_print() {
         "{legend:?}"
     );
 }
+
+/// `text` with every run of white space as one space.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// mt-t1-node-relative-answer: with no node, neither `encode`'s warning nor the
+/// recovery-time one promises that a node answers for a relative lock. A
+/// transaction without one reads as before.
+#[test]
+fn mt_t1_node_relative_answer_no_node_texts_do_not_promise() {
+    let encode = flat(&encode_stderr(&with_relative(0x0000_0090, 0)));
+    assert!(
+        encode.contains(
+            "how far away is the locktime, in real blocks? (nLockTime only: \
+             a node does not tell mt whether a relative lock has passed)"
+        ),
+        "{encode}"
+    );
+
+    let inspect = |tx: &bitcoin::Transaction| {
+        let f = hex_file(tx);
+        let out = mt()
+            .args(["inspect", "--in"])
+            .arg(f.path())
+            .output()
+            .unwrap();
+        flat(&String::from_utf8(out.stderr).unwrap())
+    };
+    let locked = inspect(&with_relative(0x0000_0090, 0));
+    assert!(
+        locked.contains(
+            "(mt does not answer a relative lock, with a node or without: it does \
+             not ask when the coin each input spends confirmed)"
+        ),
+        "{locked}"
+    );
+    assert!(
+        locked.contains("TO RESOLVE ALL BUT THE RELATIVE LOCK, either:"),
+        "{locked}"
+    );
+    assert!(!locked.contains("ALL FOUR"), "{locked}");
+
+    let plain = inspect(&with_locktime(96));
+    assert!(
+        plain.contains("TO RESOLVE ALL FOUR AT ONCE, either:"),
+        "{plain}"
+    );
+    assert!(!plain.contains("relative lock"), "{plain}");
+    let plain = flat(&encode_stderr(&with_locktime(96)));
+    assert!(!plain.contains("relative lock"), "{plain}");
+}
+
+/// `tx` as raw hex in a private file.
+fn hex_file(tx: &bitcoin::Transaction) -> tempfile::NamedTempFile {
+    use core::fmt::Write as _;
+    let mut hex = String::new();
+    for b in serialize(tx) {
+        let _ = write!(hex, "{b:02x}");
+    }
+    let mut f = tempfile::NamedTempFile::new().unwrap();
+    f.write_all(hex.as_bytes()).unwrap();
+    f.flush().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    f
+}

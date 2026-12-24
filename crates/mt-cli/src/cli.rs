@@ -1408,7 +1408,11 @@ fn encode(
     // which is useless to someone standing at an uncut plate: their decision is
     // cut-now-or-check-first, and it is still open.
     if node.is_none() {
-        let _ = writeln!(stderr, "{}", blocks::encode_no_node_warning());
+        let _ = writeln!(
+            stderr,
+            "{}",
+            blocks::encode_no_node_warning(!lock.relative.is_empty())
+        );
     } else if node_unanswered {
         let _ = writeln!(stderr, "{}", blocks::encode_node_unanswered_warning());
     }

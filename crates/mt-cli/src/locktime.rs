@@ -308,7 +308,8 @@ impl Locks {
     /// `nLockTime = 0` the relative rows are the whole answer. A relative row
     /// carries no `current height` clause, because the chain height alone says
     /// nothing about a lock counted from the confirmation of the coin an input
-    /// spends.
+    /// spends. With `nLockTime = 0` the height a node gave is its own last row,
+    /// since no `nLockTime` row is there to carry it.
     pub fn report_rows(&self, chain: Chain) -> Vec<String> {
         let mut rows = Vec::new();
         if self.absolute != Lock::None || self.relative.is_empty() {
@@ -319,6 +320,11 @@ impl Locks {
                 "{}   counted from the block that confirms the coin it spends",
                 r.legend()
             ));
+        }
+        if self.absolute == Lock::None && !self.relative.is_empty() {
+            if let Some(h) = chain.height {
+                rows.push(format!("current height {h}"));
+            }
         }
         rows
     }
