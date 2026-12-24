@@ -265,7 +265,10 @@ fn repair(
     call: &mut Call<'_, '_>,
 ) -> Result<(), Refusal> {
     const VERB: &str = "repair";
-    separator_guard(req.group_size, &req.separator, VERB)?;
+    // `Some(0)` is this library's "no grouping" (`render`): `mnemonic repair
+    // --mt1` passes its `--group-size` default of 0 through. `mt`'s own flag
+    // refuses 0 in `cli.rs`.
+    separator_guard(req.group_size.filter(|&n| n != 0), &req.separator, VERB)?;
     in_with_dash_guard(req.input.is_some(), req.stdin_dash, VERB)?;
     // §6j J1 / FIX_in_dash_stdin D1: `--in -` is the `-` form from here on.
     let mut input = req.input.clone();

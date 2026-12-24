@@ -925,6 +925,10 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
     let mid_line = format!("{EVEN_MT1}seed: {} plate 1\n", MS1.to_uppercase());
     for (label, body) in [
         ("spaced", &format!("{EVEN_MT1}ms1 {}", &MS1[3..])),
+        (
+            "nbsp-after-prefix",
+            &format!("{EVEN_MT1}ms1\u{a0}{}", &MS1[3..]),
+        ),
         ("json", &format!("{EVEN_MT1}{{\"seed\":\"{MS1}\"}}")),
         ("colon", &format!("{EVEN_MT1}seed:{MS1}")),
         ("bom", &format!("{EVEN_MT1}\u{feff}{MS1}")),
@@ -982,6 +986,19 @@ fn bh1125_t2_ms1_anywhere_in_the_input_is_refused() {
     assert!(err.contains("§8.9"));
     let (_, err, _) = encode(&format!("{}\n{}", "12".repeat(32), "34".repeat(32)), &[]);
     assert!(!err.contains("§8.9"));
+
+    for note in [
+        "# the ms1 card is in the safe",
+        "# ms1 backup is elsewhere",
+        "my ms1 share: see other plate",
+        "# ms1",
+    ] {
+        let f = tmp(&format!("{note}\n{EVEN_MT1}"));
+        mt().args(["verify", "--in"])
+            .arg(f.path())
+            .assert()
+            .success();
+    }
 
     // The control: the same set with no ms1 still verifies.
     let f = tmp(EVEN_MT1);

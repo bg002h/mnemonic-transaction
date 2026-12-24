@@ -863,6 +863,13 @@ fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> u8 {
             return out::exit_code(refusal.class);
         }
     }
+    if args.group_size == Some(0) {
+        if let Err(refusal) = separator_guard(args.group_size, &args.separator, "repair") {
+            out::stderr_write(format_args!("{refusal}"));
+            let _ = repair_deprecation_note();
+            return out::exit_code(refusal.class);
+        }
+    }
     let mut req = crate::repair::RepairRequest::new(crate::repair::MT_REPAIR);
     req.input = args.r#in;
     req.stdin_dash = !args.stdin_dash.is_empty();

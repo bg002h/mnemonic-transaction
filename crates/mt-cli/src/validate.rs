@@ -2307,8 +2307,10 @@ pub fn sighash_all_guard(
                         sighash_name(byte),
                         match byte {
                             0x81 => "binds all outputs but does not commit to the other inputs.",
-                            0x02 | 0x82 => "leaves all outputs UNBOUND. The payment can be redirected.",
-                            0x03 | 0x83 => "can bind only the corresponding output, leaving the others unprotected.",
+                            0x02 | 0x82 =>
+                                "leaves all outputs UNBOUND. The payment can be redirected.",
+                            0x03 | 0x83 =>
+                                "can bind only the corresponding output, leaving the others unprotected.",
                             _ => "is unsupported. mt cannot establish which outputs are bound.",
                         }
                     ),
@@ -2367,17 +2369,28 @@ pub fn chunk_ceiling_guard(chunks: usize) -> Result<(), Refusal> {
 /// Recognise a body even if its first symbol was mistyped. No body
 /// bytes are included in a diagnostic.
 fn ms1_token_anywhere(raw: &[u8]) -> bool {
-    const BECH32: &[u8] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    raw.windows(3).enumerate().any(|(i, prefix)| {
-        if !prefix.eq_ignore_ascii_case(b"ms1") || (i > 0 && raw[i - 1].is_ascii_alphanumeric()) {
-            return false;
-        }
-        let mut symbols = raw[i + 3..]
-            .iter()
-            .filter(|b| !b.is_ascii_whitespace() && **b != b'-');
-        let valid = |b: &u8| BECH32.contains(&b.to_ascii_lowercase());
-        symbols.next().is_some_and(valid) || symbols.take(4).filter(|b| valid(b)).count() == 4
-    })
+    const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let text = String::from_utf8_lossy(raw).to_ascii_lowercase();
+    // One unbroken token, of any length.
+    let token = text
+        .split(|c: char| c.is_ascii_whitespace())
+        .any(|t| t.len() > 3 && t.starts_with("ms1") && t[3..].chars().all(|c| BECH32.contains(c)));
+    // A written share: 19 of the next 20 symbols are bech32, so that prose
+    // after the word "ms1" is not one. `char::is_whitespace` covers NBSP.
+    token
+        || text.match_indices("ms1").any(|(i, _)| {
+            if text[..i].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                return false;
+            }
+            let body: Vec<char> = text[i + 3..]
+                .chars()
+                .filter(|&c| !c.is_whitespace() && c != '-' && c != '"')
+                .take(20)
+                .collect();
+            body.len() == 20
+                && !body.windows(3).any(|w| w == ['m', 't', '1'])
+                && body.iter().filter(|&&c| BECH32.contains(c)).count() >= 19
+        })
 }
 
 /// **A binary PSBT is not scanned for ms1 text.** It is recognised first,
@@ -2522,7 +2535,7 @@ pub fn same_file_guard(
     output: mnemonic_io_lib::write::Endpoint<'_>,
     input: Option<mnemonic_io_lib::write::Endpoint<'_>>,
 ) -> Result<(), Refusal> {
-    use mnemonic_io_lib::write::{same_file, Endpoint};
+    use mnemonic_io_lib::write::{Endpoint, same_file};
     let Some(input) = input else {
         return Ok(());
     };
@@ -2638,7 +2651,7 @@ mod mode_wording_tests {
 
 #[cfg(test)]
 mod argv_carrier_tests {
-    use super::{argv_carrier, Carrier};
+    use super::{Carrier, argv_carrier};
 
     /// C2: the elided arm's threshold is 37 squashed symbols, its exclusions
     /// are a `1`/`b`/`i`/`o` anywhere and an all-hex run, and the grouped forms
