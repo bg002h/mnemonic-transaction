@@ -865,6 +865,13 @@ fn run(r: Result<(), Refusal>) -> u8 {
 /// `mt repair`: the library's [`crate::repair::run`] on the process's own
 /// streams, with the probe's facts, then the write-failure line, last.
 fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> u8 {
+    // The grouping setting first, as `encode` judges it. With no
+    // `--group-size` the separator is unused and nothing is refused.
+    if let Err(refusal) = separator_guard(args.group_size, &args.separator, "repair") {
+        out::stderr_write(format_args!("{refusal}"));
+        let _ = repair_deprecation_note();
+        return out::exit_code(refusal.class);
+    }
     // §6j J2 (FIX_stdio_contract D3): stdin is read once. Only when `--in` is
     // absent or exactly `-`; with `--in FILE` the library keeps its §10.10
     // two-inputs text. A refusal is printed, then the deprecation note, as for
@@ -878,13 +885,6 @@ fn repair(args: RepairArgs, material: Option<Vec<u8>>) -> u8 {
             &process_argv(),
         );
         if let Err(refusal) = stdin_once_guard("repair", &places) {
-            out::stderr_write(format_args!("{refusal}"));
-            let _ = repair_deprecation_note();
-            return out::exit_code(refusal.class);
-        }
-    }
-    if args.group_size == Some(0) {
-        if let Err(refusal) = separator_guard(args.group_size, &args.separator, "repair") {
             out::stderr_write(format_args!("{refusal}"));
             let _ = repair_deprecation_note();
             return out::exit_code(refusal.class);

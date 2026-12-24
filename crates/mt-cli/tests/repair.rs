@@ -1215,3 +1215,29 @@ fn mt_set_mismatch_hides_unreadable_string() {
     assert!(err.contains("wrong length for this set"), "{err}");
     assert!(err.contains("string 2:"), "{err}");
 }
+
+/// mt-repair-j2-before-separator: the separator setting is judged before
+/// stdin is claimed twice, as on the other verbs.
+#[test]
+fn mt_repair_j2_before_separator() {
+    for (args, says) in [
+        (
+            ["--group-size", "4", "--separator", ".", "-", "-"],
+            "--separator",
+        ),
+        (
+            ["--group-size", "0", "--separator", " ", "-", "-"],
+            "--group-size must be positive",
+        ),
+    ] {
+        let (code, out, err) = repair(&args, "");
+        assert_eq!(code, Some(64), "{err}");
+        assert_eq!(out, "");
+        assert!(err.contains(says), "{err}");
+        assert!(!err.contains("stdin can be read once"), "{err}");
+    }
+    // Grouping off: the separator is not used, so J2 still answers.
+    let (code, _, err) = repair(&["--separator", ".", "-", "-"], "");
+    assert_eq!(code, Some(64), "{err}");
+    assert!(err.contains("stdin can be read once"), "{err}");
+}
