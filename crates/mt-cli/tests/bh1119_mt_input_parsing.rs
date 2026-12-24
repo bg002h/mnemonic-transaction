@@ -584,3 +584,4 @@ fn bh1119_mt_i2_encode_refuses_spurious_and_excess_padding() {
     let s = b64(&padded_psbt());
     let r = qr(format!("{}=\n", s).as_bytes());
     refused(&r, &format!("mt encode: {B64_DAMAGED}"));
+}
