@@ -318,6 +318,11 @@ impl Locks {
         for r in &self.relative {
             rows.push(format!("{}  after its coin confirms", r.legend()));
         }
+        // BIP-68 counts a 512-second lock in median-time-past (BIP-113's),
+        // not from the time stamp of the block that confirmed the coin.
+        if self.relative.iter().any(|r| r.time) {
+            rows.push("SECONDS are measured by the median time of past blocks".to_string());
+        }
         if self.absolute == Lock::None && !self.relative.is_empty() {
             if let Some(h) = chain.height {
                 rows.push(format!("current height {h}"));

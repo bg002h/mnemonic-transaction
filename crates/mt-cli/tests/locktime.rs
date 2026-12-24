@@ -390,3 +390,34 @@ fn mt_t1_report_row_width_the_relative_row_is_short() {
     );
     assert!(row.chars().count() <= 76, "{}: {row}", row.chars().count());
 }
+
+/// mt-t1-time-lock-wording: a 512-second lock is measured by the median time of
+/// past blocks (BIP-68), and the report says so once, after the relative rows.
+/// Block locks alone do not carry the line, and the legend never does.
+#[test]
+fn mt_t1_time_lock_wording_seconds_are_median_time() {
+    const NOTE: &str = "SECONDS are measured by the median time of past blocks";
+    let mut tx = with_relative(0x0040_0064, 0);
+    assert!(tx.input.len() >= 2);
+    tx.input[0].sequence = bitcoin::Sequence(0x0000_0090);
+    let err = encode_stderr(&tx);
+    let lines: Vec<&str> = err.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("LOCKTIME"))
+        .unwrap();
+    assert!(
+        lines[at + tx.input.len() - 1].contains("SECONDS ON INPUT"),
+        "{err}"
+    );
+    assert_eq!(lines[at + tx.input.len()].trim(), NOTE, "{err}");
+    // One line however many inputs are locked.
+    assert_eq!(err.matches(NOTE).count(), 1, "{err}");
+    assert!(
+        !legend_lines(&err).iter().any(|l| l.contains("median")),
+        "{err}"
+    );
+
+    let blocks_only = encode_stderr(&with_relative(0x0000_0090, 0));
+    assert!(!blocks_only.contains("median"), "{blocks_only}");
+}
