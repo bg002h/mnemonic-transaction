@@ -387,6 +387,33 @@ fn bh1119_mt_i14_chainless_reply_is_named_as_such() {
     );
 }
 
+// ---- mt-pending-says-not-confirmed -------------------------------------------
+
+/// mt-pending-says-not-confirmed: a node with no record of the parent has not
+/// said it is unconfirmed. Both a parent not found and one in the mempool read
+/// as what the node knows, on `inspect` and on `encode`'s report.
+#[test]
+fn mt_pending_says_not_confirmed_states_only_what_the_node_knows() {
+    const ROW: &str = "STATUS    PENDING — this node knows no confirmed parent for an input.\n          If the node is still syncing, wait and run mt again\n";
+    let mempool = format!(
+        "  gettxout) exit 0 ;;\n{}",
+        parents_answer(r#"{"txid": "00", "confirmations": 0}"#)
+    );
+    for arms in ["  gettxout) exit 0 ;;", mempool.as_str()] {
+        let s = stub(arms);
+        for verb in ["inspect", "encode"] {
+            let (rc, o, e) = run(verb, &s, &[]);
+            assert_eq!(rc, Some(0), "{verb}: {e}");
+            let report = if verb == "inspect" { o } else { e };
+            assert!(report.contains(ROW), "{verb}:\n{report}");
+            assert!(
+                !report.contains("a parent has not confirmed"),
+                "{verb}:\n{report}"
+            );
+        }
+    }
+}
+
 // ---- mt-json-no-network: --json names the chain ------------------------------
 
 /// Every `--json` document: `inspect` over the transaction, then `inspect` and

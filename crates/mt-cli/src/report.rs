@@ -95,7 +95,9 @@ pub enum Status {
     Live,
     /// An input was spent and its parent is **confirmed** — someone else took it.
     Dead,
-    /// An input's parent has not confirmed. The plate may still become live.
+    /// The node knows no confirmed parent for an input: the parent is in the
+    /// mempool, or a synced index has no record of it. The plate may still
+    /// become live.
     Pending,
     /// No node reachable at all.
     Unknown,
@@ -137,7 +139,10 @@ impl Status {
                  a conflicting spend may already be in flight)"
             }
             Self::Dead => "DEAD — an input was spent by someone else. The engraving is scrap",
-            Self::Pending => "PENDING — a parent has not confirmed. This may still become live",
+            Self::Pending => {
+                "PENDING — this node knows no confirmed parent for an input.\n          \
+                 If the node is still syncing, wait and run mt again"
+            }
             Self::Unknown if crate::node::is_offline() => "UNKNOWN — --offline: no node was asked",
             Self::Unknown => "UNKNOWN — no node reachable",
             Self::Indeterminate => {
