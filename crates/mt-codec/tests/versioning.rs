@@ -27,3 +27,22 @@ fn versioning_vector_file_is_the_pinned_one() {
         assert_eq!(found, rows, "{format}");
     }
 }
+
+/// R16: an earlier damaged string must not mask a later unsupported version.
+#[test]
+fn versioning_mt_every_version_before_other_faults() {
+    let row = VECTORS
+        .lines()
+        .find(|s| s.starts_with("mt1-version-2-set\t"))
+        .unwrap();
+    let chunk = row.split('\t').nth(3).unwrap().split(',').next().unwrap();
+    let input = vec![String::from("not-a-chunk"), chunk.to_owned()];
+    assert!(matches!(
+        mt_codec::decode(&input),
+        Err(mt_codec::Error::UnknownVersion { found: 2, .. })
+    ));
+    assert!(matches!(
+        mt_codec::string_layer::decode_partial(&input),
+        Err(mt_codec::Error::UnknownVersion { found: 2, .. })
+    ));
+}
