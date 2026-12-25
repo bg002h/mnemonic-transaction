@@ -2215,7 +2215,7 @@ pub fn read_input_bytes_from(
 /// could only fail to broadcast. A refusal after this point
 /// keeps the bit (R1), because the margin report still names the corrections.
 /// REPAIRED (16) when a chunk mt used was corrected (decision 5), and also
-/// when mt discarded a damaged copy of a chunk it holds clean: `set_notices`
+/// when mt left out a damaged copy of a chunk it holds clean: `set_notices`
 /// tells the operator to re-cut that plate, and 16 is set whenever mt says to
 /// re-engrave one (ruling 2026-11-26, exit-code spec §2b item 2). A clean
 /// duplicate (0 corrections) is §1.8's advice followed and sets nothing.
