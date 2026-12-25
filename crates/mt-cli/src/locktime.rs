@@ -43,13 +43,12 @@ pub const LOCK_TIME_THRESHOLD: u32 = 500_000_000;
 /// on whether a node was reachable; that was removed as too complex, and the
 /// simplification is worth more than the accuracy it costs:
 ///
-/// - **The answer is deterministic.** Two runs of `mt`, on any two machines,
-///   with or without a node, produce the same engraved year for the same
-///   transaction. Branching would make a permanent number on steel depend on the
-///   operator's network.
+/// - **The year is deterministic.** Two runs of `mt`, on any two machines, with
+///   or without a node, engrave the same year for the same transaction, or none:
+///   a node naming a chain other than mainnet leaves it out ([`Reference`]).
 /// - **The accuracy difference is immaterial** at a granularity of one year.
 /// - It removes a whole class of question — what if the node disagrees, what if
-///   it is syncing, what if it is on another chain.
+///   it is syncing.
 pub const MT_REF_HEIGHT: u32 = 963_759;
 
 /// The reference tip's **median-time-past**, not its header `nTime`.
