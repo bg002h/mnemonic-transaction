@@ -2006,13 +2006,13 @@ fields, **152 characters**, 6 lines — measured,
 >
 > **The warning `mt encode` prints therefore says both halves:**
 >
->     BEARER: anyone holding this plate can broadcast this transaction.
+>     BEARER: anyone holding this engraving can broadcast this transaction.
 >
->       mt checked that every input carries a signature committing to the
->       outputs, so a holder should not be able to send the money anywhere
->       else. That check reads WITNESS SHAPE, not script -- mt has no
->       script engine (8.2). An exotic or hostile input CAN defeat it.
->       Treat the plate as if a holder could take the funds.
+>       mt checked that every input carries something shaped like a signature
+>       committing to the outputs, so a holder should not be able to send the money anywhere
+>       else. That check reads WITNESS SHAPE, not script — mt has no script
+>       engine (§8.2). An exotic or hostile input CAN defeat it. Treat the
+>       engraving as if a holder could take the funds.
 >
 > So `SPEND` was wrong in both directions. It **overstates** the holder's power,
 > implying theft that §8.6 exists to prevent; and it **misnames the real
@@ -3645,8 +3645,11 @@ exactly as permanent, as a machine-engraved one.
       > including its trailing sighash byte counts, so a 64-byte `30 3d` ECDSA
       > signature is ECDSA and a 64- or 65-byte witnessScript or public key is
       > not a signature. The last element of any other witness is its
-      > witnessScript or public key (BIP-141) and is never counted. A one-element segwit v0 witness reads as a taproot
-      > key path; without the spent output `mt` cannot tell them apart. The
+      > witnessScript or public key (BIP-141) and is never counted. A nonempty
+      > `scriptSig` or a known legacy or version-0 spent output rules out
+      > taproot. A lone v0 witnessScript then cannot count as a signature.
+      > With empty `scriptSig` and no spent output (raw hex), a 64- or 65-byte
+      > lone element still has the shape of a taproot key-path signature. The
       > walk over a `scriptSig` treats every push opcode as a push: `OP_0` (an
       > empty element), direct pushes `0x01`-`0x4b`, `OP_PUSHDATA1/2/4`, and
       > `OP_1NEGATE` and `OP_1`-`OP_16` (small-integer elements); any other
