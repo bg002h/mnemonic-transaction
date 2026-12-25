@@ -2403,15 +2403,60 @@ pub fn has_signature_guard(
         if elements.iter().any(|(e, c)| sig_shape(e, *c).is_some()) {
             continue;
         }
-        return Err(Refusal::new(
-            Exit::INVALID,
-            "encode",
-            "§8.6",
-            format!("input {n}'s satisfaction carries no signature"),
-            "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.",
-        ));
+        return Err(no_signature_refusal(n));
     }
     Ok(())
+}
+
+/// §8.6 (b)'s refusal of input `n`.
+fn no_signature_refusal(n: usize) -> Refusal {
+    Refusal::new(
+        Exit::INVALID,
+        "encode",
+        "§8.6",
+        format!("input {n}'s satisfaction carries no signature"),
+        "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.",
+    )
+}
+
+/// Is this a bare output's scriptSig that is NOT fully signed? me and the device
+/// are to take this same rule. It is, when all three hold:
+///
+/// 1. its first item is empty (CHECKMULTISIG's dummy);
+/// 2. a later item is empty too;
+/// 3. every item with bytes is a DER signature with its hash type byte.
+///
+/// The items are the scriptSig's pushes, and the witness is empty. Condition 3
+/// leaves no room for a script, so only the spend of a bare output (no redeem
+/// script) can meet all three. A DER signature is read by its shape, as
+/// [`sig_shape`] reads it: 9 to 73 bytes, `0x30`, then the length of what
+/// follows, less the hash type byte.
+///
+/// The rows are `tests/fixtures/bare_multisig_signed_v1.json`.
+pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
+    if !input.witness.is_empty() {
+        return false;
+    }
+    let items = script_sig_pushes(input.script_sig.as_bytes());
+    let Some((dummy, later)) = items.split_first() else {
+        return false;
+    };
+    dummy.is_empty()
+        && later.iter().any(Vec::is_empty)
+        && later
+            .iter()
+            .all(|e| e.is_empty() || sig_shape(e, SigCtx::Ecdsa).is_some())
+}
+
+/// §8.6 (b) for a bare multisig with only a part of its signatures: it holds a
+/// signature, so [`has_signature_guard`] passes it. Run after
+/// [`multisig_complete_guard`], which names the counts where the spent script is
+/// known.
+pub fn bare_signatures_complete_guard(tx: &Transaction) -> Result<(), Refusal> {
+    match tx.input.iter().position(bare_script_sig_not_fully_signed) {
+        Some(n) => Err(no_signature_refusal(n)),
+        None => Ok(()),
+    }
 }
 
 /// The indexes of the inputs whose scriptSig and witness hold nothing shaped like

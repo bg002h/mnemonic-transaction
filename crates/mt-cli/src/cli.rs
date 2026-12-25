@@ -1368,6 +1368,7 @@ fn encode(
         }
         validate::satisfaction_guard(&tx, &spent_scripts)?;
         validate::multisig_complete_guard(&tx, &spent_scripts)?;
+        validate::bare_signatures_complete_guard(&tx)?;
     }
 
     for (n, input) in tx.input.iter().enumerate() {

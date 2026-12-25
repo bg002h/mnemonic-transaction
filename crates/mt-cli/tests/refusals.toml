@@ -159,6 +159,12 @@ check = "src/validate.rs::has_signature_guard"
 class = "INVALID"
 
 [[refusal]]
+spec  = "§8.6b"
+test  = "mt_half_signed_bare_multisig_is_refused"
+check = "src/validate.rs::bare_signatures_complete_guard"
+class = "INVALID"
+
+[[refusal]]
 spec  = "§8.7b"
 test  = "refuses_over_the_chunk_ceiling"
 check = "src/validate.rs::chunk_ceiling_guard"
