@@ -979,6 +979,31 @@ fn mt_verify_transaction_given_strings() {
     assert!(err.contains("--transaction matches"), "{err}");
 }
 
+/// mt-txid-0x-prefix: a txid behind `0x` gets the answer the bare one gets.
+#[test]
+fn mt_txid_0x_prefix() {
+    let txid = "4f".repeat(32);
+    for verb in ["encode", "inspect", "decode", "verify"] {
+        let answer = |given: String| {
+            let out = mt().arg(verb).write_stdin(given).output().unwrap();
+            (
+                out.status.code(),
+                out.stdout,
+                String::from_utf8(out.stderr).unwrap(),
+            )
+        };
+        let bare = answer(format!("{txid}\n"));
+        assert!(
+            bare.2.contains("this is a transaction ID"),
+            "{verb}: {}",
+            bare.2
+        );
+        for prefix in ["0x", "0X"] {
+            assert_eq!(answer(format!("{prefix}{txid}\n")), bare, "{verb} {prefix}");
+        }
+    }
+}
+
 #[test]
 fn mt_duplicate_block_discarded_plate() {
     let s = strings_of("even");

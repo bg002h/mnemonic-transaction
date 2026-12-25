@@ -3888,6 +3888,11 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
+    // The `0x` that `sniff` allows in front of hex names the same txid.
+    let text = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(&text);
     if text.len() != 64 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Ok(());
     }
