@@ -357,6 +357,114 @@ fn verify_transaction_matches_and_rejects() {
     );
 }
 
+/// mt-raw-hex-parse-blames-strings: raw hex cut short, given to `encode` or `inspect`, is
+/// refused as that input's fault. No strings exist, so none are spoken of.
+#[test]
+fn mt_raw_hex_parse_blames_strings_encode_and_inspect_name_the_input() {
+    let raw = raw_of("even");
+    let cut = tmp_with(&raw[..raw.len() - 2]);
+    for verb in ["encode", "inspect"] {
+        let out = mt().args([verb, "--in"]).arg(cut.path()).output().unwrap();
+        assert_eq!(out.status.code(), Some(INVALID), "{verb}");
+        assert!(out.stdout.is_empty(), "{verb}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!flat.contains("reassembled"), "{verb}: {err}");
+        assert!(!flat.contains("chunk"), "{verb}: {err}");
+        assert!(
+            flat.contains("the supplied transaction does not parse")
+                && flat.contains("It may be cut short."),
+            "{verb}: {err}"
+        );
+    }
+}
+
+/// mt-verify-transaction-remedy-names-in: a `--transaction` file mt cannot read is not to be
+/// passed with `--in`, which is the flag of the strings. Three refusals name the flag: odd hex,
+/// a hex-encoded PSBT and a damaged base64 PSBT.
+#[test]
+fn mt_verify_transaction_remedy_names_in_names_transaction_instead() {
+    let f = tmp_with(&strings_of("even").join("\n"));
+    let raw = raw_of("even");
+    let odd = raw[..raw.len() - 1].to_string();
+    for given in [odd, "70736274ff0100".to_string(), "cHNidP8BAA!".to_string()] {
+        let t = tmp_with(&given);
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .arg("--transaction")
+            .arg(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("with --transaction"), "{given}: {err}");
+        assert!(!flat.contains("--in"), "{given}: {err}");
+    }
+}
+
+/// mt-psbt-v2-remedy: a BIP-370 PSBT re-exported as it was is refused again, so the remedy
+/// names the version. A damaged version 0 PSBT keeps its remedy.
+#[test]
+fn mt_psbt_v2_remedy_says_to_export_version_0() {
+    use std::io::Write as _;
+    // BIP-370 globals: tx version 2, no inputs, no outputs, PSBT version 2.
+    let v2: &[u8] = b"psbt\xff\x01\x02\x04\x02\x00\x00\x00\x01\x04\x01\x00\x01\x05\x01\x00\x01\xfb\x04\x02\x00\x00\x00\x00";
+    // The magic and nothing after it.
+    let damaged: &[u8] = b"psbt\xff";
+    for (bytes, remedy) in [
+        (
+            v2,
+            "mt reads PSBT version 0. Export the PSBT as version 0, or pass the signed \
+             transaction as raw hex.",
+        ),
+        (damaged, "Re-export it from the wallet that built it."),
+    ] {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(bytes).unwrap();
+        f.flush().unwrap();
+        let out = mt()
+            .args(["encode", "--in"])
+            .arg(f.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("does not parse"), "{err}");
+        assert!(flat.contains(remedy), "{err}");
+    }
+}
+
+/// A `--transaction` input that is not a whole transaction (cut short, or a transaction ID) is
+/// a fault of that input. The strings are good, so the refusal must not blame the plates.
+#[test]
+fn verify_transaction_that_does_not_parse_does_not_blame_the_plates() {
+    let f = tmp_with(&strings_of("even").join("\n"));
+    let raw = raw_of("even");
+    let cut = raw[..raw.len() - 2].to_string();
+    let txid = "aa8dd59598806330cea898bfad8da376ee13efefe988e5318d1c68b07ba231c6".to_string();
+    for given in [cut, txid] {
+        let t = tmp_with(&given);
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .arg("--transaction")
+            .arg(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!flat.contains("two different engravings"), "got: {err}");
+        assert!(
+            flat.contains("This says nothing against the strings."),
+            "got: {err}"
+        );
+    }
+}
+
 /// The txid does not cover the witness. A set whose transaction has the txid of the file given
 /// but other signatures is refused: string 5 replaced by another valid string (exit 1), and 5
 /// wrong characters in it, which correct to that same string (exit 17). The true set still

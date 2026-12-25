@@ -166,6 +166,7 @@ pub enum Utxo {
 pub(crate) struct Readings<'a> {
     pub(crate) node: &'a Node,
     index: Option<bool>,
+    chain: Option<ChainReply>,
     confirmations: std::collections::BTreeMap<String, ParentState>,
     outputs: std::collections::BTreeMap<(String, u32), Utxo>,
 }
@@ -175,9 +176,14 @@ impl<'a> Readings<'a> {
         Self {
             node,
             index: None,
+            chain: None,
             confirmations: Default::default(),
             outputs: Default::default(),
         }
+    }
+
+    pub(crate) fn chain(&mut self) -> ChainReply {
+        *self.chain.get_or_insert_with(|| self.node.chain())
     }
 
     pub(crate) fn has_txindex(&mut self) -> bool {

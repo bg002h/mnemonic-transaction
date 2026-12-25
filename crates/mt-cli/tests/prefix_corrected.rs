@@ -484,6 +484,10 @@ fn elided_plate2_typed_o() -> String {
     join(&lines)
 }
 
+/// The last `--json` warning with no node: these sets' `OUT` row.
+const NO_NODE_OUT_ROW: &str =
+    "OUT       2 output(s)   (addresses shown as MAINNET — no node to ask)";
+
 /// The `warnings` array of a `--json` document, exactly.
 fn json_warnings(doc: &str) -> Vec<String> {
     let v: serde_json::Value = serde_json::from_str(doc).unwrap_or_else(|e| panic!("{e}:\n{doc}"));
@@ -506,6 +510,7 @@ fn bh1119_mt_f_decode_json_elided_transliteration_prints_plate_position() {
         [
             "no bitcoind reachable: nothing here is confirmed against the chain",
             "pos 15: you typed o, mt read it as 0",
+            NO_NODE_OUT_ROW,
         ],
         "the plate position, not the restored-string position (26)"
     );
@@ -521,6 +526,7 @@ fn bh1119_mt_f_inspect_json_elided_transliteration_prints_plate_position() {
         [
             "no bitcoind reachable: nothing here is confirmed against the chain",
             "pos 15: you typed o, mt read it as 0",
+            NO_NODE_OUT_ROW,
         ],
         "the plate position, not the restored-string position (26)"
     );
@@ -555,6 +561,7 @@ fn assert_one_prefix_warning(w: &[String]) {
         [
             "no bitcoind reachable: nothing here is confirmed against the chain",
             "string 1 could not be read: character 'b' at data-part offset 3 is not in the bech32 alphabet",
+            NO_NODE_OUT_ROW,
         ],
         "{w:#?}"
     );
@@ -710,6 +717,7 @@ fn bh1119_mt_f_decode_json_unreadable_full_plate_correction_warnings_unchanged()
             "chunk 4 needed 1 of 4 corrections",
             "chunk 5 needed 1 of 4 corrections",
             "chunk 6 needed 1 of 4 corrections",
+            NO_NODE_OUT_ROW,
         ]
     );
 }

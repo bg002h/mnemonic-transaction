@@ -612,14 +612,14 @@ fn repair_notice(
             let _ = writeln!(
                 out,
                 "  No printed string needed correction. mt left out a damaged copy of\n  \
-                 {} and printed the copy that needed none: re-cut the discarded plate.",
+                 {} and printed the copy that needed none: re-cut the plate mt left out.",
                 chunk_list(&damaged_dups)
             );
         } else {
             let _ = writeln!(
                 out,
                 "  No printed string needed correction. mt left out damaged copies of\n  \
-                 {} and printed the copies that needed none: re-cut the discarded plates.",
+                 {} and printed the copies that needed none: re-cut the plates mt left out.",
                 chunk_list(&damaged_dups)
             );
         }

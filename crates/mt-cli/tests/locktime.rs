@@ -459,3 +459,112 @@ fn mt_t1_json_relative_untested_mixed_units_and_several_legend_lines() {
         })
     );
 }
+
+/// A stand-in `bitcoin-cli` naming `chain`, with a synced txindex, null
+/// `gettxout` and every transaction not found.
+fn chain_stub(chain: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let script = format!(
+        "#!/bin/sh\nread -r verb\nwhile read -r _; do :; done\ncase \"$verb\" in\n  getblockcount) echo 285000 ;;\n  getblockchaininfo) echo '{{\"chain\": \"{chain}\", \"mediantime\": 1700000000}}' ;;\n  getindexinfo) echo '{{\"txindex\": {{\"synced\": true}}}}' ;;\n  gettxout) exit 0 ;;\n  getrawtransaction) exit 5 ;;\n  *) exit 1 ;;\nesac\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bitcoin-cli");
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    (dir, path)
+}
+
+/// `mt <args> [--bitcoin-cli <stub naming chain>] --in <tx>`: stdout and
+/// stderr together.
+fn run_on(chain: Option<&str>, args: &[&str], tx: &bitcoin::Transaction) -> String {
+    let stub = chain.map(chain_stub);
+    let f = hex_file(tx);
+    let mut c = mt();
+    c.args(args);
+    if let Some((_, path)) = &stub {
+        c.arg("--bitcoin-cli").arg(path);
+    }
+    let out = c.arg("--in").arg(f.path()).output().unwrap();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{all}");
+    all
+}
+
+/// mt-reference-height-other-chain: the reference height is mainnet's. On a
+/// chain the node names as another, there is no warning and no season.
+#[test]
+fn mt_reference_height_other_chain_gets_no_warning_and_no_season() {
+    for chain in ["test", "testnet4", "signet", "regtest"] {
+        for tx in [with_locktime(400_000), with_relative(0x0000_0090, 400_000)] {
+            let out = run_on(Some(chain), &["encode"], &tx);
+            assert!(!out.contains("BELOW"), "{chain}: {out}");
+            assert!(!out.contains("mt was built"), "{chain}: {out}");
+        }
+        let ahead = with_locktime(1_383_520);
+        let out = run_on(Some(chain), &["encode"], &ahead);
+        assert_eq!(
+            legend_lines(&out)
+                .iter()
+                .find(|l| l.trim().starts_with("LOCKED TO BLOCK"))
+                .unwrap()
+                .trim(),
+            "LOCKED TO BLOCK 1383520",
+            "{chain}"
+        );
+        assert!(!out.contains("SUMMER"), "{chain}: {out}");
+        let json = run_on(Some(chain), &["inspect", "--json"], &ahead);
+        assert!(
+            json.contains("\"legend\": \"LOCKED TO BLOCK 1383520\""),
+            "{chain}: {json}"
+        );
+    }
+}
+
+/// mt-reference-height-other-chain: with no node the chain is unknown, so the
+/// warning speaks only of a mainnet transaction. The season stays.
+#[test]
+fn mt_reference_height_no_node_warning_says_if_mainnet() {
+    for tx in [with_locktime(400_000), with_relative(0x0000_0090, 400_000)] {
+        let out = run_on(None, &["encode"], &tx);
+        assert!(
+            out.contains(
+                "WARNING: If this is a mainnet transaction, nLockTime 400000 is BELOW this \
+                 build's reference height 963759."
+            ),
+            "{out}"
+        );
+    }
+    let out = run_on(None, &["encode"], &with_locktime(1_383_520));
+    assert!(
+        out.contains("LOCKED TO BLOCK 1383520 ~SUMMER 2034"),
+        "{out}"
+    );
+}
+
+/// The control: a mainnet node reads as before, and so does a node naming a
+/// chain mt does not know.
+#[test]
+fn mt_reference_height_mainnet_node_is_unchanged() {
+    for chain in ["main", "futurenet"] {
+        let out = run_on(Some(chain), &["encode"], &with_locktime(400_000));
+        assert!(
+            out.contains(
+                "WARNING: nLockTime 400000 is BELOW this build's reference height 963759."
+            ),
+            "{chain}: {out}"
+        );
+        assert!(out.contains("spendable now"), "{chain}: {out}");
+        let out = run_on(Some(chain), &["encode"], &with_locktime(1_383_520));
+        assert!(
+            out.contains("LOCKED TO BLOCK 1383520 ~SUMMER 2034"),
+            "{chain}: {out}"
+        );
+    }
+}

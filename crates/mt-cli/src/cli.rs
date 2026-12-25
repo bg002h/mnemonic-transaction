@@ -1147,6 +1147,13 @@ fn encode(
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
+                // A version 2 PSBT re-exported as it was is refused again.
+                let remedy = if matches!(e, bitcoin::psbt::Error::Version(_)) {
+                    "mt reads PSBT version 0. Export the PSBT as version 0, or pass the \
+                     signed transaction as raw hex."
+                } else {
+                    "Re-export it from the wallet that built it."
+                };
                 Refusal::new(
                     Exit::INVALID,
                     "encode",
@@ -1157,7 +1164,7 @@ fn encode(
                          PSBT, but decoding it failed: {e}."
                     ),
                 )
-                .with_remedy("Re-export it from the wallet that built it.")
+                .with_remedy(remedy)
             })?;
             input::psbt_end_guard(bytes.len(), used, "encode")?;
 
@@ -1455,7 +1462,12 @@ fn encode(
     // §8.4's negative subtraction: the lock height passed before this build's
     // reference, so there is no future date to estimate and saying "spendable
     // now" beats printing a past year.
-    let lock = locktime::read(&tx);
+    let mut lock = locktime::read(&tx);
+    // The reference pair is mainnet's: ask the node which chain this is, for
+    // the warning here and the season in the legend below.
+    if matches!(lock.absolute, locktime::Lock::Height(_)) {
+        lock.reference = locktime::Reference::of(readings.as_mut().map(node::Readings::chain));
+    }
     if let Some(w) = lock.below_reference_warning() {
         let _ = writeln!(stderr, "{w}");
     }
@@ -1928,16 +1940,37 @@ pub fn render(
 /// segwit transaction. The txid hashes the same transaction with marker, flag
 /// and witnesses stripped, which `bitcoin`'s `compute_txid` does.
 fn txid_display(bytes: &[u8], verb: &str, subject: Subject) -> Result<String, Refusal> {
-    let (txid, used) = txid_partial(bytes, verb)?;
+    let (txid, used) = txid_partial(bytes, verb, subject)?;
     end_guard(subject, bytes.len(), used, verb)?;
     Ok(txid)
 }
 
 /// The txid of the transaction at the FRONT of `bytes`, and the bytes it used.
 /// No end check: the caller decides when bytes left over are refused.
-fn txid_partial(bytes: &[u8], verb: &str) -> Result<(String, usize), Refusal> {
+fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, usize), Refusal> {
     let (tx, used) = bitcoin::consensus::encode::deserialize_partial::<bitcoin::Transaction>(bytes)
         .map_err(|e| {
+            // The file given to `verify --transaction`. The strings have already
+            // passed every check here, so the fault is the file's, not a plate's.
+            if matches!(subject, Subject::Input) {
+                return Refusal::new(
+                    Exit::INVALID,
+                    verb,
+                    "§1.1",
+                    "the supplied transaction does not parse",
+                    format!(
+                        "The --transaction input is valid hex but is not a whole \
+                         transaction: {e}. It may be cut short, or be a transaction \
+                         ID (64 hex characters) instead of the transaction. This says \
+                         nothing against the strings."
+                    ),
+                )
+                .with_remedy(
+                    "Give the signed transaction that was engraved, as raw hex or as a \
+                     finalized PSBT. Without --transaction, mt verify checks the strings \
+                     on their own.",
+                );
+            }
             Refusal::new(
                 Exit::INVALID,
                 verb,
@@ -2898,6 +2931,11 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let mut supplied_spent = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
+                // sniff's remedies name `--in`, which here is the flag of the
+                // strings: followed as printed, the file would replace them.
+                r.remedy = r
+                    .remedy
+                    .map(|t| t.replace("with --in", "with --transaction"));
                 r
             })? {
                 input::Input::RawHex(b) => b,
@@ -3695,7 +3733,7 @@ pub fn content_id_guard(
     verb: &str,
 ) -> Result<(), Refusal> {
     let expected = chunks[0].header.chunk_set_id;
-    let (txid, used) = txid_partial(bytes, verb)?;
+    let (txid, used) = txid_partial(bytes, verb, Subject::Set)?;
     let derived = pipeline::content_id_from_txid_display(&txid).map_err(|e| {
         Refusal::new(
             Exit::INTERNAL,
@@ -3825,10 +3863,12 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         format!(
             "`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
              To look at the transaction this txid names, fetch it with \
-             `bitcoin-cli getrawtransaction <txid>` and pass that to `mt inspect`."
+             `bitcoin-cli getrawtransaction <txid>` (a confirmed one needs a node with \
+             -txindex, or the block hash after `false`) and pass that to `mt inspect`."
         )
     } else {
-        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>`, then pass \
+        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a confirmed \
+         one needs a node with -txindex, or the block hash after `false`), then pass \
          that. If you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` \
          instead and pass the value of its `hex` field (present once it shows \
          `\"complete\": true`)."
@@ -4211,6 +4251,21 @@ fn end_guard(subject: Subject, total: usize, used: usize, verb: &str) -> Result<
 fn decode_tx(bytes: &[u8], verb: &str, subject: Subject) -> Result<bitcoin::Transaction, Refusal> {
     let (tx, used) = bitcoin::consensus::encode::deserialize_partial::<bitcoin::Transaction>(bytes)
         .map_err(|e| {
+            // Raw hex given to `encode` or `inspect`: no string was read, so the
+            // fault is the input's, as in `txid_partial`.
+            if matches!(subject, Subject::Input) {
+                return Refusal::new(
+                    Exit::INVALID,
+                    verb,
+                    "§1.1",
+                    "the supplied transaction does not parse",
+                    format!(
+                        "The input is valid hex but is not a whole transaction: {e}. \
+                         It may be cut short."
+                    ),
+                )
+                .with_remedy("Give the signed transaction, as raw hex or as a finalized PSBT.");
+            }
             Refusal::new(
                 Exit::INVALID,
                 verb,

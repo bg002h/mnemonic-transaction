@@ -95,7 +95,9 @@ pub enum Status {
     Live,
     /// An input was spent and its parent is **confirmed** — someone else took it.
     Dead,
-    /// An input's parent has not confirmed. The plate may still become live.
+    /// The node knows no confirmed parent for an input: the parent is in the
+    /// mempool, or a synced index has no record of it. The plate may still
+    /// become live.
     Pending,
     /// No node reachable at all.
     Unknown,
@@ -137,7 +139,10 @@ impl Status {
                  a conflicting spend may already be in flight)"
             }
             Self::Dead => "DEAD — an input was spent by someone else. The engraving is scrap",
-            Self::Pending => "PENDING — a parent has not confirmed. This may still become live",
+            Self::Pending => {
+                "PENDING — this node knows no confirmed parent for an input.\n          \
+                 If the node is still syncing, wait and run mt again"
+            }
             Self::Unknown if crate::node::is_offline() => "UNKNOWN — --offline: no node was asked",
             Self::Unknown => "UNKNOWN — no node reachable",
             Self::Indeterminate => {
@@ -221,7 +226,7 @@ impl Report {
         // back to mainnet and SAYS SO in the row — an address rendered under the
         // wrong HRP is not an address anywhere, and silently showing one is
         // worse than admitting the assumption.
-        let chain_reply = node.map(Node::chain);
+        let chain_reply = readings.as_deref_mut().map(crate::node::Readings::chain);
         let chain = match chain_reply {
             Some(crate::node::ChainReply::Known(n)) => Some(n),
             _ => None,
@@ -414,7 +419,10 @@ impl Report {
             // for a transaction whose every input is final -- one anybody can
             // broadcast today, and §8.4 calls that the worst failure available.
             locktime: (
-                locktime::read(tx),
+                Locks {
+                    reference: locktime::Reference::of(chain_reply),
+                    ..locktime::read(tx)
+                },
                 Chain {
                     height: node.and_then(Node::block_count),
                     // Only fetched when a timestamp lock actually needs it:
@@ -428,6 +436,28 @@ impl Report {
             ),
             inputs,
             status,
+        }
+    }
+
+    /// The `OUT` row: how many outputs, and on which chain their addresses
+    /// are shown when that is not simply the node's mainnet.
+    fn out_row(&self) -> String {
+        let count = self.outputs.len();
+        match self.network {
+            Some(bitcoin::Network::Bitcoin) => format!("OUT       {count} output(s)"),
+            Some(n) => format!("OUT       {count} output(s)   ({n})"),
+            None => {
+                let why = match self.chain_reply {
+                    Some(crate::node::ChainReply::Unrecognised) => {
+                        "the node named a chain mt does not know"
+                    }
+                    Some(crate::node::ChainReply::NotSaid) => {
+                        "the node did not say which chain it is on"
+                    }
+                    _ => "no node to ask",
+                };
+                format!("OUT       {count} output(s)   (addresses shown as MAINNET — {why})")
+            }
         }
     }
 
@@ -453,27 +483,7 @@ impl Report {
             let _ = writeln!(s, "TX        {}", self.txid);
         }
 
-        let _ = match self.network {
-            None if self.chain_reply == Some(crate::node::ChainReply::Unrecognised) => writeln!(
-                s,
-                "OUT       {} output(s)   (addresses shown as MAINNET — the node named a chain mt does not know)",
-                self.outputs.len()
-            ),
-            None if self.chain_reply == Some(crate::node::ChainReply::NotSaid) => writeln!(
-                s,
-                "OUT       {} output(s)   (addresses shown as MAINNET — the node did not say which chain it is on)",
-                self.outputs.len()
-            ),
-            Some(bitcoin::Network::Bitcoin) | None if self.network.is_none() => writeln!(
-                s,
-                "OUT       {} output(s)   (addresses shown as MAINNET — no node to ask)",
-                self.outputs.len()
-            ),
-            Some(n) if n != bitcoin::Network::Bitcoin => {
-                writeln!(s, "OUT       {} output(s)   ({n})", self.outputs.len())
-            }
-            _ => writeln!(s, "OUT       {} output(s)", self.outputs.len()),
-        };
+        let _ = writeln!(s, "{}", self.out_row());
         for (addr, sats) in &self.outputs {
             let _ = writeln!(s, "            {addr}   {}", btc(*sats));
         }
@@ -578,6 +588,19 @@ pub fn render_json(r: &Report, warnings: &[String]) -> String {
             let _ = writeln!(s, "  \"set_prefix\": null,");
         }
     }
+    // The chain the node named, in the text report's words. `null` is the
+    // MAINNET assumption, and the OUT row joins the warnings below.
+    match r.network {
+        Some(bitcoin::Network::Bitcoin) => {
+            let _ = writeln!(s, "  \"network\": \"MAINNET\",");
+        }
+        Some(n) => {
+            let _ = writeln!(s, "  \"network\": \"{n}\",");
+        }
+        None => {
+            let _ = writeln!(s, "  \"network\": null,");
+        }
+    }
     let _ = writeln!(s, "  \"outputs\": [");
     for (i, (addr, sats)) in r.outputs.iter().enumerate() {
         let comma = if i + 1 == r.outputs.len() { "" } else { "," };
@@ -644,6 +667,10 @@ pub fn render_json(r: &Report, warnings: &[String]) -> String {
     // does not parse -- in the tool's core offline scenario. A machine-readable
     // flag whose output must be sliced before it parses is not machine-readable.
     let _ = writeln!(s, "  \"warnings\": [");
+    let mut warnings = warnings.to_vec();
+    if r.network.is_none() {
+        warnings.push(r.out_row());
+    }
     for (i, w) in warnings.iter().enumerate() {
         let comma = if i + 1 == warnings.len() { "" } else { "," };
         let _ = writeln!(s, "    \"{}\"{comma}", esc(w));
