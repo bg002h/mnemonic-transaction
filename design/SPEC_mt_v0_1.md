@@ -1353,7 +1353,7 @@ overturned an earlier assumption and are marked.
    witness" sentence, which is about a printed string corrected) are replaced
    by:
 
-         No printed string needed correction. mt discarded a damaged copy of
+         No printed string needed correction. mt left out a damaged copy of
          chunk 7 and printed the copy that needed none: re-cut the discarded plate.
 
    (`damaged copies of chunks 3, 7 and printed the copies that needed none:

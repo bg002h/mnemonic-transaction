@@ -338,7 +338,7 @@ fn repair_r1_damaged_duplicate_only_is_16_with_its_own_lines() {
     assert_eq!(code, Some(REPAIRED), "{err}");
     assert_eq!(out, lines(&clean), "identical copies print one line");
     for want in [
-        "  No printed string needed correction. mt discarded a damaged copy of",
+        "  No printed string needed correction. mt left out a damaged copy of",
         "  chunk 3 and printed the copy that needed none: re-cut the discarded plate.",
         "  KEEP the damaged plates. Do not discard or re-use them until this transaction",
         "  Running mt verify on plates re-cut from these strings proves only that the",
@@ -558,7 +558,7 @@ fn repair_r4_duplicates_in_a_partial_set() {
     );
     assert_eq!(code, Some(REPAIRED), "{err}");
     assert_eq!(out, lines(&[clean[1].clone()]));
-    assert!(err.contains("mt discarded a damaged copy of"), "{err}");
+    assert!(err.contains("mt left out a damaged copy of"), "{err}");
     // valid copies that differ: 2, nothing printed
     let txid = "2dcf200000000000000000000000000000000000000000000000000000000000";
     let raw = common::hex_to_bytes(vector("even")["raw_hex"].as_str().unwrap());

@@ -35,7 +35,7 @@ another transaction, or the same one with other signing data; a node proves an
 input spent or disagrees with a value); 2 an input is invalid (or the file given
 to `verify --transaction` is not signed); 4 verify the result before trusting it; 8 refused (a
 world-readable stdout, an output that is one of the inputs); 16 a correction was
-applied, or mt discarded a damaged copy of a chunk and tells you to re-cut it
+applied, or mt left out a damaged copy of a chunk and tells you to re-cut it
 (the output is the same, and a plate is damaged); 32 a file or helper
 failed (an input that cannot be read, an output that cannot be written, a
 `--bitcoin-cli` you named that is missing, fails or does not answer; `--offline`,
