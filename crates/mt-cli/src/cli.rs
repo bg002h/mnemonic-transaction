@@ -1455,7 +1455,12 @@ fn encode(
     // §8.4's negative subtraction: the lock height passed before this build's
     // reference, so there is no future date to estimate and saying "spendable
     // now" beats printing a past year.
-    let lock = locktime::read(&tx);
+    let mut lock = locktime::read(&tx);
+    // The reference pair is mainnet's: ask the node which chain this is, for
+    // the warning here and the season in the legend below.
+    if matches!(lock.absolute, locktime::Lock::Height(_)) {
+        lock.reference = locktime::Reference::of(readings.as_mut().map(node::Readings::chain));
+    }
     if let Some(w) = lock.below_reference_warning() {
         let _ = writeln!(stderr, "{w}");
     }

@@ -221,7 +221,7 @@ impl Report {
         // back to mainnet and SAYS SO in the row — an address rendered under the
         // wrong HRP is not an address anywhere, and silently showing one is
         // worse than admitting the assumption.
-        let chain_reply = node.map(Node::chain);
+        let chain_reply = readings.as_deref_mut().map(crate::node::Readings::chain);
         let chain = match chain_reply {
             Some(crate::node::ChainReply::Known(n)) => Some(n),
             _ => None,
@@ -414,7 +414,10 @@ impl Report {
             // for a transaction whose every input is final -- one anybody can
             // broadcast today, and §8.4 calls that the worst failure available.
             locktime: (
-                locktime::read(tx),
+                Locks {
+                    reference: locktime::Reference::of(chain_reply),
+                    ..locktime::read(tx)
+                },
                 Chain {
                     height: node.and_then(Node::block_count),
                     // Only fetched when a timestamp lock actually needs it:

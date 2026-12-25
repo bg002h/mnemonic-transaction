@@ -158,6 +158,33 @@ pub fn read_relative(tx: &Transaction) -> Vec<Relative> {
         .collect()
 }
 
+/// Whether the reference pair, which is MAINNET's, speaks about the chain this
+/// transaction is for: it gates the season and the below-reference warning.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reference {
+    /// No node: the chain is not known, and the warning says "If this is a
+    /// mainnet transaction,".
+    #[default]
+    NoNode,
+    /// A node naming mainnet. Also a node that named no chain mt knows.
+    Mainnet,
+    /// A node naming another chain: no season and no warning.
+    OtherChain,
+}
+
+impl Reference {
+    /// From what a node said about its chain; `None` when there is no node.
+    pub(crate) fn of(reply: Option<crate::node::ChainReply>) -> Self {
+        use crate::node::ChainReply;
+        match reply {
+            None => Self::NoNode,
+            Some(ChainReply::Known(bitcoin::Network::Bitcoin))
+            | Some(ChainReply::Unrecognised | ChainReply::NotSaid) => Self::Mainnet,
+            Some(ChainReply::Known(_)) => Self::OtherChain,
+        }
+    }
+}
+
 /// Both readings of the lock fields: `nLockTime` (with every input's
 /// `nSequence` deciding whether it is enforced) and each input's BIP-68
 /// relative lock.
@@ -167,6 +194,9 @@ pub struct Locks {
     pub absolute: Lock,
     /// Each input's relative lock, in input order. Empty when none is set.
     pub relative: Vec<Relative>,
+    /// Whether the mainnet reference pair applies. Set once a node has been
+    /// asked; [`read`] knows of none.
+    pub reference: Reference,
 }
 
 #[cfg(test)]
@@ -175,6 +205,7 @@ impl From<Lock> for Locks {
         Self {
             absolute,
             relative: Vec::new(),
+            reference: Reference::NoNode,
         }
     }
 }
@@ -185,6 +216,7 @@ pub fn read(tx: &Transaction) -> Locks {
     Locks {
         absolute: read_absolute(tx),
         relative: read_relative(tx),
+        reference: Reference::NoNode,
     }
 }
 
@@ -269,11 +301,13 @@ impl Lock {
     /// decides that, so this is never engraved alone beside a relative lock.
     /// Engraving `IMMEDIATELY SPENDABLE` instead would be a positive claim about
     /// spendability that `mt` cannot substantiate: it does not evaluate scripts.
-    fn legend(&self) -> String {
+    fn legend(&self, reference: Reference) -> String {
         match *self {
             // Both states, one spelling, 11 characters, normative everywhere.
             Lock::None | Lock::NotEnforced(_) => "NO TIMELOCK".to_string(),
-            Lock::Height(n) => match season_year(n) {
+            // A season projected from mainnet's pair says nothing of another
+            // chain's heights.
+            Lock::Height(n) => match season_year(n).filter(|_| reference != Reference::OtherChain) {
                 // A lock already behind this build's reference gets the height
                 // and NO estimate: there is no future date to name, and a past
                 // year on steel is worse than silence.
@@ -349,7 +383,7 @@ impl Locks {
         let mut lines = Vec::new();
         let absolute_locks = !matches!(self.absolute, Lock::None | Lock::NotEnforced(_));
         if absolute_locks || self.relative.is_empty() {
-            lines.push(self.absolute.legend());
+            lines.push(self.absolute.legend(self.reference));
         }
         lines.extend(self.relative.iter().map(Relative::legend));
         lines
@@ -359,18 +393,19 @@ impl Locks {
     /// relative lock, the warning does not say "spendable now": that lock
     /// still binds.
     pub fn below_reference_warning(&self) -> Option<crate::refusal::Warning> {
-        let w = self.absolute.below_reference_warning()?;
-        if self.relative.is_empty() {
-            return Some(w);
+        if self.reference == Reference::OtherChain {
+            return None;
         }
-        let Lock::Height(n) = self.absolute else {
-            return Some(w);
-        };
-        Some(crate::refusal::Warning::new(
-            format!("nLockTime {n} is BELOW this build's reference height {MT_REF_HEIGHT}."),
-            "Its nLockTime passed before mt was built, but this transaction also \
-             carries a RELATIVE LOCK (see the LOCKTIME row), which still binds.",
-        ))
+        let mut w = self.absolute.below_reference_warning()?;
+        if !self.relative.is_empty() {
+            w.body = "Its nLockTime passed before mt was built, but this transaction also \
+                      carries a RELATIVE LOCK (see the LOCKTIME row), which still binds."
+                .to_string();
+        }
+        if self.reference == Reference::NoNode {
+            w.headline = format!("If this is a mainnet transaction, {}", w.headline);
+        }
+        Some(w)
     }
 }
 
