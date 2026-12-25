@@ -1323,7 +1323,8 @@ fn bughunt_mt_10b_inspect_json_duplicate_text_is_exact() {
         w,
         vec![
             "no bitcoind reachable: nothing here is confirmed against the chain",
-            want
+            want,
+            "OUT       2 output(s)   (addresses shown as MAINNET — no node to ask)"
         ],
         "inspect --json warnings"
     );
@@ -1395,7 +1396,8 @@ fn bughunt_mt_10d_json_correction_entries_ordered_and_no_margin_left() {
         vec![
             "no bitcoind reachable: nothing here is confirmed against the chain".to_string(),
             want[0].clone(),
-            want[1].clone()
+            want[1].clone(),
+            "OUT       2 output(s)   (addresses shown as MAINNET — no node to ask)".to_string()
         ],
         "inspect --json warnings"
     );
@@ -1405,7 +1407,9 @@ fn bughunt_mt_10d_json_correction_entries_ordered_and_no_margin_left() {
     for (k, input) in [&bad, &dup].into_iter().enumerate() {
         let o = run_in("decode", &["--json"], &input.join("\n"));
         assert_eq!(o.status.code(), Some(REPAIRED), "decode: {}", s(&o.stderr));
-        let w = exact_warnings(&s(&o.stderr));
+        let mut w = exact_warnings(&s(&o.stderr));
+        // With no node the OUT row closes the array.
+        assert!(w.pop().unwrap().starts_with("OUT "), "{w:?}");
         let hits: Vec<String> = w.iter().filter(|x| is_needed(x)).cloned().collect();
         assert_eq!(hits, want, "decode --json correction entries: {w:?}");
         let first = w.iter().position(is_needed).unwrap();

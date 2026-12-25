@@ -387,6 +387,107 @@ fn bh1119_mt_i14_chainless_reply_is_named_as_such() {
     );
 }
 
+// ---- mt-json-no-network: --json names the chain ------------------------------
+
+/// Every `--json` document: `inspect` over the transaction, then `inspect` and
+/// `decode` over its strings, each given `args`.
+fn json_documents(s: Option<&Stub>) -> Vec<serde_json::Value> {
+    let node_args = |c: &mut Command| {
+        if let Some(s) = s {
+            c.arg("--bitcoin-cli").arg(&s.path);
+        }
+    };
+    let raw = file_with(base()["raw_hex"].as_str().unwrap());
+    let mut enc = mt();
+    enc.args(["encode", "--quiet"]);
+    node_args(&mut enc);
+    let enc = enc.arg("--in").arg(raw.path()).output().unwrap();
+    let strings = file_with(&String::from_utf8(enc.stdout).unwrap());
+
+    [
+        ("inspect", raw.path()),
+        ("inspect", strings.path()),
+        ("decode", strings.path()),
+    ]
+    .iter()
+    .map(|(verb, path)| {
+        let mut c = mt();
+        c.args([*verb, "--json"]);
+        node_args(&mut c);
+        let out = c.arg("--in").arg(path).output().unwrap();
+        // `decode` writes its document to stderr, the hex to stdout.
+        let doc = if *verb == "decode" {
+            out.stderr
+        } else {
+            out.stdout
+        };
+        serde_json::from_slice(&doc)
+            .unwrap_or_else(|e| panic!("{verb}: {e}: {}", String::from_utf8_lossy(&doc)))
+    })
+    .collect()
+}
+
+fn out_row_warnings(doc: &serde_json::Value) -> Vec<String> {
+    doc["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap().to_string())
+        .filter(|w| w.starts_with("OUT "))
+        .collect()
+}
+
+/// mt-json-no-network: the chain the node named, in the text report's words,
+/// and no warning entry for it.
+#[test]
+fn mt_json_no_network_names_the_chain_the_node_named() {
+    for (chain, word) in [
+        ("main", "MAINNET"),
+        ("test", "testnet"),
+        ("testnet4", "testnet4"),
+        ("signet", "signet"),
+        ("regtest", "regtest"),
+    ] {
+        let s = stub(&format!(
+            "  getblockchaininfo) echo '{{\"chain\":\"{chain}\",\"mediantime\":1700000000}}' ;;\n  gettxout) exit 0 ;;"
+        ));
+        for doc in json_documents(Some(&s)) {
+            assert_eq!(doc["network"], serde_json::json!(word), "{chain}");
+            assert_eq!(out_row_warnings(&doc), Vec::<String>::new(), "{chain}");
+        }
+    }
+}
+
+/// mt-json-no-network: with no chain named, `network` is null and one warning
+/// entry is the OUT row, the last one.
+#[test]
+fn mt_json_no_network_null_warns_with_the_out_row() {
+    let unknown = stub(
+        "  getblockchaininfo) echo '{\"chain\":\"futurenet\",\"mediantime\":1700000000}' ;;\n  gettxout) exit 0 ;;",
+    );
+    for (s, row) in [
+        (
+            None,
+            "OUT       1 output(s)   (addresses shown as MAINNET — no node to ask)",
+        ),
+        (
+            Some(&unknown),
+            "OUT       1 output(s)   (addresses shown as MAINNET — the node named a chain mt does not know)",
+        ),
+    ] {
+        for doc in json_documents(s) {
+            assert!(doc.as_object().unwrap().contains_key("network"), "{doc}");
+            assert!(doc["network"].is_null(), "{doc}");
+            assert_eq!(out_row_warnings(&doc), [row], "{doc}");
+            assert_eq!(
+                doc["warnings"].as_array().unwrap().last().unwrap(),
+                row,
+                "{doc}"
+            );
+        }
+    }
+}
+
 // ---- I15: the value parsed as a JSON number, exactly ------------------------
 
 fn input_sats(o: &str) -> Vec<serde_json::Value> {
