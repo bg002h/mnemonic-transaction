@@ -4237,6 +4237,21 @@ fn end_guard(subject: Subject, total: usize, used: usize, verb: &str) -> Result<
 fn decode_tx(bytes: &[u8], verb: &str, subject: Subject) -> Result<bitcoin::Transaction, Refusal> {
     let (tx, used) = bitcoin::consensus::encode::deserialize_partial::<bitcoin::Transaction>(bytes)
         .map_err(|e| {
+            // Raw hex given to `encode` or `inspect`: no string was read, so the
+            // fault is the input's, as in `txid_partial`.
+            if matches!(subject, Subject::Input) {
+                return Refusal::new(
+                    Exit::INVALID,
+                    verb,
+                    "§1.1",
+                    "the supplied transaction does not parse",
+                    format!(
+                        "The input is valid hex but is not a whole transaction: {e}. \
+                         It may be cut short."
+                    ),
+                )
+                .with_remedy("Give the signed transaction, as raw hex or as a finalized PSBT.");
+            }
             Refusal::new(
                 Exit::INVALID,
                 verb,

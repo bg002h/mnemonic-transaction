@@ -357,6 +357,32 @@ fn verify_transaction_matches_and_rejects() {
     );
 }
 
+/// mt-raw-hex-parse-blames-strings: raw hex cut short, given to `encode` or `inspect`, is
+/// refused as that input's fault. No strings exist, so none are spoken of.
+#[test]
+fn mt_raw_hex_parse_blames_strings_encode_and_inspect_name_the_input() {
+    let raw = raw_of("even");
+    let cut = tmp_with(&raw[..raw.len() - 2]);
+    for verb in ["encode", "inspect"] {
+        let out = mt()
+            .args([verb, "--in"])
+            .arg(cut.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID), "{verb}");
+        assert!(out.stdout.is_empty(), "{verb}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!flat.contains("reassembled"), "{verb}: {err}");
+        assert!(!flat.contains("chunk"), "{verb}: {err}");
+        assert!(
+            flat.contains("the supplied transaction does not parse")
+                && flat.contains("It may be cut short."),
+            "{verb}: {err}"
+        );
+    }
+}
+
 /// A `--transaction` input that is not a whole transaction (cut short, or a transaction ID) is
 /// a fault of that input. The strings are good, so the refusal must not blame the plates.
 #[test]
