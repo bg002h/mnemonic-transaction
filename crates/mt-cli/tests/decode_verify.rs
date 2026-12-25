@@ -364,11 +364,7 @@ fn mt_raw_hex_parse_blames_strings_encode_and_inspect_name_the_input() {
     let raw = raw_of("even");
     let cut = tmp_with(&raw[..raw.len() - 2]);
     for verb in ["encode", "inspect"] {
-        let out = mt()
-            .args([verb, "--in"])
-            .arg(cut.path())
-            .output()
-            .unwrap();
+        let out = mt().args([verb, "--in"]).arg(cut.path()).output().unwrap();
         assert_eq!(out.status.code(), Some(INVALID), "{verb}");
         assert!(out.stdout.is_empty(), "{verb}");
         let err = String::from_utf8(out.stderr).unwrap();
@@ -428,7 +424,11 @@ fn mt_psbt_v2_remedy_says_to_export_version_0() {
         let mut f = tempfile::NamedTempFile::new().unwrap();
         f.write_all(bytes).unwrap();
         f.flush().unwrap();
-        let out = mt().args(["encode", "--in"]).arg(f.path()).output().unwrap();
+        let out = mt()
+            .args(["encode", "--in"])
+            .arg(f.path())
+            .output()
+            .unwrap();
         assert_eq!(out.status.code(), Some(INVALID));
         let err = String::from_utf8(out.stderr).unwrap();
         let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");

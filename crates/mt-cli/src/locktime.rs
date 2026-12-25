@@ -307,13 +307,15 @@ impl Lock {
             Lock::None | Lock::NotEnforced(_) => "NO TIMELOCK".to_string(),
             // A season projected from mainnet's pair says nothing of another
             // chain's heights.
-            Lock::Height(n) => match season_year(n).filter(|_| reference != Reference::OtherChain) {
-                // A lock already behind this build's reference gets the height
-                // and NO estimate: there is no future date to name, and a past
-                // year on steel is worse than silence.
-                None => format!("LOCKED TO BLOCK {n}"),
-                Some((season, year)) => format!("LOCKED TO BLOCK {n} ~{season} {year}"),
-            },
+            Lock::Height(n) => {
+                match season_year(n).filter(|_| reference != Reference::OtherChain) {
+                    // A lock already behind this build's reference gets the height
+                    // and NO estimate: there is no future date to name, and a past
+                    // year on steel is worse than silence.
+                    None => format!("LOCKED TO BLOCK {n}"),
+                    Some((season, year)) => format!("LOCKED TO BLOCK {n} ~{season} {year}"),
+                }
+            }
             Lock::Time(t) => format!("LOCKED UNTIL {}", iso_minutes(u64::from(t))),
         }
     }
