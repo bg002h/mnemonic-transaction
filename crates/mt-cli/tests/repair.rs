@@ -543,6 +543,19 @@ fn repair_r4_the_final_chunk_alone_is_a_partial_set() {
     );
 }
 
+/// Two damaged duplicates take the plural notice, with the singular's verb.
+#[test]
+fn repair_r1_two_damaged_duplicates_say_left_out() {
+    let clean = strings("even");
+    let mut s = clean.clone();
+    s.push(damage_at(&clean[2], &[45]));
+    s.push(damage_at(&clean[4], &[45]));
+    let (code, _out, err) = repair(&[], &lines(&s));
+    assert_eq!(code, Some(REPAIRED), "{err}");
+    assert!(err.contains("mt left out damaged copies of"), "{err}");
+    assert!(!err.contains("mt discarded"), "{err}");
+}
+
 /// I4.1: §1.1's duplicate rule in a partial set.
 #[test]
 fn repair_r4_duplicates_in_a_partial_set() {
