@@ -2762,17 +2762,18 @@ exactly as permanent, as a machine-engraved one.
    **`mt` never refuses the bytes — it refuses to pretend it checked something
    it did not.** This supersedes the earlier PSBT-only input ruling.
 
-2f. **A PSBT, transaction or `mt1` string passed as a COMMAND-LINE ARGUMENT**
+2f. **A PSBT, transaction, `mt1` string or elided chunk passed as a COMMAND-LINE ARGUMENT**
    → **use it as given, with a WARNING** that names the private channel and the
    history-purge recipe. Operator ruling 2026-08-23 refused it (exit 8);
    changed by Brian's ruling 2026-11-29 (Batch 5/5b;
    mnemonic-transaction `design/FIX_mt_argv_1130.md`), which moves it to
-   accept and warn.
+   accept and warn. The shell may already have recorded the argument in history
+   before the guard runs. Refusing it cannot undo that disclosure.
 
    **A finalized transaction is a BEARER artifact** — anyone holding it can
    broadcast it, exactly like the plate it becomes. As an argument it lands in
    the shell's history file in plaintext and in `ps` output for every user on
-   the machine. `mt` prefers a **file or stdin**; an argument works, once,
+   the machine. `mt` prefers a **file or stdin**; an argument works
    with this warning on stderr, before anything else the call prints:
 
        warning: argument 2 (444 characters) looks like a bearer string (a
@@ -2854,7 +2855,7 @@ exactly as permanent, as a machine-engraved one.
    on its own, after this normalisation: every whitespace character, every
    Unicode format character (zero-width space and joiners, the byte-order
    mark, the soft hyphen, the direction marks) and every dash (`-`, U+2010 to
-   U+2015, U+2212) removed, then a leading or trailing run of quotes,
+   U+2015, U+2212, U+FE63 and U+FF0D) removed, then a leading or trailing run of quotes,
    backticks, brackets, `.`, `,`, `;` and `:` trimmed. This is wider than what
    `read_strings` strips (§1.1e strips whitespace only, not `-`) on purpose:
    the guard has to catch what an operator copies off a plate, a note or a
@@ -2862,7 +2863,7 @@ exactly as permanent, as a machine-engraved one.
    folded for the `mt1` arms. So:
 
    - a **PSBT** is an argument beginning `cHNidP`, and a **raw transaction**
-     is 100 or more hex digits of either parity (one character lost in the
+     is 100 or more hex digits of either parity after stripping an optional leading `0x` (one character lost in the
      copy leaves it the transaction);
    - a **grouped** string, as `encode --group-size` prints it, quoted as one
      argument (`mt repair "mt1p 9h8j qq9q …"`), with spaces, tabs or dashes,
@@ -2912,6 +2913,7 @@ exactly as permanent, as a machine-engraved one.
    by `mt`'s own usage text, exit 64:
 
        error: argument 2 (85 characters) is not a value mt accepts for '[-]'
+         [possible values: -]
 
          mt does not print the argument back. If it held a transaction or an
          mt1 string, it is now in your shell history: purge it as below, and
@@ -3232,8 +3234,9 @@ exactly as permanent, as a machine-engraved one.
    plus, after the `nLockTime` line, one line per input carrying a BIP-68
    relative lock (the amendment at the end of this section):
 
-       RELATIVE LOCK 32768 BLOCKS ON INPUT 0   counted from the block that confirms the coin it spends
-       RELATIVE LOCK 51200 SECONDS ON INPUT 1   counted from the block that confirms the coin it spends
+       RELATIVE LOCK 32768 BLOCKS ON INPUT 0  after its coin confirms
+       RELATIVE LOCK 51200 SECONDS ON INPUT 1  after its coin confirms
+       SECONDS are measured by the median time of past blocks
 
    When `nLockTime` locks nothing (`nLockTime = 0`), the `RELATIVE LOCK` lines
    replace the `NO TIMELOCK` line rather than follow it.
@@ -3495,9 +3498,11 @@ exactly as permanent, as a machine-engraved one.
      2` with the version unsigned (`static_cast<uint32_t>` in releases where
      the field was signed), and an input with `SEQUENCE_LOCKTIME_DISABLE_FLAG`
      set is skipped.
-   - **BIP-112:** `OP_CHECKSEQUENCEVERIFY` only makes a script FAIL unless the
-     spending input's `nSequence` already encodes at least the lock. The lock
-     is enforced on the field; the opcode only forces the spender to set it.
+   - **BIP-112:** `OP_CHECKSEQUENCEVERIFY` rejects a negative operand. With a
+     nonnegative operand whose disable bit is set it does nothing. Otherwise
+     the transaction version must be at least 2, the input sequence must have
+     its disable bit clear and the same time or block unit as the operand,
+     and its low 16 bits must be at least the operand's low 16 bits.
 
    So a relative lock is a **field read, the same class as the `nSequence`
    finality rule above** that this section already calls in scope, and `mt`
@@ -3521,7 +3526,7 @@ exactly as permanent, as a machine-engraved one.
 
    | surface | spelling |
    | --- | --- |
-   | the `stderr` REPORT | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>   counted from the block that confirms the coin it spends`, or `… <s> SECONDS …` |
+   | the `stderr` REPORT | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>  after its coin confirms`, or `… <s> SECONDS …` |
    | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>`, or `RELATIVE LOCK <s> SECONDS ON INPUT <i>` |
 
    `<n>` is the 16-bit value; `<s>` is the value × 512, so the plate states
@@ -3529,11 +3534,12 @@ exactly as permanent, as a machine-engraved one.
    every input index `mt` prints does. The `nLockTime` line keeps its five
    spellings and comes first; **`NO TIMELOCK` is never printed or engraved
    beside a relative lock**, so with `nLockTime = 0` the `RELATIVE LOCK` lines
-   are the whole lock report and legend. A relative row carries **no `current
-   height` clause and no season estimate**: the lock counts from the block that
-   confirmed the coin each input spends, which the transaction does not
-   contain, so the chain height alone says nothing about it (§8.4 compares like
-   with like). The negative-subtraction warning above does not say "Treat it as
+   are the only lock rows. For a seconds lock the report also prints
+   `SECONDS are measured by the median time of past blocks`. A relative row carries **no `current
+   height` clause and no season estimate**: a block lock counts from the height that confirmed
+   the input coin. A seconds lock counts from the median time past of the block
+   **before** that confirmation block (BIP-68). The transaction alone supplies
+   neither starting point, so current height alone cannot settle either lock. The negative-subtraction warning above does not say "Treat it as
    spendable now" when a relative lock is present; it says the relative lock
    still binds. With no node, the "has the locktime passed?" line reads
    `UNKNOWN`, not `N/A`, when a relative lock is present.
