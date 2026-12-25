@@ -20,9 +20,10 @@ const REMEDY_UNFINALIZED: &str = "Run `bitcoin-cli finalizepsbt <psbt>`. If its 
 `\"complete\": true`, pass the value of its `hex` field (the signed transaction), not the \
 whole answer. If it shows `\"complete\": false`, the PSBT still lacks signatures: sign it \
 first (`walletprocesspsbt`), then run `finalizepsbt` again.";
-const REMEDY_TXID: &str = "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>`, then \
-pass that. If you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` instead and \
-pass the value of its `hex` field (present once it shows `\"complete\": true`).";
+const REMEDY_TXID: &str = "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a \
+confirmed one needs a node with -txindex, or the block hash after `false`), then pass that. If \
+you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` instead and pass the value \
+of its `hex` field (present once it shows `\"complete\": true`).";
 
 /// `mt`, offline by default: no `bitcoin-cli` on the child's `PATH`, so a
 /// machine with one never sends it fixture txids. A test that wants a node
@@ -147,8 +148,9 @@ fn i22_txid_remedy_reading_verbs_point_to_inspect() {
             remedy_of(&err, &format!("mt {verb}: REFUSED — §10.10, ")),
             format!(
                 "`mt {verb}` reads the mt1 strings from the plates, not a transaction. To look at \
-the transaction this txid names, fetch it with `bitcoin-cli getrawtransaction <txid>` and pass \
-that to `mt inspect`."
+the transaction this txid names, fetch it with `bitcoin-cli getrawtransaction <txid>` (a \
+confirmed one needs a node with -txindex, or the block hash after `false`) and pass that to \
+`mt inspect`."
             )
         );
     }

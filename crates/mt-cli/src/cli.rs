@@ -3863,10 +3863,12 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         format!(
             "`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
              To look at the transaction this txid names, fetch it with \
-             `bitcoin-cli getrawtransaction <txid>` and pass that to `mt inspect`."
+             `bitcoin-cli getrawtransaction <txid>` (a confirmed one needs a node with \
+             -txindex, or the block hash after `false`) and pass that to `mt inspect`."
         )
     } else {
-        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>`, then pass \
+        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a confirmed \
+         one needs a node with -txindex, or the block hash after `false`), then pass \
          that. If you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` \
          instead and pass the value of its `hex` field (present once it shows \
          `\"complete\": true`)."
