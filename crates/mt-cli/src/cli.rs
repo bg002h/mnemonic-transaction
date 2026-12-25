@@ -1928,16 +1928,37 @@ pub fn render(
 /// segwit transaction. The txid hashes the same transaction with marker, flag
 /// and witnesses stripped, which `bitcoin`'s `compute_txid` does.
 fn txid_display(bytes: &[u8], verb: &str, subject: Subject) -> Result<String, Refusal> {
-    let (txid, used) = txid_partial(bytes, verb)?;
+    let (txid, used) = txid_partial(bytes, verb, subject)?;
     end_guard(subject, bytes.len(), used, verb)?;
     Ok(txid)
 }
 
 /// The txid of the transaction at the FRONT of `bytes`, and the bytes it used.
 /// No end check: the caller decides when bytes left over are refused.
-fn txid_partial(bytes: &[u8], verb: &str) -> Result<(String, usize), Refusal> {
+fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, usize), Refusal> {
     let (tx, used) = bitcoin::consensus::encode::deserialize_partial::<bitcoin::Transaction>(bytes)
         .map_err(|e| {
+            // The file given to `verify --transaction`. The strings have already
+            // passed every check here, so the fault is the file's, not a plate's.
+            if matches!(subject, Subject::Input) {
+                return Refusal::new(
+                    Exit::INVALID,
+                    verb,
+                    "§1.1",
+                    "the supplied transaction does not parse",
+                    format!(
+                        "The --transaction input is valid hex but is not a whole \
+                         transaction: {e}. It may be cut short, or be a transaction \
+                         ID (64 hex characters) instead of the transaction. This says \
+                         nothing against the strings."
+                    ),
+                )
+                .with_remedy(
+                    "Give the signed transaction that was engraved, as raw hex or as a \
+                     finalized PSBT. Without --transaction, mt verify checks the strings \
+                     on their own.",
+                );
+            }
             Refusal::new(
                 Exit::INVALID,
                 verb,
@@ -3695,7 +3716,7 @@ pub fn content_id_guard(
     verb: &str,
 ) -> Result<(), Refusal> {
     let expected = chunks[0].header.chunk_set_id;
-    let (txid, used) = txid_partial(bytes, verb)?;
+    let (txid, used) = txid_partial(bytes, verb, Subject::Set)?;
     let derived = pipeline::content_id_from_txid_display(&txid).map_err(|e| {
         Refusal::new(
             Exit::INTERNAL,

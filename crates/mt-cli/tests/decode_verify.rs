@@ -357,6 +357,34 @@ fn verify_transaction_matches_and_rejects() {
     );
 }
 
+/// A `--transaction` input that is not a whole transaction (cut short, or a transaction ID) is
+/// a fault of that input. The strings are good, so the refusal must not blame the plates.
+#[test]
+fn verify_transaction_that_does_not_parse_does_not_blame_the_plates() {
+    let f = tmp_with(&strings_of("even").join("\n"));
+    let raw = raw_of("even");
+    let cut = raw[..raw.len() - 2].to_string();
+    let txid = "aa8dd59598806330cea898bfad8da376ee13efefe988e5318d1c68b07ba231c6".to_string();
+    for given in [cut, txid] {
+        let t = tmp_with(&given);
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .arg("--transaction")
+            .arg(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!flat.contains("two different engravings"), "got: {err}");
+        assert!(
+            flat.contains("This says nothing against the strings."),
+            "got: {err}"
+        );
+    }
+}
+
 /// The txid does not cover the witness. A set whose transaction has the txid of the file given
 /// but other signatures is refused: string 5 replaced by another valid string (exit 1), and 5
 /// wrong characters in it, which correct to that same string (exit 17). The true set still
