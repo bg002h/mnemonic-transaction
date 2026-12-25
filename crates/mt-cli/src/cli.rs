@@ -2882,8 +2882,10 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut stderr = std::io::stderr();
     let set_id = set.chunks[0].header.chunk_set_id;
     let bytes = &set.bytes;
-    // Said last, and it changes no exit code.
-    let finding = satisfaction_finding(bytes);
+    // Said last, and they change no exit code.
+    let findings = signature_findings(bytes);
+    // The inputs the comparison below warns of as unsigned.
+    let mut said_unsigned: Vec<usize> = Vec::new();
 
     // §1.1: verify NEVER asks a node. A predicate whose answer changes between
     // runs is not a predicate, and keeping it offline is what lets it run on an
@@ -3002,6 +3004,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                             "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel."
                         )
                     );
+                    said_unsigned = bare;
                 }
                 return Ok(true);
             }
@@ -3034,11 +3037,18 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 &mut stderr,
             );
             margin_report(&set.chunks, &read, &mut stderr);
-            // A §8.1 or §8.6 refusal has already said that the transaction is
-            // not signed.
-            if let (Some(w), false) = (&finding, matches!(e.section.as_str(), "§8.1" | "§8.6")) {
-                let _ = writeln!(stderr, "{w}");
-            }
+            // A §8.1 or §8.6 refusal has already said that its input is not
+            // signed. It says nothing of a hash type, or of another input.
+            let not_signed = matches!(e.section.as_str(), "§8.1" | "§8.6");
+            say_findings(
+                &findings,
+                |n| {
+                    not_signed
+                        && (e.verdict.starts_with(&format!("input {n} "))
+                            || e.verdict.starts_with(&format!("input {n}'s ")))
+                },
+                &mut stderr,
+            );
             return Err(e);
         }
         Ok(matched) => {
@@ -3059,19 +3069,32 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
             }
-            if let Some(w) = &finding {
-                let _ = writeln!(stderr, "{w}");
-            }
+            say_findings(&findings, |n| said_unsigned.contains(&n), &mut stderr);
         }
     }
     Ok(())
 }
 
-/// [`validate::satisfaction_warning`] of the transaction the strings hold, for
+/// [`validate::signature_findings`] of the transaction the strings hold, for
 /// `verify` and `repair`.
-pub(crate) fn satisfaction_finding(bytes: &[u8]) -> Option<refusal::Warning> {
-    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(bytes).ok()?;
-    validate::satisfaction_warning(&tx)
+pub(crate) fn signature_findings(bytes: &[u8]) -> Vec<validate::SignatureFinding> {
+    bitcoin::consensus::deserialize(bytes)
+        .map(|tx| validate::signature_findings(&tx))
+        .unwrap_or_default()
+}
+
+/// Each finding as a warning in `encode`'s own words, without its refusal line.
+/// `said` names an input already reported as not signed; its hash type findings
+/// are printed all the same.
+pub(crate) fn say_findings(
+    findings: &[validate::SignatureFinding],
+    said: impl Fn(usize) -> bool,
+    out: &mut impl Write,
+) {
+    for f in findings.iter().filter(|f| f.sighash || !said(f.input)) {
+        let w = refusal::Warning::new(f.refusal.verdict.clone(), f.refusal.mechanism.clone());
+        let _ = writeln!(out, "{w}");
+    }
 }
 
 /// "input 0", or "inputs 0, 2".

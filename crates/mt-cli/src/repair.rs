@@ -348,10 +348,10 @@ fn repair(
         pipeline::decode_partial(&read.strings).map_err(|e| explain_failure(&read, VERB, &e))?;
     partial_unreadable_guard(&set, &read, VERB)?;
     padding_guard(&set.chunks, VERB)?;
-    let mut finding = None;
+    let mut findings = Vec::new();
     if let Some(bytes) = set.bytes() {
         content_id_guard(&bytes, &set.chunks, VERB)?;
-        finding = crate::cli::satisfaction_finding(&bytes);
+        findings = crate::cli::signature_findings(&bytes);
     }
 
     // Every check passed: only now is the bit noted.
@@ -372,10 +372,8 @@ fn repair(
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
     }
-    // It ends with its own newline; one more sets it off from what follows.
-    if let Some(w) = &finding {
-        let _ = writeln!(notices, "{w}");
-    }
+    // Each ends with its own newline; one more sets it off from what follows.
+    crate::cli::say_findings(&findings, |_| false, &mut notices);
     let _ = call.io.stderr.write_all(&notices);
 
     // The canonical strings (each one `is_canonical`, by `padding_guard`), in

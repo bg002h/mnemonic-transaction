@@ -161,13 +161,8 @@ fn mt_half_signed_bare_multisig_psbt_keeps_the_count() {
         script_pubkey: bitcoin::ScriptBuf::from(hex_to_bytes(v["script_pubkey"].as_str().unwrap())),
     });
     psbt.inputs[0].final_script_sig = Some(script_sig);
-    let hex: String = psbt
-        .serialize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), hex_to_bytes(&hex)).unwrap();
+    std::fs::write(file.path(), psbt.serialize()).unwrap();
     let out = mt()
         .args(["encode", "--qr", "--offline", "--in"])
         .arg(file.path())

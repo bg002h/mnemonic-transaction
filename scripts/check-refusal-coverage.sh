@@ -61,6 +61,10 @@ EXEMPT = {
         "verify's second call of multisig_complete_guard; mt_half_signed_multisig_accepted is the entry for the check",
     "mt_half_signed_bare_multisig_verify_fast_path":
         "verify's second call of bare_signatures_complete_guard; mt_half_signed_bare_multisig_is_refused is the entry for the check",
+    "mt_verify_half_signed_refusal_keeps_the_other_findings":
+        "the warnings beside verify's §8.1 refusal; mt_half_signed_multisig_accepted is the entry for the check",
+    "mt_verify_bare_refusal_keeps_the_sighash_finding":
+        "the warnings beside verify's §8.6 refusal; mt_half_signed_bare_multisig_is_refused is the entry for the check",
     "mt_legend_label_newline":
         "a usage refusal (64) of a flag value, judged before any input; not a §8 refusal of a transaction",
     "a1mt1_ms1_written_forms_are_refused":

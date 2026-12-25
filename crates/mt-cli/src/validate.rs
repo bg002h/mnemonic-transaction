@@ -2190,11 +2190,20 @@ pub fn multisig_complete_guard(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
-    for (n, input) in tx.input.iter().enumerate() {
-        let Some((filled, required)) = multisig_shortfall(input, spent_at(spent, n)) else {
-            continue;
-        };
-        return Err(Refusal::new(
+    match half_signed_inputs(tx, spent).next() {
+        Some((_, r)) => Err(r),
+        None => Ok(()),
+    }
+}
+
+/// Every input [`multisig_complete_guard`] refuses, with its refusal.
+fn half_signed_inputs<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = (usize, Refusal)> + 'a {
+    tx.input.iter().enumerate().filter_map(|(n, input)| {
+        let (filled, required) = multisig_shortfall(input, spent_at(spent, n))?;
+        let r = Refusal::new(
             Exit::INVALID,
             "encode",
             "§8.1",
@@ -2202,9 +2211,9 @@ pub fn multisig_complete_guard(
             "Its multisig script needs every one of them, so no node will accept this \
              transaction.",
         )
-        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT."));
-    }
-    Ok(())
+        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.");
+        Some((n, r))
+    })
 }
 
 /// Count signature slots only for the exact CHECKMULTISIG template.
@@ -2448,14 +2457,42 @@ pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
             .all(|e| e.is_empty() || sig_shape(e, SigCtx::Ecdsa).is_some())
 }
 
-/// What `encode`'s satisfaction guard finds in `tx`, as a warning, for `verify`
-/// and `repair`, which do not refuse it: the refusal's own words, without its
-/// refusal line. The strings say nothing of the spent scripts.
-pub fn satisfaction_warning(tx: &Transaction) -> Option<Warning> {
-    satisfaction_guard(tx, &[])
-        .and_then(|()| bare_signatures_complete_guard(tx))
-        .err()
-        .map(|r| Warning::new(r.verdict, r.mechanism))
+/// One thing `encode`'s signature guards refuse in a transaction.
+pub struct SignatureFinding {
+    /// The input it is about.
+    pub input: usize,
+    /// A hash type other than ALL, and not a missing signature.
+    pub sighash: bool,
+    /// What `encode` says of it.
+    pub refusal: Refusal,
+}
+
+/// Everything `encode`'s signature guards find in `tx`, each different finding
+/// once, in the order `encode` runs the guards: for `verify` and `repair`, which
+/// warn of it and do not refuse it. The strings say nothing of the spent scripts.
+pub fn signature_findings(tx: &Transaction) -> Vec<SignatureFinding> {
+    let finding = |sighash: bool| {
+        move |(input, refusal): (usize, Refusal)| SignatureFinding {
+            input,
+            sighash,
+            refusal,
+        }
+    };
+    let unsigned = inputs_without_signature(tx, &[])
+        .into_iter()
+        .chain(bare_inputs_signed_in_part(tx))
+        .map(|n| (n, no_signature_refusal(n)));
+    let mut all: Vec<SignatureFinding> = Vec::new();
+    for f in unsigned
+        .map(finding(false))
+        .chain(sighash_not_all_inputs(tx, &[]).map(finding(true)))
+        .chain(half_signed_inputs(tx, &[]).map(finding(false)))
+    {
+        if all.iter().all(|a| a.refusal.verdict != f.refusal.verdict) {
+            all.push(f);
+        }
+    }
+    all
 }
 
 /// §8.6 (b) for a bare multisig with only a part of its signatures: it holds a
@@ -2464,16 +2501,25 @@ pub fn satisfaction_warning(tx: &Transaction) -> Option<Warning> {
 /// [`multisig_complete_guard`], which names the counts where the spent script is
 /// known.
 pub fn bare_signatures_complete_guard(tx: &Transaction) -> Result<(), Refusal> {
+    match bare_inputs_signed_in_part(tx).next() {
+        Some(n) => Err(no_signature_refusal(n)),
+        None => Ok(()),
+    }
+}
+
+/// Every input [`bare_signatures_complete_guard`] refuses.
+fn bare_inputs_signed_in_part(tx: &Transaction) -> impl Iterator<Item = usize> + '_ {
     let in_part = |i: &bitcoin::TxIn| {
         bare_script_sig_not_fully_signed(i)
             && script_sig_pushes(i.script_sig.as_bytes())
                 .iter()
                 .any(|e| !e.is_empty())
     };
-    match tx.input.iter().position(in_part) {
-        Some(n) => Err(no_signature_refusal(n)),
-        None => Ok(()),
-    }
+    tx.input
+        .iter()
+        .enumerate()
+        .filter(move |(_, i)| in_part(i))
+        .map(|(n, _)| n)
 }
 
 /// The indexes of the inputs whose scriptSig and witness hold nothing shaped like
@@ -2502,14 +2548,26 @@ pub fn sighash_all_guard(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
-    for (n, inp) in tx.input.iter().enumerate() {
-        for s in satisfaction_elements(inp, spent_at(spent, n))
-            .iter()
-            .filter_map(|(e, c)| sig_shape(e, *c))
-        {
-            let Some(byte) = s.sighash() else { continue }; // SIGHASH_DEFAULT
-            if byte != 0x01 {
-                return Err(Refusal::new(
+    match sighash_not_all_inputs(tx, spent).next() {
+        Some((_, r)) => Err(r),
+        None => Ok(()),
+    }
+}
+
+/// Every signature [`sighash_all_guard`] refuses: its input, and the refusal.
+fn sighash_not_all_inputs<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = (usize, Refusal)> + 'a {
+    tx.input.iter().enumerate().flat_map(move |(n, inp)| {
+        satisfaction_elements(inp, spent_at(spent, n))
+            .into_iter()
+            .filter_map(|(e, c)| sig_shape(&e, c))
+            // `None` is SIGHASH_DEFAULT.
+            .filter_map(|s| s.sighash())
+            .filter(|&byte| byte != 0x01)
+            .map(move |byte| {
+                let r = Refusal::new(
                     Exit::INVALID,
                     "encode",
                     "§8.6",
@@ -2526,11 +2584,10 @@ pub fn sighash_all_guard(
                             _ => "is unsupported. mt cannot establish which outputs are bound.",
                         }
                     ),
-                ));
-            }
-        }
-    }
-    Ok(())
+                );
+                (n, r)
+            })
+    })
 }
 
 /// Name a sighash byte, so the refusal says what it saw.

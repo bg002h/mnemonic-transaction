@@ -2,9 +2,10 @@
 //! satisfaction guard too, as a warning. Exit codes and stdout do not change.
 
 use assert_cmd::Command;
+use bitcoin::hex::DisplayHex;
 
 mod common;
-use common::exit::{NO, OK};
+use common::exit::{INVALID, NO, OK};
 use common::hex_to_bytes;
 
 fn mt() -> Command {
@@ -147,7 +148,7 @@ fn mt_repair_warns_of_what_the_satisfaction_guard_finds() {
 #[test]
 fn mt_verify_warns_when_the_comparison_fails() {
     let file = tempfile::NamedTempFile::new().unwrap();
-    let other: String = signed().iter().map(|b| format!("{b:02x}")).collect();
+    let other = signed().to_lower_hex_string();
     std::fs::write(file.path(), other).unwrap();
     let (out, err, rc) = run(
         &["verify", "--transaction", file.path().to_str().unwrap()],
@@ -156,6 +157,210 @@ fn mt_verify_warns_when_the_comparison_fails() {
     assert_eq!(rc, Some(NO), "{err}");
     assert!(out.is_empty(), "{out}");
     assert!(err.contains(SIGHASH_NONE), "{err}");
+}
+
+/// A transaction with one input for each `(scriptSig, witness)`.
+fn spends(inputs: &[(Vec<u8>, Vec<Vec<u8>>)]) -> Vec<u8> {
+    let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&signed()).unwrap();
+    let like = tx.input[0].clone();
+    tx.input = inputs
+        .iter()
+        .enumerate()
+        .map(|(n, (script_sig, witness))| {
+            let mut i = like.clone();
+            i.previous_output.vout = u32::try_from(n).unwrap();
+            i.script_sig = bitcoin::ScriptBuf::from(script_sig.clone());
+            i.witness = bitcoin::Witness::from_slice(witness);
+            i
+        })
+        .collect();
+    bitcoin::consensus::serialize(&tx)
+}
+
+/// `<2> <key> <key> <2> OP_CHECKMULTISIG`.
+fn two_of_two() -> Vec<u8> {
+    let mut s = vec![0x52];
+    for _ in 0..2 {
+        s.push(33);
+        s.extend([0x02u8; 33]);
+    }
+    s.extend([0x52, 0xae]);
+    s
+}
+
+/// Each item as a direct push; an empty one is `OP_0`.
+fn pushes(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut s = Vec::new();
+    for e in items {
+        s.push(u8::try_from(e.len()).unwrap());
+        s.extend(e);
+    }
+    s
+}
+
+/// One signature of a 2-of-2 behind P2SH.
+fn p2sh_half(flag: u8) -> (Vec<u8>, Vec<Vec<u8>>) {
+    (pushes(&[vec![], der(flag), two_of_two()]), vec![])
+}
+
+/// One signature of a 2-of-2 behind P2WSH.
+fn p2wsh_half(flag: u8) -> (Vec<u8>, Vec<Vec<u8>>) {
+    (vec![], vec![vec![], der(flag), two_of_two()])
+}
+
+fn unsigned_input() -> (Vec<u8>, Vec<Vec<u8>>) {
+    (vec![], vec![vec![0xab; 4], vec![0x51]])
+}
+
+fn half_signed(n: usize) -> String {
+    format!("WARNING: input {n} is half-signed: 1 of 2 required signatures present")
+}
+
+fn no_signature(n: usize) -> String {
+    format!("WARNING: input {n}'s satisfaction carries no signature")
+}
+
+fn sighash(n: usize) -> String {
+    format!("WARNING: input {n} is signed with sighash 0x02, not SIGHASH_ALL")
+}
+
+/// Every finding once: an unsigned input beside one signed twice with
+/// `SIGHASH_NONE`, beside one half-signed with it.
+fn many_findings() -> (Vec<u8>, [String; 4]) {
+    let tx = spends(&[
+        unsigned_input(),
+        (vec![], vec![vec![], der(0x02), der(0x02), two_of_two()]),
+        p2wsh_half(0x02),
+    ]);
+    (
+        tx,
+        [no_signature(0), sighash(1), sighash(2), half_signed(2)],
+    )
+}
+
+fn check_half_signed(verb: &str) {
+    for input in [p2sh_half(0x01), p2wsh_half(0x01)] {
+        let tx = spends(&[input]);
+        let (out, err, rc) = run(&[verb], &strings(&tx));
+        assert_eq!(rc, Some(OK), "{err}");
+        assert_eq!(out.is_empty(), verb == "verify", "{out}");
+        assert!(err.contains(&half_signed(0)), "{err}");
+        assert!(
+            flat(&err).contains(
+                "Its multisig script needs every one of them, so no node will accept this \
+                 transaction."
+            ),
+            "{err}"
+        );
+        assert!(!err.contains("REFUSED"), "{err}");
+    }
+}
+
+fn check_every_finding(verb: &str) {
+    let (tx, heads) = many_findings();
+    let (_, err, rc) = run(&[verb], &strings(&tx));
+    assert_eq!(rc, Some(OK), "{err}");
+    for head in &heads {
+        assert_eq!(err.matches(head.as_str()).count(), 1, "{head}:\n{err}");
+    }
+    // The bearer warning of `repair` is not one of them.
+    assert_eq!(err.matches("WARNING: input").count(), heads.len(), "{err}");
+}
+
+#[test]
+fn mt_verify_warns_of_a_half_signed_multisig() {
+    check_half_signed("verify");
+}
+
+#[test]
+fn mt_repair_warns_of_a_half_signed_multisig() {
+    check_half_signed("repair");
+}
+
+#[test]
+fn mt_verify_warns_of_every_finding() {
+    check_every_finding("verify");
+}
+
+#[test]
+fn mt_repair_warns_of_every_finding() {
+    check_every_finding("repair");
+}
+
+/// `verify --transaction` of the same bytes as the strings.
+fn verify_same(tx: &[u8], supplied: &[u8]) -> (String, Option<i32>) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), supplied).unwrap();
+    let (_, err, rc) = run(
+        &["verify", "--transaction", file.path().to_str().unwrap()],
+        &strings(tx),
+    );
+    (err, rc)
+}
+
+fn hex_of(tx: &[u8]) -> Vec<u8> {
+    tx.to_lower_hex_string().into_bytes()
+}
+
+/// Beside a refusal only the warning that says what the refusal says is left
+/// out: never a sighash finding, nor another input's.
+#[test]
+fn mt_verify_half_signed_refusal_keeps_the_other_findings() {
+    let tx = spends(&[p2sh_half(0x02), p2wsh_half(0x01), unsigned_input()]);
+    let (err, rc) = verify_same(&tx, &hex_of(&tx));
+    assert_eq!(rc, Some(INVALID), "{err}");
+    assert!(
+        err.contains("mt verify: REFUSED — §8.1, input 0 is half-signed"),
+        "{err}"
+    );
+    for head in [sighash(0), half_signed(1), no_signature(2)] {
+        assert_eq!(err.matches(head.as_str()).count(), 1, "{head}:\n{err}");
+    }
+    assert!(!err.contains(&half_signed(0)), "said twice:\n{err}");
+}
+
+/// The same beside the refusal of a half-signed bare multisig.
+#[test]
+fn mt_verify_bare_refusal_keeps_the_sighash_finding() {
+    let tx = spends(&[(pushes(&[vec![], der(0x02), vec![]]), vec![])]);
+    let (err, rc) = verify_same(&tx, &hex_of(&tx));
+    assert_eq!(rc, Some(INVALID), "{err}");
+    assert!(
+        err.contains("mt verify: REFUSED — §8.6, input 0's satisfaction carries no signature"),
+        "{err}"
+    );
+    assert_eq!(err.matches(&sighash(0)).count(), 1, "{err}");
+    assert!(!err.contains(&no_signature(0)), "said twice:\n{err}");
+
+    // A PSBT says what is spent, so the refusal counts the signatures (§8.1),
+    // and the warning that says the input is not signed is still left out.
+    let mut bare: bitcoin::Transaction = bitcoin::consensus::deserialize(&tx).unwrap();
+    let script_sig = std::mem::take(&mut bare.input[0].script_sig);
+    let mut psbt = bitcoin::Psbt::from_unsigned_tx(bare).unwrap();
+    psbt.inputs[0].witness_utxo = Some(bitcoin::TxOut {
+        value: bitcoin::Amount::from_sat(1_000_000),
+        script_pubkey: bitcoin::ScriptBuf::from(two_of_two()),
+    });
+    psbt.inputs[0].final_script_sig = Some(script_sig);
+    let (err, rc) = verify_same(&tx, &psbt.serialize());
+    assert_eq!(rc, Some(INVALID), "{err}");
+    assert!(
+        err.contains("mt verify: REFUSED — §8.1, input 0 is half-signed"),
+        "{err}"
+    );
+    assert_eq!(err.matches(&sighash(0)).count(), 1, "{err}");
+    assert!(!err.contains(&no_signature(0)), "said twice:\n{err}");
+}
+
+/// Equal bytes with an unsigned input: `verify` has its own warning of it, and
+/// says it once.
+#[test]
+fn mt_verify_says_an_unsigned_input_once() {
+    let tx = unsigned();
+    let (err, rc) = verify_same(&tx, &hex_of(&tx));
+    assert_eq!(rc, Some(OK), "{err}");
+    assert!(err.contains("WARNING: no signature for input 0."), "{err}");
+    assert!(!err.contains(&no_signature(0)), "said twice:\n{err}");
 }
 
 /// The control: a signed transaction gets no such warning.
