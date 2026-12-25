@@ -2986,10 +2986,12 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 let tx = decode_tx(&supplied, "verify", Subject::Input)?;
                 // Equal bytes are not a signed transaction: a half-signed
                 // multisig is refused here as `encode` refuses it.
-                validate::multisig_complete_guard(&tx, &supplied_spent).map_err(|mut r| {
-                    r.verb = "verify".into();
-                    r
-                })?;
+                validate::multisig_complete_guard(&tx, &supplied_spent)
+                    .and_then(|()| validate::bare_signatures_complete_guard(&tx))
+                    .map_err(|mut r| {
+                        r.verb = "verify".into();
+                        r
+                    })?;
                 let bare = validate::inputs_without_signature(&tx, &supplied_spent);
                 if !bare.is_empty() {
                     let _ = writeln!(
@@ -3032,9 +3034,9 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 &mut stderr,
             );
             margin_report(&set.chunks, &read, &mut stderr);
-            // A §8.1 refusal has already said that the transaction is not
-            // signed, and with the counts.
-            if let (Some(w), true) = (&finding, e.section != "§8.1") {
+            // A §8.1 or §8.6 refusal has already said that the transaction is
+            // not signed.
+            if let (Some(w), false) = (&finding, matches!(e.section.as_str(), "§8.1" | "§8.6")) {
                 let _ = writeln!(stderr, "{w}");
             }
             return Err(e);

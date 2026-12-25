@@ -2459,11 +2459,18 @@ pub fn satisfaction_warning(tx: &Transaction) -> Option<Warning> {
 }
 
 /// §8.6 (b) for a bare multisig with only a part of its signatures: it holds a
-/// signature, so [`has_signature_guard`] passes it. Run after
+/// signature, so [`has_signature_guard`] passes it. An input with none at all is
+/// not this guard's: each verb says that in its own way. Run after
 /// [`multisig_complete_guard`], which names the counts where the spent script is
 /// known.
 pub fn bare_signatures_complete_guard(tx: &Transaction) -> Result<(), Refusal> {
-    match tx.input.iter().position(bare_script_sig_not_fully_signed) {
+    let in_part = |i: &bitcoin::TxIn| {
+        bare_script_sig_not_fully_signed(i)
+            && script_sig_pushes(i.script_sig.as_bytes())
+                .iter()
+                .any(|e| !e.is_empty())
+    };
+    match tx.input.iter().position(in_part) {
         Some(n) => Err(no_signature_refusal(n)),
         None => Ok(()),
     }

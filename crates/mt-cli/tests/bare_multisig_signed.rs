@@ -87,6 +87,66 @@ fn mt_bare_multisig_signed_vectors_agree_with_bitcoin_core() {
     assert!(counts.0 >= 50 && counts.1 >= 50, "{counts:?}");
 }
 
+/// `mt verify --transaction` of a row's raw hex, against strings that hold the
+/// same bytes.
+fn verify_against_itself(hex: &str) -> (String, Option<i32>) {
+    let bytes = hex_to_bytes(hex);
+    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&bytes).unwrap();
+    let strings =
+        mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string()).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), hex).unwrap();
+    let out = mt()
+        .args(["verify", "--transaction"])
+        .arg(file.path())
+        .write_stdin(strings.join("\n"))
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code(),
+    )
+}
+
+/// The byte-identical fast path of `verify` does not say OK to a half-signed
+/// bare multisig, as it does not to a half-signed P2SH one.
+#[test]
+fn mt_half_signed_bare_multisig_verify_fast_path() {
+    let v = named("bare_2_of_2_first_signature_only");
+    let (err, rc) = verify_against_itself(v["hex"].as_str().unwrap());
+    assert_eq!(rc, Some(INVALID), "{err}");
+    assert!(
+        err.contains(&format!("mt verify: REFUSED — §8.6, {NO_SIGNATURE}")),
+        "{err}"
+    );
+    assert!(!err.contains("mt verify: OK"), "{err}");
+    assert!(!err.contains("WARNING: input 0"), "said twice:\n{err}");
+}
+
+/// Every row through `verify --transaction`: a signed one is OK, a half-signed
+/// one is refused, and one with no signature at all gets the warning it got
+/// before the rule.
+#[test]
+fn mt_bare_multisig_verify_transaction_agrees_with_bitcoin_core() {
+    let mut wrong = Vec::new();
+    for v in vectors() {
+        let name = v["name"].as_str().unwrap().to_string();
+        let none = name.ends_with("_no_signature") || name.ends_with("_signatures_0");
+        let (err, rc) = verify_against_itself(v["hex"].as_str().unwrap());
+        let agrees = if v["signed"].as_bool().unwrap() {
+            rc == Some(0) && err.contains("mt verify: OK") && !err.contains("no signature")
+        } else if none {
+            rc == Some(0) && err.contains("WARNING: no signature for input 0.")
+        } else {
+            rc == Some(INVALID) && !err.contains("mt verify: OK")
+        };
+        if !agrees {
+            wrong.push(format!("{name}: exit {rc:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} rows: {wrong:#?}", wrong.len());
+}
+
 /// Where the spent script is known (a PSBT says it), the refusal keeps the
 /// counts it had before the rule.
 #[test]
