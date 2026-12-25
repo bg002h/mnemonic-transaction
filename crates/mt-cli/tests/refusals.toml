@@ -301,6 +301,12 @@ test  = "a_pasted_txid_is_named_on_every_verb"
 check = "src/cli.rs::txid_paste_guard"
 class = "INVALID"
 
+[[refusal]]
+spec  = "§8.2e"
+test  = "mt_verify_transaction_given_strings"
+check = "src/input.rs::transaction_flag_guard"
+class = "INVALID"
+
 # A flag that cannot work must REFUSE rather than sit inert. `--json` was wired
 # into `inspect` alone, so on three verbs it parsed and did nothing -- and a
 # caller who asks for machine output and gets prose with exit 0 will parse

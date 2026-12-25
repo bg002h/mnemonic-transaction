@@ -2933,6 +2933,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // The comparison channel (file or stdin) needs the same §8.9
             // check as the primary input before a format error names any bytes.
             validate::secret_guard(&supplied, "verify")?;
+            input::transaction_flag_guard(&supplied)?;
             let mut supplied_spent = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();

@@ -103,6 +103,32 @@ pub fn sniff(raw: &[u8]) -> Result<Input, Refusal> {
     unreachable!("recognised_guard(false, ..) returns Err")
 }
 
+/// `mt verify --transaction` given mt's own output, `mt1` strings or a `tx:`
+/// record: the operator ran `verify`, so this says which flag takes what. Run
+/// before [`sniff`], whose words for both are `encode`'s. Nothing is echoed.
+pub fn transaction_flag_guard(raw: &[u8]) -> Result<(), Refusal> {
+    let Ok(text) = core::str::from_utf8(trim_outer(raw)) else {
+        return Ok(());
+    };
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let lower = text.to_ascii_lowercase();
+    // `--in` of `verify` takes no `tx:` record, so it is not offered for one.
+    let (verdict, way_out) = if lower.starts_with("mt1") {
+        (
+            "These are mt1 strings, not a transaction.",
+            "Give the strings with --in, and the signed transaction with --transaction.",
+        )
+    } else if lower.starts_with("tx:") {
+        (
+            "This is a tx: record, not a transaction.",
+            "Give the signed transaction with --transaction.",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(Refusal::new(Exit::INVALID, "verify", "§8.2e", verdict, "").with_remedy(way_out))
+}
+
 /// §8.2e's genuinely ambiguous input: **valid hex AND a PSBT.**
 ///
 /// The refusal must name the REAL problem — telling someone *"invalid

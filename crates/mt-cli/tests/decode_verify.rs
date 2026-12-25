@@ -909,6 +909,76 @@ fn damage(s: &str, positions: &[usize]) -> String {
 /// and whether it says so: the point of cutting a second plate is that the
 /// better one gets used, and "first one wins" would report the margin of
 /// whichever the operator happened to type first.
+/// mt-verify-transaction-given-strings: `--transaction` given mt's own output
+/// says which flag takes what, and each way out it prints works.
+#[test]
+fn mt_verify_transaction_given_strings() {
+    let strings = strings_of("even").join("\n") + "\n";
+    let set = tmp_with(&strings);
+    let signed = tmp_with(&raw_of("even"));
+    let record = {
+        let out = mt()
+            .args(["encode", "--qr", "--offline"])
+            .write_stdin(raw_of("even"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(record.starts_with("tx:"), "{record}");
+
+    for (given, first, last) in [
+        (
+            strings.as_str(),
+            "These are mt1 strings, not a transaction.",
+            "Give the strings with --in, and the signed transaction with --transaction.",
+        ),
+        (
+            record.as_str(),
+            "This is a tx: record, not a transaction.",
+            "Give the signed transaction with --transaction.",
+        ),
+    ] {
+        let file = tmp_with(given);
+        let by_path = mt()
+            .args(["verify", "--in"])
+            .arg(set.path())
+            .arg("--transaction")
+            .arg(file.path())
+            .output()
+            .unwrap();
+        let by_stdin = mt()
+            .args(["verify", "--transaction", "-", "--in"])
+            .arg(set.path())
+            .write_stdin(given.to_string())
+            .output()
+            .unwrap();
+        for out in [by_path, by_stdin] {
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(INVALID), "{err}");
+            assert!(out.stdout.is_empty());
+            let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                flat,
+                format!("mt verify: REFUSED — §8.2e, {first} {last}"),
+                "{err}"
+            );
+        }
+    }
+
+    // The way out: the strings with --in, the signed transaction with
+    // --transaction.
+    let out = mt()
+        .args(["verify", "--in"])
+        .arg(set.path())
+        .arg("--transaction")
+        .arg(signed.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(OK), "{err}");
+    assert!(err.contains("--transaction matches"), "{err}");
+}
+
 #[test]
 fn mt_duplicate_block_discarded_plate() {
     let s = strings_of("even");
