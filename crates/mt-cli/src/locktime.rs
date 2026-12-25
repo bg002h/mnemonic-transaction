@@ -193,6 +193,8 @@ pub struct Locks {
     pub absolute: Lock,
     /// Each input's relative lock, in input order. Empty when none is set.
     pub relative: Vec<Relative>,
+    /// How many inputs the transaction has, locked or not.
+    pub inputs: usize,
     /// Whether the mainnet reference pair applies. Set once a node has been
     /// asked; [`read`] knows of none.
     pub reference: Reference,
@@ -204,6 +206,7 @@ impl From<Lock> for Locks {
         Self {
             absolute,
             relative: Vec::new(),
+            inputs: 0,
             reference: Reference::NoNode,
         }
     }
@@ -215,6 +218,7 @@ pub fn read(tx: &Transaction) -> Locks {
     Locks {
         absolute: read_absolute(tx),
         relative: read_relative(tx),
+        inputs: tx.input.len(),
         reference: Reference::NoNode,
     }
 }
@@ -377,7 +381,9 @@ impl Locks {
     }
 
     /// The **engraved legend** lines: the `nLockTime` line, then one
-    /// `RELATIVE LOCK` line per relative-locked input. The `nLockTime` line is
+    /// `RELATIVE LOCK` line per relative-locked input, or one for them all
+    /// where every input of two or more has the same lock, then one line that
+    /// says what a relative lock is counted from. The `nLockTime` line is
     /// dropped only where it would read `NO TIMELOCK` beside a relative lock,
     /// which would put a falsehood on steel.
     pub fn legend(&self) -> Vec<String> {
@@ -386,7 +392,28 @@ impl Locks {
         if absolute_locks || self.relative.is_empty() {
             lines.push(self.absolute.legend(self.reference));
         }
-        lines.extend(self.relative.iter().map(Relative::legend));
+        let Some(first) = self.relative.first() else {
+            return lines;
+        };
+        let all_alike = self.inputs >= 2
+            && self.relative.len() == self.inputs
+            && self
+                .relative
+                .iter()
+                .all(|r| (r.value, r.time) == (first.value, first.time));
+        if all_alike {
+            lines.push(format!("RELATIVE LOCK {} ON ALL INPUTS", first.amount()));
+        } else {
+            lines.extend(self.relative.iter().map(Relative::legend));
+        }
+        lines.push(
+            if self.relative.len() == 1 {
+                "(counts after its coin confirms)"
+            } else {
+                "(each counts after its coin confirms)"
+            }
+            .to_string(),
+        );
         lines
     }
 
@@ -616,7 +643,13 @@ mod tests {
                 time: false
             }]
         );
-        assert_eq!(l.legend(), vec!["RELATIVE LOCK 32768 BLOCKS ON INPUT 0"]);
+        assert_eq!(
+            l.legend(),
+            vec![
+                "RELATIVE LOCK 32768 BLOCKS ON INPUT 0",
+                "(counts after its coin confirms)"
+            ]
+        );
         assert!(!l.is_unlocked());
         let rows = l.report_rows(Chain::default());
         assert_eq!(rows.len(), 1, "{rows:?}");
@@ -630,7 +663,13 @@ mod tests {
     #[test]
     fn bh1125_t1_bit_22_is_units_of_512_seconds_and_only_16_bits_count() {
         let l = read(&tx_with(2, &[0x0040_0064 | 0x0001_0000], 0));
-        assert_eq!(l.legend(), vec!["RELATIVE LOCK 51200 SECONDS ON INPUT 0"]);
+        assert_eq!(
+            l.legend(),
+            vec![
+                "RELATIVE LOCK 51200 SECONDS ON INPUT 0",
+                "(counts after its coin confirms)"
+            ]
+        );
     }
 
     /// What is NOT a relative lock: version 1 (BIP-68 does not apply), the
@@ -651,7 +690,13 @@ mod tests {
         }
         // Core reads the signed version UNSIGNED: a high-bit version is >= 2.
         let l = read(&tx_with(-1, &[0x0000_0010], 0));
-        assert_eq!(l.legend(), vec!["RELATIVE LOCK 16 BLOCKS ON INPUT 0"]);
+        assert_eq!(
+            l.legend(),
+            vec![
+                "RELATIVE LOCK 16 BLOCKS ON INPUT 0",
+                "(counts after its coin confirms)"
+            ]
+        );
     }
 
     /// Both locks at once: the `nLockTime` line stays, and each locked input
@@ -664,6 +709,7 @@ mod tests {
             vec![
                 "LOCKED TO BLOCK 1383520 ~SUMMER 2034".to_string(),
                 "RELATIVE LOCK 144 BLOCKS ON INPUT 1".to_string(),
+                "(counts after its coin confirms)".to_string(),
             ]
         );
         let rows = l.report_rows(Chain::default());

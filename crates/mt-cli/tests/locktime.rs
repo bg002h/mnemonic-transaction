@@ -271,7 +271,7 @@ fn bh1125_t1_a_bip68_relative_lock_is_never_engraved_no_timelock() {
     assert!(
         legend
             .iter()
-            .any(|l| l == "RELATIVE LOCK 32768 BLOCKS ON INPUT 0"),
+            .any(|l| l == "RELATIVE LOCK 32768 BLOCKS ON ALL INPUTS"),
         "the legend does not carry the relative lock: {legend:?}"
     );
     assert!(
@@ -311,7 +311,7 @@ fn bh1125_t1_absolute_and_relative_rows_both_print() {
     assert!(
         legend
             .iter()
-            .any(|l| l == "RELATIVE LOCK 51200 SECONDS ON INPUT 0"),
+            .any(|l| l == "RELATIVE LOCK 51200 SECONDS ON ALL INPUTS"),
         "{legend:?}"
     );
 }
@@ -449,7 +449,8 @@ fn mt_t1_json_relative_untested_mixed_units_and_several_legend_lines() {
         serde_json::json!({
             "legend": "LOCKED TO BLOCK 1383520 ~SUMMER 2034\n\
                        RELATIVE LOCK 144 BLOCKS ON INPUT 0\n\
-                       RELATIVE LOCK 51200 SECONDS ON INPUT 1",
+                       RELATIVE LOCK 51200 SECONDS ON INPUT 1\n\
+                       (each counts after its coin confirms)",
             "relative": [
                 { "input": 0, "blocks": 144 },
                 { "input": 1, "seconds": 51200 },
@@ -546,6 +547,150 @@ fn mt_reference_height_no_node_warning_says_if_mainnet() {
         out.contains("LOCKED TO BLOCK 1383520 ~SUMMER 2034"),
         "{out}"
     );
+}
+
+/// The legend's lock lines: from the first one to the end of the block.
+fn lock_lines(err: &str) -> Vec<String> {
+    legend_lines(err)
+        .into_iter()
+        .skip_while(|l| {
+            !["RELATIVE LOCK", "LOCKED", "NO TIMELOCK"]
+                .iter()
+                .any(|head| l.starts_with(head))
+        })
+        .collect()
+}
+
+/// One input for each `nSequence`, and `nLockTime`.
+fn with_sequences(sequences: &[u32], locktime: u32) -> bitcoin::Transaction {
+    let mut tx = with_locktime(locktime);
+    let like = tx.input[0].clone();
+    tx.input = sequences
+        .iter()
+        .enumerate()
+        .map(|(n, &seq)| {
+            let mut i = like.clone();
+            i.previous_output.vout = u32::try_from(n).unwrap();
+            i.sequence = bitcoin::Sequence(seq);
+            i
+        })
+        .collect();
+    tx
+}
+
+const COUNTS: &str = "(counts after its coin confirms)";
+const EACH_COUNTS: &str = "(each counts after its coin confirms)";
+
+/// mt-t1-legend-counts-from mt-t1-legend-width: the legend says what a relative
+/// lock is counted from, on a line of its own, once, after the lock lines.
+#[test]
+fn mt_t1_legend_counts_from() {
+    let blocks = 0x0000_0090;
+    let free = 0xFFFF_FFFD;
+    for (sequences, locktime, wanted) in [
+        (
+            &[blocks][..],
+            0,
+            vec!["RELATIVE LOCK 144 BLOCKS ON INPUT 0", COUNTS],
+        ),
+        (
+            &[free, blocks],
+            0,
+            vec!["RELATIVE LOCK 144 BLOCKS ON INPUT 1", COUNTS],
+        ),
+        (
+            &[0x0040_0064],
+            0,
+            vec!["RELATIVE LOCK 51200 SECONDS ON INPUT 0", COUNTS],
+        ),
+        (
+            &[blocks],
+            96,
+            vec![
+                "LOCKED TO BLOCK 96",
+                "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
+                COUNTS,
+            ],
+        ),
+        // A height or a date lock gets no such line, and nor does no lock.
+        (&[free], 96, vec!["LOCKED TO BLOCK 96"]),
+        (
+            &[free],
+            1_800_000_000,
+            vec!["LOCKED UNTIL 2027-01-15T08:00Z"],
+        ),
+        (&[free], 0, vec!["NO TIMELOCK"]),
+    ] {
+        let err = encode_stderr(&with_sequences(sequences, locktime));
+        assert_eq!(lock_lines(&err), wanted, "{sequences:x?} {locktime}");
+    }
+}
+
+/// mt-t1-legend-group-inputs: one line where every input of two or more has the
+/// same relative lock; otherwise one for each locked input. The report's rows
+/// stay one for each.
+#[test]
+fn mt_t1_legend_group_inputs() {
+    let blocks = 0x0000_0090;
+    let free = 0xFFFF_FFFD;
+    for (sequences, wanted) in [
+        (
+            &[blocks, blocks][..],
+            vec!["RELATIVE LOCK 144 BLOCKS ON ALL INPUTS", EACH_COUNTS],
+        ),
+        (
+            &[blocks, blocks, blocks],
+            vec!["RELATIVE LOCK 144 BLOCKS ON ALL INPUTS", EACH_COUNTS],
+        ),
+        (
+            &[0x0040_0064, 0x0040_0064],
+            vec!["RELATIVE LOCK 51200 SECONDS ON ALL INPUTS", EACH_COUNTS],
+        ),
+        (
+            &[blocks, blocks, free],
+            vec![
+                "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
+                "RELATIVE LOCK 144 BLOCKS ON INPUT 1",
+                EACH_COUNTS,
+            ],
+        ),
+        (
+            &[blocks, 0x0000_0091],
+            vec![
+                "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
+                "RELATIVE LOCK 145 BLOCKS ON INPUT 1",
+                EACH_COUNTS,
+            ],
+        ),
+        // The same number in the other unit is another lock.
+        (
+            &[blocks, 0x0040_0090],
+            vec![
+                "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
+                "RELATIVE LOCK 73728 SECONDS ON INPUT 1",
+                EACH_COUNTS,
+            ],
+        ),
+    ] {
+        let tx = with_sequences(sequences, 0);
+        let err = encode_stderr(&tx);
+        assert_eq!(lock_lines(&err), wanted, "{sequences:x?}");
+        assert!(!err.contains("ON ALL INPUTS  after"), "{err}");
+
+        let f = hex_file(&tx);
+        let out = mt()
+            .args(["inspect", "--json", "--in"])
+            .arg(f.path())
+            .output()
+            .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["locktime"]["legend"], wanted.join("\n"));
+    }
+    let err = encode_stderr(&with_sequences(&[blocks, blocks], 0));
+    for n in 0..2 {
+        let row = format!("RELATIVE LOCK 144 BLOCKS ON INPUT {n}  after its coin confirms");
+        assert!(err.contains(&row), "{row}:\n{err}");
+    }
 }
 
 /// The control: a mainnet node reads as before, and so does a node naming a
