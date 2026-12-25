@@ -1147,6 +1147,13 @@ fn encode(
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
+                // A version 2 PSBT re-exported as it was is refused again.
+                let remedy = if matches!(e, bitcoin::psbt::Error::Version(_)) {
+                    "mt reads PSBT version 0. Export the PSBT as version 0, or pass the \
+                     signed transaction as raw hex."
+                } else {
+                    "Re-export it from the wallet that built it."
+                };
                 Refusal::new(
                     Exit::INVALID,
                     "encode",
@@ -1157,7 +1164,7 @@ fn encode(
                          PSBT, but decoding it failed: {e}."
                     ),
                 )
-                .with_remedy("Re-export it from the wallet that built it.")
+                .with_remedy(remedy)
             })?;
             input::psbt_end_guard(bytes.len(), used, "encode")?;
 

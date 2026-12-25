@@ -408,6 +408,35 @@ fn mt_verify_transaction_remedy_names_in_names_transaction_instead() {
     }
 }
 
+/// mt-psbt-v2-remedy: a BIP-370 PSBT re-exported as it was is refused again, so the remedy
+/// names the version. A damaged version 0 PSBT keeps its remedy.
+#[test]
+fn mt_psbt_v2_remedy_says_to_export_version_0() {
+    use std::io::Write as _;
+    // BIP-370 globals: tx version 2, no inputs, no outputs, PSBT version 2.
+    let v2: &[u8] = b"psbt\xff\x01\x02\x04\x02\x00\x00\x00\x01\x04\x01\x00\x01\x05\x01\x00\x01\xfb\x04\x02\x00\x00\x00\x00";
+    // The magic and nothing after it.
+    let damaged: &[u8] = b"psbt\xff";
+    for (bytes, remedy) in [
+        (
+            v2,
+            "mt reads PSBT version 0. Export the PSBT as version 0, or pass the signed \
+             transaction as raw hex.",
+        ),
+        (damaged, "Re-export it from the wallet that built it."),
+    ] {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(bytes).unwrap();
+        f.flush().unwrap();
+        let out = mt().args(["encode", "--in"]).arg(f.path()).output().unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("does not parse"), "{err}");
+        assert!(flat.contains(remedy), "{err}");
+    }
+}
+
 /// A `--transaction` input that is not a whole transaction (cut short, or a transaction ID) is
 /// a fault of that input. The strings are good, so the refusal must not blame the plates.
 #[test]
