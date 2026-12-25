@@ -339,7 +339,7 @@ fn repair_r1_damaged_duplicate_only_is_16_with_its_own_lines() {
     assert_eq!(out, lines(&clean), "identical copies print one line");
     for want in [
         "  No printed string needed correction. mt left out a damaged copy of",
-        "  chunk 3 and printed the copy that needed none: re-cut the discarded plate.",
+        "  chunk 3 and printed the copy that needed none: re-cut the plate mt left out.",
         "  KEEP the damaged plates. Do not discard or re-use them until this transaction",
         "  Running mt verify on plates re-cut from these strings proves only that the",
     ] {
@@ -553,7 +553,9 @@ fn repair_r1_two_damaged_duplicates_say_left_out() {
     let (code, _out, err) = repair(&[], &lines(&s));
     assert_eq!(code, Some(REPAIRED), "{err}");
     assert!(err.contains("mt left out damaged copies of"), "{err}");
+    assert!(err.contains("re-cut the plates mt left out."), "{err}");
     assert!(!err.contains("mt discarded"), "{err}");
+    assert!(!err.contains("re-cut the discarded"), "{err}");
 }
 
 /// I4.1: §1.1's duplicate rule in a partial set.
