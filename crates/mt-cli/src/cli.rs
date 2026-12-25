@@ -2924,6 +2924,11 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let mut supplied_spent = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
+                // sniff's remedies name `--in`, which here is the flag of the
+                // strings: followed as printed, the file would replace them.
+                r.remedy = r
+                    .remedy
+                    .map(|t| t.replace("with --in", "with --transaction"));
                 r
             })? {
                 input::Input::RawHex(b) => b,

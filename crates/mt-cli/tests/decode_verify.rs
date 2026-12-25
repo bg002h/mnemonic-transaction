@@ -383,6 +383,31 @@ fn mt_raw_hex_parse_blames_strings_encode_and_inspect_name_the_input() {
     }
 }
 
+/// mt-verify-transaction-remedy-names-in: a `--transaction` file mt cannot read is not to be
+/// passed with `--in`, which is the flag of the strings. Three refusals name the flag: odd hex,
+/// a hex-encoded PSBT and a damaged base64 PSBT.
+#[test]
+fn mt_verify_transaction_remedy_names_in_names_transaction_instead() {
+    let f = tmp_with(&strings_of("even").join("\n"));
+    let raw = raw_of("even");
+    let odd = raw[..raw.len() - 1].to_string();
+    for given in [odd, "70736274ff0100".to_string(), "cHNidP8BAA!".to_string()] {
+        let t = tmp_with(&given);
+        let out = mt()
+            .args(["verify", "--in"])
+            .arg(f.path())
+            .arg("--transaction")
+            .arg(t.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(INVALID));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("with --transaction"), "{given}: {err}");
+        assert!(!flat.contains("--in"), "{given}: {err}");
+    }
+}
+
 /// A `--transaction` input that is not a whole transaction (cut short, or a transaction ID) is
 /// a fault of that input. The strings are good, so the refusal must not blame the plates.
 #[test]
