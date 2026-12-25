@@ -910,6 +910,28 @@ fn damage(s: &str, positions: &[usize]) -> String {
 /// better one gets used, and "first one wins" would report the margin of
 /// whichever the operator happened to type first.
 #[test]
+fn mt_duplicate_block_discarded_plate() {
+    let s = strings_of("even");
+    let mut lines = s.clone();
+    lines.push(damage(&s[2], &[45]));
+
+    let f = tmp_with(&lines.join("\n"));
+    for verb in ["verify", "repair"] {
+        let out = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains(
+                "  Both carry the same payload, so nothing is ambiguous. mt kept the\n  \
+                 healthier copy — but the plate mt left out has 3 corrections\n  \
+                 left before it is unrecoverable, and it is the one to re-cut.\n"
+            ),
+            "{verb}: {err}"
+        );
+        assert!(!err.contains("discarded plate"), "{verb}: {err}");
+    }
+}
+
+#[test]
 fn a_duplicate_keeps_the_healthier_copy_and_says_which_it_dropped() {
     let s = strings_of("even");
     let mut lines = s.clone();

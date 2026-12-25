@@ -2603,7 +2603,7 @@ pub fn set_notices(
             let _ = writeln!(
                 out,
                 "  Both carry the same payload, so nothing is ambiguous. mt kept the\n  \
-                 healthier copy — but the discarded plate has {left} correction{}\n  \
+                 healthier copy — but the plate mt left out has {left} correction{}\n  \
                  left before it is unrecoverable, and it is the one to re-cut.",
                 if left == 1 { "" } else { "s" }
             );
