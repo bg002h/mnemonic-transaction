@@ -35,7 +35,8 @@ const MECH_OUT: &str = "They are one file (the same path, a symlink, a hard link
      writing the output would replace the input mt is reading.";
 const MECH_STDOUT: &str = "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
      the output would go into the file mt reads its input from. A > redirect empties that \
-     file before mt starts, so check that it still holds what you expect.";
+     file before mt starts and a >> redirect appends to it, so check that it still holds what \
+     you expect.";
 const REMEDY: &str = "Write to a new name.";
 
 fn bin() -> PathBuf {

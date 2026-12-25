@@ -2851,8 +2851,8 @@ pub fn same_file_guard(
     } else {
         "They are one file (the same path, a symlink, a hard link or a redirected stream), so the \
          output would go into the file mt reads its input from. A > redirect \
-         empties that file before mt starts, so check that it still holds \
-         what you expect."
+         empties that file before mt starts and a >> redirect appends to it, so \
+         check that it still holds what you expect."
     };
     Err(Refusal::new(
         Exit::REFUSED,
