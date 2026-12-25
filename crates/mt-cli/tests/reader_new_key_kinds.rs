@@ -255,15 +255,39 @@ fn decode_returns_a_new_kind_transaction_byte_for_byte_wanted() {
 }
 
 #[test]
-fn decode_inspect_and_verify_say_nothing_about_signatures_today() {
+fn decode_and_inspect_say_nothing_about_signatures_today() {
     for (_, strings) in foreign_sets() {
-        for verb in ["decode", "inspect", "verify"] {
+        for verb in ["decode", "inspect"] {
             let (code, out, err) = run(verb, strings.as_bytes());
             assert_eq!(code, Some(OK), "{verb}: {err}");
             let all = format!("{out}{err}").to_lowercase();
             assert!(!all.contains("signature"), "{verb}: {all}");
         }
     }
+}
+
+/// `verify` runs `encode`'s satisfaction guard, as a warning
+/// (mt-repair-verify-satisfaction-check): it warns of a set whose raw hex
+/// `encode` refuses there, in the same words, and of no other.
+#[test]
+fn verify_warns_where_encode_of_the_raw_hex_refuses_the_signatures() {
+    let mut warned = 0;
+    for (hex, strings) in foreign_sets() {
+        let (_, _, refusal) = run("encode", hex.as_bytes());
+        let found = refusal
+            .lines()
+            .find_map(|l| l.split_once("§8.6, ").map(|(_, what)| what.to_string()));
+        let (code, _, err) = run("verify", strings.as_bytes());
+        assert_eq!(code, Some(OK), "{err}");
+        match found {
+            Some(what) => {
+                warned += 1;
+                assert!(err.contains(&format!("WARNING: {what}")), "{what}:\n{err}");
+            }
+            None => assert!(!err.to_lowercase().contains("signature"), "{err}"),
+        }
+    }
+    assert!(warned > 0);
 }
 
 /// A raw P2WSH spend whose witnessScript is 1 + 32m bytes long (2-of-15 is

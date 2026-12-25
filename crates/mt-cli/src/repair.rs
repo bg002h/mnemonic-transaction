@@ -348,8 +348,10 @@ fn repair(
         pipeline::decode_partial(&read.strings).map_err(|e| explain_failure(&read, VERB, &e))?;
     partial_unreadable_guard(&set, &read, VERB)?;
     padding_guard(&set.chunks, VERB)?;
+    let mut finding = None;
     if let Some(bytes) = set.bytes() {
         content_id_guard(&bytes, &set.chunks, VERB)?;
+        finding = crate::cli::satisfaction_finding(&bytes);
     }
 
     // Every check passed: only now is the bit noted.
@@ -369,6 +371,10 @@ fn repair(
     margin_report(&set.chunks, &read, &mut notices);
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
+    }
+    // It ends with its own newline; one more sets it off from what follows.
+    if let Some(w) = &finding {
+        let _ = writeln!(notices, "{w}");
     }
     let _ = call.io.stderr.write_all(&notices);
 

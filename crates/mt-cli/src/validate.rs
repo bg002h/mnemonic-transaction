@@ -2448,6 +2448,16 @@ pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
             .all(|e| e.is_empty() || sig_shape(e, SigCtx::Ecdsa).is_some())
 }
 
+/// What `encode`'s satisfaction guard finds in `tx`, as a warning, for `verify`
+/// and `repair`, which do not refuse it: the refusal's own words, without its
+/// refusal line. The strings say nothing of the spent scripts.
+pub fn satisfaction_warning(tx: &Transaction) -> Option<Warning> {
+    satisfaction_guard(tx, &[])
+        .and_then(|()| bare_signatures_complete_guard(tx))
+        .err()
+        .map(|r| Warning::new(r.verdict, r.mechanism))
+}
+
 /// §8.6 (b) for a bare multisig with only a part of its signatures: it holds a
 /// signature, so [`has_signature_guard`] passes it. Run after
 /// [`multisig_complete_guard`], which names the counts where the spent script is

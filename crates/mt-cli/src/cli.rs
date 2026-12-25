@@ -2882,6 +2882,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut stderr = std::io::stderr();
     let set_id = set.chunks[0].header.chunk_set_id;
     let bytes = &set.bytes;
+    // Said last, and it changes no exit code.
+    let finding = satisfaction_finding(bytes);
 
     // §1.1: verify NEVER asks a node. A predicate whose answer changes between
     // runs is not a predicate, and keeping it offline is what lets it run on an
@@ -3030,6 +3032,11 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 &mut stderr,
             );
             margin_report(&set.chunks, &read, &mut stderr);
+            // A §8.1 refusal has already said that the transaction is not
+            // signed, and with the counts.
+            if let (Some(w), true) = (&finding, e.section != "§8.1") {
+                let _ = writeln!(stderr, "{w}");
+            }
             return Err(e);
         }
         Ok(matched) => {
@@ -3050,9 +3057,19 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
             }
+            if let Some(w) = &finding {
+                let _ = writeln!(stderr, "{w}");
+            }
         }
     }
     Ok(())
+}
+
+/// [`validate::satisfaction_warning`] of the transaction the strings hold, for
+/// `verify` and `repair`.
+pub(crate) fn satisfaction_finding(bytes: &[u8]) -> Option<refusal::Warning> {
+    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(bytes).ok()?;
+    validate::satisfaction_warning(&tx)
 }
 
 /// "input 0", or "inputs 0, 2".
