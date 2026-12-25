@@ -57,6 +57,14 @@ for path in sorted(glob.glob("crates/*/tests/*.rs")):
 # Exempt by NAME, and only with a stated reason that a reader can check. An
 # exemption list is safer than a cleverer heuristic: it is visible in the diff.
 EXEMPT = {
+    "mt_half_signed_multisig_verify_fast_path":
+        "verify's second call of multisig_complete_guard; mt_half_signed_multisig_accepted is the entry for the check",
+    "mt_legend_label_newline":
+        "a usage refusal (64) of a flag value, judged before any input; not a §8 refusal of a transaction",
+    "a1mt1_ms1_written_forms_are_refused":
+        "pins further written forms against the §8.9 ms1 refusal of refusals.toml; adds no guard",
+    "sighash_explanation_distinguishes_input_and_output_scope":
+        "pins the wording of refusals.toml entry refuses_a_signature_that_is_not_sighash_all (§8.6a) per flag; adds no guard",
     "reader_unknown_signature_size_is_refused_as_unsigned":
         "pins refusals.toml entry refuses_a_satisfaction_carrying_no_signature (§8.6b) on unknown signature sizes; adds no guard",
     "in_dash_r8_empty_stdin_text":
@@ -196,14 +204,14 @@ EXEMPT = {
         "like CountMismatch -- there is no CLI guard fn for mutate-refusals.sh "
         "to neuter; the codec check is held by the codec rows r1-r8 of "
         "crates/mt-codec/tests/bh1119_mt_decode_strictness.rs",
-    "known_signature_in_a_one_leaf_bip360_spend_is_refused_as_unsigned_today":
-        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
-    "known_signature_under_a_new_leaf_version_is_refused_as_unsigned_today":
-        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+    "one_element_bip360_witness_is_refused":
+        "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
+    "one_leaf_bip360_with_known_signature_is_warned":
+        "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
     "lone_new_signature_under_a_control_block_is_refused_wanted":
-        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+        "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
     "lone_new_signature_without_a_control_block_is_refused_wanted":
-        "pins an existing refusal on new key kinds (reader_new_key_kinds); adds no guard",
+        "pins §8.6b refuses_a_satisfaction_carrying_no_signature on new key kinds; adds no guard",
 }
 
 problems = []

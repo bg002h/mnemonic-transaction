@@ -114,9 +114,9 @@ restore source. Rule P2 applies T19 there; section 9 O1 names the one extension.
   All chunks of a decoded set share this value (version is checked by
   `header.rs:101`, set id and count equal by `pipeline.rs:292-304`), so the choice of chunk 1 is not a choice.
 - **P2 (I7).** `restore_elided` keeps its full-line selection
-  (`read_strings.rs:531-535`, the FIX-C order) and its refusals unchanged. Between
+  (`read_strings.rs:533-536`, `FIX_bughunt_mt_c.md` §2.1) and its refusals unchanged. Between
   the `full.len() < ELIDED_DROP` refusal (`:599`) and the typed-prefix
-  extraction (`:608`) it resolves lines exactly as step 3 of `read`
+  extraction (`:608`) it resolves lines exactly as the parse-or-autocorrect block of `read`
   resolves any line (`read_strings.rs:128-160`): `decode_chunk(line, None)` if it
   is Ok, else the `positional_autocorrect(line)` candidate that decodes with the
   fewest `corrected` (first on ties, as `min_by_key` there). P2 resolves each
@@ -124,7 +124,7 @@ restore source. Rule P2 applies T19 there; section 9 O1 names the one extension.
   that resolves (`"mt1"` + its `invariant_prefix`). If none resolves, the prefix
   is the typed `full[..11]` of the line the existing selection picks, exactly as
   today, including the non-char-boundary refusal (CONTROL row 12). The builder factors
-  the step-3 resolution into one helper both call, so the two cannot drift.
+  the parse-or-autocorrect block of `read` into one helper both call, so the two cannot drift.
   Effect: a repair or transliteration is reported once, on the plate that carries
   it; an elided plate spends its own budget only.
 - **P3 (carriers for E1 and the Q3 line).** (a) `mt_codec::string_layer::pipeline::DecodedChunk`
@@ -292,8 +292,8 @@ none (the `string` line is authored under Brian's Q3 ruling).
      > once, where it is engraved: at its position on the full string that
      > supplied the prefix (e.g. `pos   8`), and no elided plate prints a row or
      > warning for it (operator ruling 2026-11-22). If that full string is itself
-     > unreadable, each chunk still counts the symbol it spent, and its one row
-     > prints under `string N of the input   its prefix was restored onto the
+     > unreadable, each chunk still counts the symbol it spent, and one row per corrected prefix symbol
+     > prints in total under `string N of the input   its prefix was restored onto the
      > elided strings`, after the chunk lines (operator ruling 2026-11-22). With
      > no full string the refusal above stays; the search is a later feature.`
   3. The positions rule (:1091-1095): after `Where the operator engraved with
@@ -411,7 +411,7 @@ Spec delta 1-3 -> 17-29.
 1. Install the sidecar; run the row command; see `29 tests run: 6 passed, 23 failed`.
 2. P0, then the codec unit test (GREEN).
 3. P1: rows 1-5 GREEN.
-4. P2 (with the shared step-3 helper): rows 6-9 and 16 GREEN, row 12 stays GREEN.
+4. P2 (with the shared helper for the parse-or-autocorrect block of `read`): rows 6-9 and 16 GREEN, row 12 stays GREEN.
 5. C1: rows 10, 11, 13 GREEN; 14, 15 stay GREEN.
 6. E1: rows 17, 18, 21-28 GREEN; 19, 20, 29 stay GREEN. Re-sync the spec copy (section 5
    spec delta) once mnemonic-engrave carries it.
@@ -419,8 +419,8 @@ Spec delta 1-3 -> 17-29.
 
 ## 9. Open points for the architect (no STOP)
 
-- **O1.** Row 9 (transliteration) extends I7 from BCH repairs to the step-3
-  transliteration of the full line. Same T19 principle, same code path; cut row 9
+- **O1.** Row 9 (transliteration) extends I7 from BCH repairs to the transliteration of
+  the full line in the parse-or-autocorrect block of `read`. Same T19 principle, same code path; cut row 9
   and P2's autocorrect half if the architect wants only the triaged case.
 - **O2. Settled by Brian 2026-11-22** (section 2): plate positions, now rule E1
   with rows 17-19 and the section 5 spec delta.

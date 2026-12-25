@@ -14,7 +14,7 @@
 # report); does not run scripts/check-provenance.sh (needs a sibling checkout);
 # does not check the toolkit manual (mt has no page in it); does not test
 # Windows or macOS (the rows are #![cfg(unix)]; the read-only-stdout row is
-# Linux/Unix fcntl behaviour). The totals are base 3993d0c (523 tests, 67
+# Linux/Unix fcntl behaviour). The totals are base dc9af9f1 (551 tests, 84
 # refusal tests over 18 ruled refusals) + this FIX; a head that also carries
 # another row must add its counts (FIX doc section 10).
 set -euo pipefail

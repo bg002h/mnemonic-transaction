@@ -12,7 +12,34 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [Unreleased]
+## mt-cli [0.6.0] — 2026-12-24
+
+`mt-codec` is unchanged and stays at 0.5.0.
+
+### Added
+
+- The legend and reports show RELATIVE LOCK for active input delays. JSON includes `locktime.relative`.
+
+### Changed
+
+- Given both `--to` and `--to-label`, the legend prints a second `TO LABEL` line. An empty value counts as not supplied.
+- `--from`, `--to` and `--to-label` holding a line break or another control character are refused (exit 64).
+- A multisig input with fewer signatures than its script needs is refused (exit 2), also by `mt verify --transaction` when the file holds the same bytes as the strings.
+- A set refused for mixed or inconsistent chunks also names the strings that did not read.
+- The high-fee refusal and the raw-hex fee warning say what a node or the typed input values already settled.
+- A repeated `-`, `--elide-prefix` on an unread version, a corrected character (now shown in uppercase) and an unreadable plate are reworded.
+- A lone 64/65-byte witness element with an undefined opcode inside a branch also warns `may NOT be signed`.
+- With a node, the signature checks read the script of the coin, not the one a PSBT's `witness_utxo` claims; the first check uses the script the PSBT claims, before a node is asked.
+- The `--out` write failure, the same-file refusals and the file-mode warning name `the --in file` / `the --out file`, never the path.
+- The sighash refusal says what the flag it saw leaves bound.
+- The ms1 refusal covers shares grouped by any mark, quoted or labelled. A note naming ms1 beside an mt1 set, and a complete wrapped base64 PSBT, remain accepted.
+- Group sizes must be positive. Active separators reject terminal controls except tab. Unused separators are ignored.
+- The no-node texts no longer promise that a node answers for a relative lock. A report whose only lock is relative shows the current height again.
+- The report's RELATIVE LOCK row is shorter: `after its coin confirms`.
+- The report says that a lock in SECONDS is measured by the median time of past blocks.
+- With a node, a report that shows a relative lock says `mt did not check the relative lock`.
+- `mt repair` judges `--group-size` and `--separator` before it refuses a second reader of stdin, as `encode` does.
+- On a repeated option, the purge advice prints before the `For more information` line.
 
 ### Fixed
 
@@ -126,7 +153,8 @@ versions in lockstep.
   output. `mnemonic-io-lib` 0.1.3 -> 0.1.5 exempts an unnamed FIFO
   (`st_nlink` 0) from the stdout mode guard: the anonymous pipe behind `|` is
   0600 on Linux, which already passed, and 0660 on macOS, which was refused.
-  No flag or output changes. A test covers the unnamed-FIFO case, and the spec
+  The writer also rejects an output path ending in `/` before creating a
+  temporary file. A test covers the unnamed-FIFO case, and the spec
   and code comments now describe it.
 
 ## mt-cli [0.4.0] — 2026-12-02
@@ -149,8 +177,9 @@ Both crates are at 0.4.0 (`mt-cli-v0.4.0`); the tag is cut after this merges.
   prints one stderr line, `note: \`mt repair\` is deprecated and will be
   removed in a later release; use \`mnemonic repair --mt1\`, which reads the
   same input and exits the same way.`, after decision 1f's notice (never
-  first) and before the write-failure line, which stays last. A usage error
-  prints its error alone.
+  first) and before the write-failure line, which stays last. A clap parsing error
+  prints its error alone. A later usage refusal such as combining `--in`
+  with `-` also prints the deprecation notice.
 - **`mt-codec` no longer depends on `bitcoin`** (it was unused); `mt-cli` is
   unchanged in this respect.
 

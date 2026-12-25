@@ -624,6 +624,7 @@ Tests that change. These were found by grep of `crates/mt-cli/tests` for `- -`, 
   becomes: exit `USAGE`, stdout empty, and stderr equal to R8's `<J2t>` text. Its `/dev/null` oracle is dropped.
 - `verdict_notice.rs:312` `bh1119_mt_g_verify_missing_transaction_prints_no_ok`: the first line becomes `mt verify:
   REFUSED — §1.1, cannot read the --transaction file`.
+- `refusals.rs` `unclassified_bearer_flag_values_are_never_echoed`: for `--in` and `--transaction`, the position wording becomes D16's `cannot read the --in file` / `cannot read the --transaction file`; keep the no-echo assertions.
 - `refusals.rs:2350` `values_that_are_not_an_mt1_chunk_are_not_refused_as_one`: the three `cannot read` shows (2382,
   2409, 2421) each become `cannot read the --in file`. The `went into the --out value …` show (2431) stays.
 - `argv_accept_warn.rs:405` `mt_argv_aw_12_in_value_used_and_warned`: `cannot read the --in value (argument 4, 87

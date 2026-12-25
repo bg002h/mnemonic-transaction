@@ -31,9 +31,9 @@ const NO_NODE_PATH: &str = "/nonexistent";
 const FULL: &str = "mt: cannot write the output: No space left on device (os error 28)";
 const BADF: &str = "mt: cannot write the output: Bad file descriptor (os error 9)";
 const WRITE_LINE_PREFIX: &str = "mt: cannot write the output: ";
-const MECH_OUT: &str = "They are one file (the same path, a symlink or a hard link), so \
+const MECH_OUT: &str = "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
      writing the output would replace the input mt is reading.";
-const MECH_STDOUT: &str = "They are one file (the same path, a symlink or a hard link), so \
+const MECH_STDOUT: &str = "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
      the output would go into the file mt reads its input from. A > redirect empties that \
      file before mt starts, so check that it still holds what you expect.";
 const REMEDY: &str = "Write to a new name.";
@@ -407,12 +407,9 @@ fn bh1119_mt_c3_failed_replacement_says_the_file_is_unchanged() {
             relative(&d, &out).as_os_str(),
         ],
     );
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: {p}: File too large (os error 27). {p} is unchanged."
-        ),
+        "mt: cannot write the output: the --out file: File too large (os error 27). The --out file is unchanged.",
     );
     let e = err(&o);
     assert!(!e.contains("left behind"), "stderr:\n{e}");
@@ -434,12 +431,9 @@ fn bh1119_mt_c3_failed_new_file_leaves_nothing() {
             relative(&d, &out).as_os_str(),
         ],
     );
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: {p}: File too large (os error 27). Nothing was written."
-        ),
+        "mt: cannot write the output: the --out file: File too large (os error 27). Nothing was written.",
     );
     let names: Vec<String> = std::fs::read_dir(d.path())
         .unwrap()
@@ -463,13 +457,10 @@ fn bh1119_mt_c3_missing_directory_says_nothing_was_written() {
         .arg(relative(&d, &tx))
         .arg("--out")
         .arg(relative(&d, &out)));
-    let p = relative(&d, &out).display();
     assert_write_failure(
         &o,
-        &format!(
-            "mt: cannot write the output: {p}: No such file or directory (os error 2). \
-             Nothing was written."
-        ),
+        "mt: cannot write the output: the --out file: No such file or directory (os error 2). \
+             Nothing was written.",
     );
 }
 
@@ -488,7 +479,7 @@ fn bh1119_mt_c3_device_target_names_no_state() {
     assert_eq!(o.status.code(), Some(IO), "stderr:\n{e}");
     let last = last_line(&o);
     assert!(
-        last.starts_with("mt: cannot write the output: /dev/full: "),
+        last.starts_with("mt: cannot write the output: the --out file: "),
         "stderr:\n{e}"
     );
     assert!(!last.ends_with("is unchanged."), "{last}");
@@ -572,7 +563,7 @@ fn bh1119_mt_c3_stdio_alias_onto_a_file_names_no_state() {
     assert_eq!(o.status.code(), Some(IO), "stderr:\n{e}");
     let last = last_line(&o);
     assert!(
-        last.starts_with("mt: cannot write the output: /dev/stdout: "),
+        last.starts_with("mt: cannot write the output: the --out file: "),
         "stderr:\n{e}"
     );
     assert!(!last.ends_with("is unchanged."), "{last}");
@@ -621,13 +612,12 @@ fn bh1119_mt_i4_encode_in_equals_out_refused() {
         .arg(relative(&d, &tx))
         .arg("--out")
         .arg(relative(&d, &tx)));
-    let p = relative(&d, &tx).display();
     assert_same_file_refusal(
         REFUSED,
         &o,
         "encode",
-        &format!("--out {p}"),
-        &format!("--in {p}"),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -648,8 +638,8 @@ fn bh1119_mt_i4_encode_out_hard_link_to_in_refused() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {}", relative(&d, &link).display()),
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -670,8 +660,8 @@ fn bh1119_mt_i4_encode_out_symlink_to_in_refused() {
         REFUSED,
         &o,
         "encode",
-        &format!("--out {}", relative(&d, &link).display()),
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -710,7 +700,7 @@ fn bh1119_mt_i4_encode_stdout_appends_to_in_refused() {
         &o,
         "encode",
         "standard output",
-        &format!("--in {}", relative(&d, &tx).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
@@ -729,7 +719,7 @@ fn bh1119_mt_i4_decode_stdout_appends_to_in_refused() {
         &o,
         "decode",
         "standard output",
-        &format!("--in {}", relative(&d, &s).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&s).unwrap(), even_strings());
@@ -748,7 +738,7 @@ fn bh1119_mt_i4_inspect_stdout_appends_to_in_refused() {
         &o,
         "inspect",
         "standard output",
-        &format!("--in {}", relative(&d, &s).display()),
+        "the --in file",
         true,
     );
     assert_eq!(std::fs::read_to_string(&s).unwrap(), even_strings());
@@ -786,13 +776,12 @@ fn bh1119_mt_i4_refused_before_the_input_is_read() {
         .arg(relative(&d, &g))
         .arg("--out")
         .arg(relative(&d, &g)));
-    let p = relative(&d, &g).display();
     assert_same_file_refusal(
         REFUSED,
         &o,
         "encode",
-        &format!("--out {p}"),
-        &format!("--in {p}"),
+        "the --out file",
+        "the --in file",
         false,
     );
     assert_eq!(std::fs::read_to_string(&g).unwrap(), "not a transaction\n");
@@ -833,8 +822,8 @@ fn stream_alias_output_onto_the_input_is_refused() {
             REFUSED,
             &o,
             "encode",
-            &format!("--out {alias}"),
-            "--in tx.hex",
+            "the --out file",
+            "the --in file",
             false,
         );
         assert_eq!(std::fs::read_to_string(&tx).unwrap(), even_hex());
