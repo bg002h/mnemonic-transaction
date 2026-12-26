@@ -2020,7 +2020,7 @@ fields, **152 characters**, 6 lines — measured,
 >
 >     BEARER: anyone holding this engraving can broadcast this transaction.
 >
->       mt checked that every input carries something shaped like a signature
+>       mt checked that every input that needs one carries something shaped like a signature
 >       committing to the outputs, so a holder should not be able to send the money anywhere
 >       else. That check reads WITNESS SHAPE, not script — mt has no script
 >       engine (§8.2). An exotic or hostile input CAN defeat it. Treat the
