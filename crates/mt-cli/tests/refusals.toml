@@ -919,3 +919,10 @@ spec  = "§8.9"
 test  = "verify_transaction_refuses_ms1_before_sniffing_it"
 check = "src/validate.rs::secret_guard"
 class = "INVALID"
+
+# A UTF-16 file, which `>` makes in Windows PowerShell 5.1, is named with its way out.
+[[refusal]]
+spec  = "§8.2e"
+test  = "a_byte_order_mark_is_read_and_utf_16_is_named"
+check = "src/input.rs::utf16_guard"
+class = "INVALID"

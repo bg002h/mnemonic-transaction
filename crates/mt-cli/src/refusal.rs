@@ -123,6 +123,20 @@ pub const PURGE_LEAD: &str = "mt does not print that value back. If it held a tr
      mt1 string, it is now in your shell history: purge it as below, and re-run with the \
      material in a file or on stdin.";
 
+/// The shared library's recipes to take a call out of a shell's history, and on
+/// Windows the one place they do not know.
+pub fn purge_block(surface: &str) -> String {
+    let mut block = mnemonic_io_lib::remedy::history_purge_block(surface);
+    if cfg!(windows) {
+        block.push_str(POWERSHELL_HISTORY);
+    }
+    block
+}
+
+/// PSReadLine's file (`Get-PSReadLineOption`), which every PowerShell window adds to.
+const POWERSHELL_HISTORY: &str = "\n\nPowerShell keeps each line in the file that \
+     (Get-PSReadLineOption).HistorySavePath\nnames: delete the line there.";
+
 /// What an internal error (exit 101) adds below its mechanism.
 const INTERNAL_REPORT: &str = "This is a bug in mt, not a problem with your input or your \
      command line. Please report it, with the command you ran and this message.";
@@ -176,10 +190,7 @@ impl fmt::Display for Refusal {
                 writeln!(f, "  {line}")?;
             }
             writeln!(f)?;
-            let block = mnemonic_io_lib::remedy::history_purge_block(&format!(
-                "{} {}",
-                self.prog, self.verb
-            ));
+            let block = purge_block(&format!("{} {}", self.prog, self.verb));
             for line in block.lines() {
                 writeln!(f, "  {line}")?;
             }

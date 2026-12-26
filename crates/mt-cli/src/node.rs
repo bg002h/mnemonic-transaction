@@ -27,6 +27,36 @@ static SAID: AtomicBool = AtomicBool::new(false);
 /// `--offline` was given: no `bitcoin-cli` is ever run.
 static OFFLINE: AtomicBool = AtomicBool::new(false);
 
+/// Say so on stderr when a `bitcoin-cli` keeps `mt` waiting.
+static SAY_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// From here on a slow answer is named on stderr, once. Not for `--json`, whose
+/// document may go to that stream.
+pub fn say_when_waiting() {
+    SAY_WAITING.store(true, Ordering::Relaxed);
+}
+
+/// While it lives, a thread waits to say whom `mt` waits for.
+fn waiting_note() -> std::sync::mpsc::Sender<()> {
+    let (answered, answer) = std::sync::mpsc::channel::<()>();
+    if SAY_WAITING.load(Ordering::Relaxed) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            use std::sync::mpsc::RecvTimeoutError;
+            let slow = answer.recv_timeout(std::time::Duration::from_secs(3));
+            if slow == Err(RecvTimeoutError::Timeout) && SAY_WAITING.swap(false, Ordering::Relaxed)
+            {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "mt: waiting for bitcoin-cli to answer. To go on without a node, stop this\n    \
+                     and run it again with --offline."
+                );
+            }
+        });
+    }
+    answered
+}
+
 /// `--offline` (ruling 2026-11-26, exit-code spec §2b item 1): from here on
 /// [`Node::find`] runs nothing and answers "no node", even with a
 /// `bitcoin-cli` on `PATH`. The run then takes the no-node path, and its
@@ -284,6 +314,7 @@ impl Node {
                 return Reply::Failed(None);
             }
         };
+        let _answered = waiting_note();
         let mut broke = None;
         if let Some(stdin) = child.stdin.as_mut() {
             for a in args {

@@ -193,7 +193,7 @@ fn every_mixture_of_two_signings_shows_another_number() {
     for picked in 0..=all {
         let mut mix = a.clone();
         for (bit, &i) in differ.iter().enumerate() {
-            if picked >> bit & 1 == 1 {
+            if (picked >> bit) & 1 == 1 {
                 mix[i].clone_from(&b[i]);
             }
         }

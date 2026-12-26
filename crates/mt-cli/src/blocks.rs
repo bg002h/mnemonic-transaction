@@ -146,7 +146,8 @@ pub fn verify_the_steel(form: Form) -> Warning {
             "when you are done, verify the ENGRAVING — not this output.",
             "SCAN the cut symbol with an ordinary QR reader. The QR holds the raw \
              transaction bytes. If your reader saves those bytes, write them as \
-             hex first:\n\n    \
+             hex first. The first line keeps other users from reading the file:\n\n    \
+             umask 077\n    \
              xxd -p scanned.bin > scanned.hex\n\n\
              mt refuses the unconverted bytes; that refusal says nothing against \
              the plate. Then run:\n\n    \
@@ -400,11 +401,16 @@ pub fn redirected_output_warning(
                 "{subject} went into {} — and {are} BEARER, exactly like the plate.",
                 crate::validate::shown_path("--out", p)
             ),
-            "mt created that file mode 0600, so only its owner can read it \
-             today — that is what --out is for, and a shell redirect cannot do \
-             it. The mode still becomes dangerous the moment the file is \
-             copied, moved into a backup, or its parent relaxed."
-                .to_string(),
+            if cfg!(unix) {
+                "mt created that file mode 0600, so only its owner can read it \
+                 today — that is what --out is for, and a shell redirect cannot do \
+                 it. The mode still becomes dangerous the moment the file is \
+                 copied, moved into a backup, or its parent relaxed."
+            } else {
+                "On this system mt sets no permissions: the file has those of its \
+                 folder. Check who can read it."
+            }
+            .to_string(),
         ),
         None => (
             format!(
@@ -431,8 +437,11 @@ pub fn redirected_output_warning(
             "{where_it_went} Wherever that is, anyone who reads it can broadcast \
          this transaction: it is the engraving, in a form that copies itself.\n\
          \n\
-         {when}: `shred -u <file>` on Linux, `rm -P <file>` on macOS. Plain \
-         `rm` unlinks the name and leaves the bytes. And check it is not already \
+         {when}. On Linux `shred -u <file>` overwrites it, but not on btrfs, ZFS \
+         or another file system that writes changes to a new place. macOS and \
+         Windows have no command that overwrites one file: `rm -P` does nothing. \
+         Deleting takes away the name; the old bytes can stay on the disk, and only \
+         an encrypted disk hides them. And check it is not already \
          in a backup, a sync folder, or your editor's undo history."
         ),
     )

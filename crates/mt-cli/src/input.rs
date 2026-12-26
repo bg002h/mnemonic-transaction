@@ -35,6 +35,36 @@ const PSBT_MAGIC: &[u8] = b"psbt\xff";
 /// RECOGNISED by decoding (T23).
 pub(crate) const PSBT_BASE64_STEM: &str = "cHNidP";
 
+/// A file in UTF-16, which `>` makes in Windows PowerShell 5.1: named, with the way
+/// on. It begins with a byte order mark, as no PSBT, hex or `mt1` string does.
+/// `command` is the call that reads the converted text.
+pub fn utf16_guard(raw: &[u8], verb: &str, command: &str) -> Result<(), Refusal> {
+    if !raw.starts_with(&[0xff, 0xfe]) && !raw.starts_with(&[0xfe, 0xff]) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Exit::INVALID,
+        verb,
+        "§8.2e",
+        "the input is UTF-16 text",
+        "mt reads UTF-8. Windows PowerShell 5.1 writes UTF-16 with `>`. Convert it on \
+         the way, with your file's name in place of tx.txt.",
+    )
+    .with_verbatim(format!(
+        "iconv -f UTF-16 -t UTF-8 tx.txt | {command}\n\n\
+         or in Windows PowerShell:\n\n\
+         Get-Content tx.txt | {command}"
+    )))
+}
+
+/// Take a UTF-8 byte order mark off the front, as some editors write it.
+pub fn without_mark(mut raw: Vec<u8>) -> Vec<u8> {
+    if raw.starts_with(&[0xef, 0xbb, 0xbf]) {
+        raw.drain(..3);
+    }
+    raw
+}
+
 /// Sniff, in the order §8.2e rules.
 pub fn sniff(raw: &[u8]) -> Result<Input, Refusal> {
     // 1. Trim leading/trailing whitespace including CRLF. NOT interior — see below.

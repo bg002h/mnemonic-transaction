@@ -138,7 +138,9 @@ impl Status {
                 "LIVE — every input unspent in the UTXO set (mempool not consulted;\n          \
                  a conflicting spend may already be in flight)"
             }
-            Self::Dead => "DEAD — an input was spent by someone else. The engraving is scrap",
+            Self::Dead => {
+                "DEAD — an input was spent by another transaction. The engraving is scrap"
+            }
             Self::Pending => {
                 "PENDING — this node knows no confirmed parent for an input.\n          \
                  If the node is still syncing, wait and run mt again"
@@ -155,6 +157,36 @@ impl Status {
                 "UNKNOWN — an input is not in the UTXO set, its parent confirmed, and this\n                           node has not reported its -txindex synced: mt cannot tell whether this\n                           transaction is already mined or someone else spent the input. mt will\n                           not guess DEAD. Run mt again once getindexinfo shows the txindex synced\n                           (Bitcoin Core before 0.21 has no getindexinfo: point mt at a newer node)"
             }
         }
+    }
+}
+
+/// What a legacy payment that looks dead may be, and what a second payment is then.
+pub const MAY_BE_THIS_ONE: &str = "It may be this very payment: with a legacy input a transaction \
+     can confirm under another txid. Look for its outputs before you pay again, or you pay twice.";
+
+/// A payment that is done, can never be made, or has to wait: said as a warning, for
+/// `--quiet` prints no `STATUS` row.
+pub fn status_warning(status: Status, tx: &Transaction) -> Option<crate::refusal::Warning> {
+    use crate::refusal::Warning;
+    match status {
+        Status::AlreadyConfirmed => Some(Warning::new(
+            "this transaction is already in a block.",
+            "The payment is done: there is nothing left to send or to engrave.",
+        )),
+        Status::Dead => Some(Warning::new(
+            "another transaction spent an input of this one, so it can never be sent.",
+            if tx.input.iter().any(|i| i.witness.is_empty()) {
+                format!("The engraving is scrap. {MAY_BE_THIS_ONE}")
+            } else {
+                "The engraving is scrap.".to_string()
+            },
+        )),
+        Status::Pending => Some(Warning::new(
+            "an input spends a coin that is not in a block yet.",
+            "This transaction cannot confirm before the one that makes the coin does. If \
+             that one never does, this one is worth nothing.",
+        )),
+        _ => None,
     }
 }
 
@@ -755,6 +787,7 @@ pub fn no_node_warning(
     txid: &str,
     has_legacy: bool,
     fee_known: bool,
+    coins: &[(String, Option<u64>, Provenance)],
     from: ReadFrom,
 ) -> String {
     let mut s = String::new();
@@ -835,20 +868,42 @@ pub fn no_node_warning(
     } else {
         "ALL FOUR AT ONCE"
     };
-    let _ = writeln!(s, "         TO RESOLVE {resolves}, either:");
+    let _ = writeln!(s, "         TO RESOLVE {resolves}:");
     if crate::node::is_offline() {
         let _ = writeln!(
             s,
-            "           - run mt inspect again without --offline, with a bitcoind reachable, or"
+            "           - run mt inspect again without --offline, with a bitcoind reachable"
         );
     } else {
         let _ = writeln!(
             s,
-            "           - run mt inspect again with a bitcoind reachable, or"
+            "           - run mt inspect again with a bitcoind reachable"
         );
     }
-    let _ = writeln!(s, "           - look this txid up in any block explorer:");
+    let _ = writeln!(s);
+    let _ = writeln!(s, "         WITHOUT A NODE, look up in any block explorer:");
+    let _ = writeln!(
+        s,
+        "           - this txid. If it is there, the payment was sent. \"Not found\" is\n\
+         \x20            what a transaction that was never sent looks like: it says nothing\n\
+         \x20            of the coins"
+    );
     let _ = writeln!(s, "               {txid}");
+    let _ = writeln!(
+        s,
+        "           - the coins it spends: was one of them spent already?"
+    );
+    const NAMED: usize = 10;
+    for (coin, _, _) in coins.iter().take(NAMED) {
+        let _ = writeln!(s, "               {coin}");
+    }
+    if coins.len() > NAMED {
+        let _ = writeln!(
+            s,
+            "               and {} more: mt inspect --json lists them all",
+            coins.len() - NAMED
+        );
+    }
     // §10.20's caveat, at the ONE moment it is asked: the explorer has just been
     // named, and "no such transaction" is about to look like lost money.
     // ONLY WHERE IT CAN HAPPEN. Third-party malleability is a LEGACY-input
@@ -962,8 +1017,12 @@ mod tests {
                 .render()
                 .contains("ALREADY CONFIRMED")
         );
-        assert!(!Status::AlreadyConfirmed.render().contains("someone else"));
-        assert!(Status::Dead.render().contains("someone else"));
+        assert!(
+            !Status::AlreadyConfirmed
+                .render()
+                .contains("another transaction")
+        );
+        assert!(Status::Dead.render().contains("another transaction"));
     }
 
     #[test]
@@ -973,6 +1032,7 @@ mod tests {
             "deadbeef",
             true,
             false,
+            &[],
             ReadFrom::Strings,
         );
         assert!(w.contains("run mt inspect again with a bitcoind"));

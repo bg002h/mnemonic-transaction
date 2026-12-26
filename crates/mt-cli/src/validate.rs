@@ -408,6 +408,49 @@ pub fn dust_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
     })
 }
 
+/// Coins sent to an output that nobody can spend (Core's `IsUnspendable`).
+pub fn burn_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
+    tx.output.iter().enumerate().filter_map(|(n, o)| {
+        if !o.script_pubkey.is_op_return() || o.value == bitcoin::Amount::ZERO {
+            return None;
+        }
+        Some(Warning::new(
+            format!(
+                "output {n} puts {} into an OP_RETURN: nobody can ever spend it.",
+                btc(o.value.to_sat())
+            ),
+            "These coins are lost when this transaction confirms. Bitcoin Core 25 and newer \
+             do not send it unless the maxburnamount of sendrawtransaction allows the amount. \
+             If this is not what you want, build the transaction again.",
+        ))
+    })
+}
+
+/// An outpoint that two inputs spend: `encode` refuses it (§8.2b).
+fn twice_spent_warning(tx: &Transaction) -> Option<Warning> {
+    let mut seen = std::collections::BTreeMap::new();
+    tx.input.iter().enumerate().find_map(|(n, i)| {
+        let first = seen.insert(i.previous_output, n)?;
+        Some(Warning::new(
+            format!(
+                "inputs {first} and {n} spend the same coin, so no node will ever accept this \
+                 transaction."
+            ),
+            "These bytes can never be broadcast, whatever the fee or the node.",
+        ))
+    })
+}
+
+/// What the amounts and the inputs alone say against a transaction, for the verbs
+/// that read one: [`output_range_warning`] first.
+pub fn money_warnings(tx: &Transaction) -> Vec<Warning> {
+    output_range_warning(tx)
+        .into_iter()
+        .chain(twice_spent_warning(tx))
+        .chain(burn_warnings(tx))
+        .collect()
+}
+
 /// Call after `non_witness_utxo_guard` has checked every full parent.
 /// Exact script reuse is observable even though wallet ownership is unknown.
 /// As with input values, prefer the full parent to the witness record.
@@ -1102,9 +1145,7 @@ pub fn warning_block(
         out.push_str(&format!("        {c}\n"));
     }
     out.push('\n');
-    out.push_str(&mnemonic_io_lib::remedy::history_purge_block(
-        &purge_surface(argv),
-    ));
+    out.push_str(&crate::refusal::purge_block(&purge_surface(argv)));
     out.push_str("\n\n");
     out
 }
@@ -1664,9 +1705,9 @@ pub fn grants_write(mode: u32) -> bool {
 /// Every other refusal and warning mt makes is platform-independent and
 /// unaffected; this is the ONE check that does not run here.
 #[cfg(not(unix))]
-pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
+pub fn file_mode_warning(path: Option<&std::path::Path>, flag: &str) -> Option<Warning> {
     let what = match path {
-        Some(_) => "the --in file".to_string(),
+        Some(_) => format!("the {flag} file"),
         None => "the redirected input".to_string(),
     };
     Some(Warning::new(
@@ -1684,12 +1725,12 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
 }
 
 #[cfg(unix)]
-pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
+pub fn file_mode_warning(path: Option<&std::path::Path>, flag: &str) -> Option<Warning> {
     use std::os::unix::io::AsRawFd;
 
     let (md, label) = match path {
         // §6j J9: a file is named by its flag, never by its path.
-        Some(p) => (std::fs::metadata(p).ok()?, "the --in file".to_string()),
+        Some(p) => (std::fs::metadata(p).ok()?, format!("the {flag} file")),
         None => {
             let f = std::io::stdin();
             let md = std::fs::File::from(
@@ -1758,8 +1799,7 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
         ),
         format!(
             "A finalized transaction is BEARER. {hazard} It is exactly as \
-         dangerous as the plate you are about to \
-         cut.\n\nWHAT THIS DID NOT CHECK (F-252): only the file's own mode was \
+         dangerous as the plate.\n\nWHAT THIS DID NOT CHECK (F-252): only the file's own mode was \
          measured. If a directory above it denies search to others — a 0700 home \
          directory does — then nobody else can open it today, and this warning is \
          about a mode that becomes dangerous the moment the file is moved, copied \
@@ -1981,19 +2021,31 @@ pub fn stdout_mode_warning(mode: Option<u32>) -> Option<Warning> {
 /// parent sitting unconfirmed in the mempool that is a false statement of fact
 /// inside a refusal, since `include_mempool` is `false` by ruling and `null` is
 /// the *expected* answer there. **A mempool-only parent is a WARNING.**
-pub fn spent_input_guard(n: usize, outpoint: &str, parent_confirmed: bool) -> Result<(), Refusal> {
+pub fn spent_input_guard(
+    n: usize,
+    outpoint: &str,
+    parent_confirmed: bool,
+    legacy: bool,
+) -> Result<(), Refusal> {
     if !parent_confirmed {
         return Ok(());
     }
+    let maybe = if legacy {
+        format!(" {}", crate::report::MAY_BE_THIS_ONE)
+    } else {
+        String::new()
+    };
     Err(Refusal::new(
         Exit::NO,
         "encode",
         "§8.5",
         format!("input {n} ({outpoint}) is not in the UTXO set"),
-        "gettxout returned null for this outpoint AND its parent transaction is \
-         confirmed, so the output was spent or never existed. This transaction \
-         can never be broadcast — engraving it would produce a plate that looks \
-         like a backup and is not one.",
+        format!(
+            "gettxout returned null for this outpoint AND its parent transaction is \
+             confirmed, so the output was spent or never existed. This transaction \
+             can never be broadcast — engraving it would produce a plate that looks \
+             like a backup and is not one.{maybe}"
+        ),
     )
     .with_remedy("Build a new transaction from outputs that are still unspent."))
 }

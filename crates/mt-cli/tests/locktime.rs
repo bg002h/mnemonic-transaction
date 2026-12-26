@@ -349,16 +349,13 @@ fn mt_t1_node_relative_answer_no_node_texts_do_not_promise() {
         "{locked}"
     );
     assert!(
-        locked.contains("TO RESOLVE ALL BUT THE RELATIVE LOCK, either:"),
+        locked.contains("TO RESOLVE ALL BUT THE RELATIVE LOCK:"),
         "{locked}"
     );
     assert!(!locked.contains("ALL FOUR"), "{locked}");
 
     let plain = inspect(&with_locktime(96));
-    assert!(
-        plain.contains("TO RESOLVE ALL FOUR AT ONCE, either:"),
-        "{plain}"
-    );
+    assert!(plain.contains("TO RESOLVE ALL FOUR AT ONCE:"), "{plain}");
     assert!(!plain.contains("relative lock"), "{plain}");
     let plain = flat(&encode_stderr(&with_locktime(96)));
     assert!(!plain.contains("relative lock"), "{plain}");
