@@ -349,9 +349,16 @@ fn repair(
     partial_unreadable_guard(&set, &read, VERB)?;
     padding_guard(&set.chunks, VERB)?;
     let mut findings = Vec::new();
+    // Of the whole transaction, where no string is missing.
+    let mut signed_copy = None;
+    let mut money = Vec::new();
     if let Some(bytes) = set.bytes() {
         content_id_guard(&bytes, &set.chunks, VERB)?;
         findings = crate::cli::signature_findings(&bytes, &[]);
+        if let Ok(tx) = bitcoin::consensus::deserialize::<bitcoin::Transaction>(&bytes) {
+            signed_copy = Some(crate::report::signed_copy(&tx));
+            money = crate::validate::money_warnings(&tx);
+        }
     }
 
     // Every check passed: only now is the bit noted.
@@ -372,7 +379,19 @@ fn repair(
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
     }
+    // The checksums and the txid pass a wrong correction in a signature. This number
+    // shows it, to one who has the plate's.
+    if let Some(n) = signed_copy {
+        let _ = writeln!(
+            notices,
+            "SIGNED COPY {n}\n  Compare it with that line on the plate, if there is one. If it differs, a\n  \
+             string is wrong, or it is of another signing of the same transaction.\n"
+        );
+    }
     // Each ends with its own newline; one more sets it off from what follows.
+    for w in &money {
+        let _ = writeln!(notices, "{w}");
+    }
     crate::cli::say_findings(&findings, |_| false, &mut notices);
     let _ = call.io.stderr.write_all(&notices);
 

@@ -38,9 +38,9 @@ const MAX_DEPTH: usize = 128;
 /// may check one signature for each 50 bytes of its witness, and one more.
 const SIGNATURE_WEIGHT: i64 = 50;
 
-/// The work that is left for one transaction, over all its inputs and all the walks
-/// of each, in bytes copied. A step is taken as 64 of them, a hash as 16 for each
-/// byte it reads. The whole is about a second.
+/// The work that is left for one transaction, over all its inputs, in bytes copied. A
+/// step is taken as 64 of them, a hash as 16 for each byte it reads. The whole is
+/// about a second.
 pub struct Work(u64);
 
 impl Default for Work {
@@ -71,20 +71,14 @@ pub fn is_pay_to_anchor(script: &Script) -> bool {
 pub enum Verdict {
     /// The script succeeds if every signature that is there is good.
     Holds,
-    /// It fails whatever the signatures are.
-    Fails {
-        /// It would succeed with a signature where an empty item stands for one.
-        signatures_missing: bool,
-    },
+    /// It fails, even if every signature that is there is good: one is missing, or they
+    /// do not fit the script.
+    Fails,
     /// `mt` cannot tell.
     Unknown,
     /// The [`Work`] was used up before there was an answer.
     TooMuch,
 }
-
-const FAILS: Verdict = Verdict::Fails {
-    signatures_missing: false,
-};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rules {
@@ -106,18 +100,19 @@ impl Rules {
 pub fn verdict(input: &TxIn, spent: Option<&Script>, work: &mut Work) -> Verdict {
     // Core runs the scriptSig first, as a script of its own.
     if input.script_sig.len() > MAX_SCRIPT {
-        return FAILS;
+        return Verdict::Fails;
     }
     let pushed = pushes(&input.script_sig);
     if pushed.as_ref().is_some_and(|p| too_many_or_large(p)) {
-        return FAILS;
+        return Verdict::Fails;
     }
     let witness: Vec<Vec<u8>> = input.witness.to_vec();
     match spent {
-        Some(s) if is_pay_to_anchor(s) => Verdict::Holds,
         Some(s) if s.is_witness_program() => {
             if !input.script_sig.is_empty() {
-                FAILS
+                Verdict::Fails
+            } else if is_pay_to_anchor(s) {
+                Verdict::Holds
             } else if s.is_p2tr() {
                 taproot(&input.witness, work)
             } else {
@@ -126,19 +121,19 @@ pub fn verdict(input: &TxIn, spent: Option<&Script>, work: &mut Work) -> Verdict
         }
         Some(s) if s.is_p2sh() => {
             let Some(mut items) = pushed else {
-                return FAILS;
+                return Verdict::Fails;
             };
             let Some(redeem) = items.pop() else {
-                return FAILS;
+                return Verdict::Fails;
             };
             if ScriptBuf::new_p2sh(&Script::from_bytes(&redeem).script_hash()).as_script() != s {
-                return FAILS;
+                return Verdict::Fails;
             }
             behind_a_script_hash(&redeem, items, witness, work)
         }
         Some(s) => match pushed {
             Some(items) if witness.is_empty() => walk(s, items, Rules::Legacy, work),
-            Some(_) => FAILS,
+            Some(_) => Verdict::Fails,
             None => Verdict::Unknown,
         },
         None => by_the_items(input, pushed, witness, work),
@@ -219,14 +214,14 @@ fn behind_a_script_hash(
         if items.is_empty() {
             version_0(script, witness, work)
         } else {
-            FAILS
+            Verdict::Fails
         }
     } else if script.is_witness_program() {
         Verdict::Unknown
     } else if witness.is_empty() {
         walk(script, items, Rules::Legacy, work)
     } else {
-        FAILS
+        Verdict::Fails
     }
 }
 
@@ -238,12 +233,12 @@ fn is_version_0(s: &Script) -> bool {
 fn version_0(program: &Script, mut witness: Vec<Vec<u8>>, work: &mut Work) -> Verdict {
     if program.is_p2wpkh() {
         let [_, key] = witness.as_slice() else {
-            return FAILS;
+            return Verdict::Fails;
         };
         let script = key_hash_script(key);
         // `OP_DUP OP_HASH160 <hash> ...` against `OP_0 <hash>`.
         if script.as_bytes()[3..23] != program.as_bytes()[2..22] {
-            return FAILS;
+            return Verdict::Fails;
         }
         return walk(&script, witness, Rules::V0, work);
     }
@@ -251,10 +246,10 @@ fn version_0(program: &Script, mut witness: Vec<Vec<u8>>, work: &mut Work) -> Ve
         return Verdict::Unknown;
     }
     let Some(last) = witness.pop() else {
-        return FAILS;
+        return Verdict::Fails;
     };
     if sha256::Hash::hash(&last).to_byte_array() != program.as_bytes()[2..] {
-        return FAILS;
+        return Verdict::Fails;
     }
     walk(Script::from_bytes(&last), witness, Rules::V0, work)
 }
@@ -266,16 +261,16 @@ fn taproot(whole: &Witness, work: &mut Work) -> Verdict {
         witness.pop();
     }
     let Some(last) = witness.pop() else {
-        return FAILS;
+        return Verdict::Fails;
     };
     let Some(leaf) = witness.pop() else {
         return match sig_shape(&last, SigCtx::Taproot) {
             Some(_) => Verdict::Holds,
-            None => FAILS,
+            None => Verdict::Fails,
         };
     };
     if last.len() < 33 || (last.len() - 33) % 32 != 0 || last.len() > 33 + 32 * MAX_DEPTH {
-        return FAILS;
+        return Verdict::Fails;
     }
     if last[0] & 0xfe != 0xc0 {
         return Verdict::Unknown;
@@ -398,32 +393,7 @@ struct Walk<'a> {
     branches: Branches,
     stack: Vec<Vec<u8>>,
     alt: Vec<Vec<u8>>,
-    /// The empty items read as signatures so far.
-    empty: usize,
-    /// Those of them, by that count, that are taken as good ones.
-    filled: Filled,
 }
-
-/// Which empty items a walk takes as good signatures.
-#[derive(Clone, Copy)]
-enum Filled {
-    /// The ones whose bit is set.
-    Bits(u64),
-    /// The first so many.
-    First(usize),
-}
-
-impl Filled {
-    fn holds(self, n: usize) -> bool {
-        match self {
-            Filled::Bits(b) => n < 64 && (b >> n) & 1 == 1,
-            Filled::First(k) => n < k,
-        }
-    }
-}
-
-/// More empty items than this are not tried in every combination.
-const TRIED: usize = 6;
 
 fn walk(script: &Script, items: Vec<Vec<u8>>, rules: Rules, work: &mut Work) -> Verdict {
     // In a tapscript an `OP_SUCCESS` goes before every limit. A version 0 script that
@@ -434,68 +404,36 @@ fn walk(script: &Script, items: Vec<Vec<u8>>, rules: Rules, work: &mut Work) -> 
         return if rules.tapscript() && !knows_every_opcode(script) {
             Verdict::Unknown
         } else {
-            FAILS
+            Verdict::Fails
         };
     }
-    let (good, empty) = match pass(script, &items, rules, Filled::Bits(0), work) {
-        (Ok(good), empty) => (good, empty),
-        (Err(Stop::Fails), empty) => (false, empty),
-        (Err(Stop::Unknown), _) => return Verdict::Unknown,
-        (Err(Stop::TooMuch), _) => return Verdict::TooMuch,
-    };
-    if good {
-        return Verdict::Holds;
-    }
-    if !knows_every_opcode(script) {
-        return Verdict::Unknown;
-    }
-    if empty == 0 {
-        return FAILS;
-    }
-    // A walk with a signature filled in may read further, so the first `TRIED`
-    // places are tried whatever `empty` is. A `multi_a` counts: any of its places do.
-    let some = (1..1u64 << TRIED).map(Filled::Bits);
-    for filled in some.chain((TRIED..=100).map(Filled::First)) {
-        match pass(script, &items, rules, filled, work).0 {
-            Ok(true) => {
-                return Verdict::Fails {
-                    signatures_missing: true,
-                };
-            }
-            Err(Stop::TooMuch) => return Verdict::TooMuch,
-            _ => {}
-        }
-    }
-    FAILS
-}
-
-/// One walk: does the script succeed, and how many empty items it read as signatures.
-fn pass(
-    script: &Script,
-    items: &[Vec<u8>],
-    rules: Rules,
-    filled: Filled,
-    work: &mut Work,
-) -> (Result<bool, Stop>, usize) {
     if items.iter().any(|e| work.step(e.len()).is_err()) {
-        return (Err(Stop::TooMuch), 0);
+        return Verdict::TooMuch;
     }
     let mut w = Walk {
         rules,
         work,
         ops: 0,
         branches: Branches::default(),
-        stack: items.to_vec(),
+        stack: items,
         alt: Vec::new(),
-        empty: 0,
-        filled,
     };
-    let end = w.run(script).map(|()| {
+    match w.run(script) {
         // A witness must leave exactly one item (BIP-141, BIP-342).
-        let clean = rules == Rules::Legacy || w.stack.len() == 1;
-        clean && w.stack.last().is_some_and(|e| truth(e))
-    });
-    (end, w.empty)
+        Ok(()) if w.stack.last().is_some_and(|e| truth(e)) => {
+            if rules == Rules::Legacy || w.stack.len() == 1 {
+                return Verdict::Holds;
+            }
+        }
+        Ok(()) | Err(Stop::Fails) => {}
+        Err(Stop::Unknown) => return Verdict::Unknown,
+        Err(Stop::TooMuch) => return Verdict::TooMuch,
+    }
+    if knows_every_opcode(script) {
+        Verdict::Fails
+    } else {
+        Verdict::Unknown
+    }
 }
 
 /// A failure counts only where the whole script is one this file can walk: past the
@@ -569,12 +507,6 @@ impl Walk<'_> {
         if good { Ok(()) } else { Err(Stop::Fails) }
     }
 
-    /// An empty item read as a signature: is it one of those taken as good?
-    fn take_empty(&mut self) -> bool {
-        self.empty += 1;
-        self.filled.holds(self.empty - 1)
-    }
-
     /// One signature against one key.
     fn signature(&mut self, sig: &[u8], key: &[u8]) -> Result<bool, Stop> {
         if let Rules::Tapscript { weight } = &mut self.rules {
@@ -592,7 +524,7 @@ impl Walk<'_> {
             }
         }
         if sig.is_empty() {
-            return Ok(self.take_empty());
+            return Ok(false);
         }
         let ctx = if self.rules.tapscript() {
             SigCtx::Taproot
@@ -622,11 +554,7 @@ impl Walk<'_> {
         let mut all = true;
         for _ in 0..needed {
             let sig = self.pop()?;
-            all &= if sig.is_empty() {
-                self.take_empty()
-            } else {
-                sig_shape(&sig, SigCtx::Ecdsa).is_some()
-            };
+            all &= sig_shape(&sig, SigCtx::Ecdsa).is_some();
         }
         // BIP-147: the item it reads too many is empty.
         let dummy = self.pop()?;

@@ -207,7 +207,8 @@ fn every_verb(tx: &Transaction) -> Vec<(&'static str, Run)> {
     ]
 }
 
-const HALF: &str = "input 0 is half-signed: its script fails with the ";
+const HALF: &str = "input 0 is not fully signed, or its signatures do not fit: \
+                    its script fails with the ";
 
 /// mt-half-signed-other-kinds-silent: a script that shows in the witness, other
 /// than the exact multisig template, and a signature too few. A warning in every
@@ -267,7 +268,7 @@ fn a_finished_script_gets_no_word() {
             assert_eq!(r.code, Some(OK), "{verb}: {all}");
             for word in [
                 "half-signed",
-                "does not satisfy",
+                "not fully signed",
                 "carries no signature",
                 "NOT be signed",
             ] {
@@ -288,13 +289,14 @@ fn a_spend_that_cannot_satisfy_its_known_script_is_warned_of() {
     let p2pkh = ScriptBuf::from(p2pkh);
     let tx = spend(&[(push(&der()), vec![])]);
     let whole = spend(&[([push(&der()), push(&key)].concat(), vec![])]);
-    let says = "input 0 does not satisfy the script it spends.";
+    let says = "input 0 is not fully signed, or its signatures do not fit: its script fails \
+                with the 1 signature it holds.";
     for verb in ["encode", "inspect"] {
         let r = run(&[verb], Some(&node(&p2pkh)), hex(&tx).as_bytes());
         assert_eq!(r.code, Some(OK), "{verb}: {}", r.err);
-        assert!(r.err.contains(says), "{verb}: {}", r.err);
+        assert!(flat(&r.err).contains(says), "{verb}: {}", r.err);
         let r = run(&[verb], Some(&node(&p2pkh)), hex(&whole).as_bytes());
-        assert!(!r.err.contains(says), "{verb}: {}", r.err);
+        assert!(!r.err.contains("not fully signed"), "{verb}: {}", r.err);
     }
 }
 
@@ -353,6 +355,20 @@ fn a_pay_to_anchor_input_needs_no_signature() {
     for verb in ["verify", "decode", "inspect"] {
         let r = run(&[verb], None, strings(&lone).as_bytes());
         assert!(flat(&r.err).contains("pay-to-anchor"), "{verb}: {}", r.err);
+    }
+}
+
+/// Bitcoin Core refuses a witness output's spend that has anything in its scriptSig.
+#[test]
+fn a_pay_to_anchor_input_with_a_script_sig_is_not_finished() {
+    let tx = spend(&[(push(&der()), vec![])]);
+    for verb in ["encode", "inspect"] {
+        let r = run(&[verb], Some(&node(&anchor())), hex(&tx).as_bytes());
+        assert!(
+            flat(&r.err).contains("input 0 is not fully signed"),
+            "{verb}: {}",
+            r.err
+        );
     }
 }
 
@@ -437,6 +453,32 @@ fn a_false_claim_of_a_psbt_does_not_refuse_a_finished_spend() {
     assert_eq!(r.code, Some(INVALID), "{}", r.err);
 }
 
+/// The whole transaction that made the coin, in the PSBT, proves the coin's script by
+/// its txid. A node that names another one does not outweigh it.
+#[test]
+fn a_script_that_the_txid_proves_goes_before_the_node() {
+    let mut parent = witness(&[schnorr()]);
+    parent.output[0].script_pubkey = p2tr();
+    let mut tx = witness(&[schnorr()]);
+    tx.input[0].previous_output.txid = parent.compute_txid();
+    let mut p = bitcoin::Psbt::deserialize(&psbt(&tx, &[p2tr()])).unwrap();
+    p.inputs[0].witness_utxo = None;
+    p.inputs[0].non_witness_utxo = Some(parent);
+    let lie = common::node_stub(
+        &format!(
+            r#"{{"value": 0.00090000, "scriptPubKey": {{"hex": "{}"}}}}"#,
+            p2wsh(&[0x51]).as_bytes().to_lower_hex_string()
+        ),
+        &[],
+    );
+    for verb in ["encode", "inspect"] {
+        let r = run(&[verb], Some(&lie), &p.serialize());
+        assert_eq!(r.code, Some(OK), "{verb}: {}", r.err);
+        assert!(!r.err.contains("no signature"), "{verb}: {}", r.err);
+        assert!(!r.err.contains("not fully signed"), "{verb}: {}", r.err);
+    }
+}
+
 /// mt-witness-utxo-claim-unsaid: said once for each input whose script is only the
 /// PSBT's word, and not where a node named it.
 #[test]
@@ -511,7 +553,7 @@ fn verify_says_that_the_file_is_half_signed() {
         (
             and(der()),
             and(vec![]),
-            "input 0 is half-signed: its script fails with the 1 signature it holds",
+            "input 0 is not fully signed, or its signatures do not fit: its script fails with the 1 signature it holds",
         ),
     ] {
         let f = tempfile::NamedTempFile::new().unwrap();
@@ -596,10 +638,10 @@ fn a_confirmed_transaction_gets_no_signature_warning() {
     ] {
         let set = strings(&tx);
         let r = run(args, Some(&other), set.as_bytes());
-        assert!(r.err.contains("half-signed") || r.out.contains("half-signed"));
+        assert!(r.err.contains("not fully signed") || r.out.contains("not fully signed"));
         let r = run(args, Some(&confirmed), set.as_bytes());
         assert_eq!(r.code, Some(OK), "{}", r.err);
-        assert!(!r.err.contains("half-signed"), "{args:?}: {}", r.err);
-        assert!(!r.out.contains("half-signed"), "{args:?}: {}", r.out);
+        assert!(!r.err.contains("not fully signed"), "{args:?}: {}", r.err);
+        assert!(!r.out.contains("not fully signed"), "{args:?}: {}", r.out);
     }
 }

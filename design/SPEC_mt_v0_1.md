@@ -498,7 +498,9 @@ overturned an earlier assumption and are marked.
    > a line of the legend (§5), `verify`, `decode` and `inspect` print it, and
    > `--json` has it as `signed_copy`. A PSBT that is not finalized has none
    > (`UNKNOWN`, `null`). `verify` without `--transaction` says to compare it
-   > with the line on the plate. The set id and the strings do not change.
+   > with the line on the plate, and so does `repair`, which prints it of a
+   > corrected set with no string missing. The set id and the strings do not
+   > change.
 
        mt verify: FAILED — 14 chunks, set 0x0e17e, every checksum holds,
                   but the transaction does not re-derive its id.
@@ -566,6 +568,17 @@ overturned an earlier assumption and are marked.
    `mt` refuses before it compares the txids, exit 2 (18 after a
    correction), as for a PSBT that is not finalized: "the supplied
    transaction has no signature for input N".
+   **Amended 2026-12-25:** the same holds of a file that is half-signed, or whose
+   script fails with the signatures it holds (§8.6 c): "the supplied transaction
+   is not signed: ...". An input that is empty in the file and in the set is no
+   fault of the file: it may spend a pay-to-anchor output (§8.3).
+
+   **All five verbs say what an input's signatures lack (2026-12-25).** `encode`
+   refuses or warns by §8.1, §8.3 and §8.6; `verify`, `decode`, `inspect` and
+   `repair` warn of the same in the same words and keep their exit code, with
+   `--quiet` and in `--json` too. The strings name no spent script; `decode` and
+   `inspect` take it from a node, `inspect` and `verify --transaction` from a
+   PSBT, by the order of §8.6 c. A transaction that a node has in a block gets no such warning.
    The `OK` line is printed only after that comparison passes. A failed
    comparison prints the notices and then the refusal, never the `OK` line.
 
@@ -3191,6 +3204,17 @@ exactly as permanent, as a machine-engraved one.
 
 3. **An unsigned or unfinalized transaction offered for engraving** → refuse. It
    cannot be broadcast, so it is not a backup.
+
+   **The spend of a pay-to-anchor output is finished without a signature
+   (2026-12-25).** The output's script is `OP_1 <4e73>`, and Bitcoin Core's
+   `CScript::IsPayToAnchor` names it; its input is empty, and nothing is missing.
+   So §8.1, this rule and §8.6 b pass an empty input whose spent script is known,
+   from a PSBT or a node, to be that one. Raw hex names no spent script: without
+   a node such an input is refused, and the refusal says that this kind of output
+   is the exception and that `mt` cannot see here whether the input spends one.
+   The reading verbs say the same in their warning. For this reason a node is
+   asked before §8.3 and §8.6 are decided for raw hex, and before §8.6 for a PSBT.
+   It is asked for the txid and the coins, never given the transaction.
 4. **Read the locktime FIELDS, compare against the chain if a node is there,
    and warn. Never refuse, never on a flag, and never by reading scripts.**
    Operator rulings 2026-08-23: *"Timelocking happens by user at their wallet
@@ -3686,6 +3710,38 @@ exactly as permanent, as a machine-engraved one.
       > signature-shaped element that the script never checks would pass. This
       > is a structural heuristic, not a proof, and the spec should not claim
       > more than that.
+
+   c. **Too few signatures, or signatures that do not fit (2026-12-25).** Three
+      answers, by what `mt` knows of the script:
+
+      - **An exact multisig template, with fewer signatures than it needs** →
+        refuse (§8.1): "input N is half-signed: K of M required signatures
+        present". A bare multisig's script is the spent output's own; where
+        nothing names it and an empty item stands where a signature belongs, the
+        refusal is "input N carries only some of its signatures".
+      - **A `scriptSig` of signatures alone, whose script is not known** → warn:
+        "mt cannot see how many signatures input N needs."
+      - **Every other script that is known** (from the witness, the `scriptSig`,
+        a PSBT or a node) → `mt` runs it once, opcode by opcode, by the rules and
+        limits of Bitcoin Core's `EvalScript`, and takes each item that is shaped
+        like a signature as a good one. If the script fails even so → warn:
+        "input N is not fully signed, or its signatures do not fit: its script
+        fails with the K signature(s) it holds." It is a warning and not a
+        refusal, because Core and not `mt` is the judge of a script.
+
+      The walk checks no signature against a key, and neither the transaction's
+      `nLockTime` nor its `nSequence` against `OP_CHECKLOCKTIMEVERIFY` or
+      `OP_CHECKSEQUENCEVERIFY`. So its silence is no proof, and §8.2 stands: `mt`
+      says what is missing where it can see it, never that a transaction is valid.
+      An unknown leaf version, witness version or `OP_SUCCESS` gets no answer
+      from it. All scripts of one transaction share a limit on the work; beyond
+      it `mt` says "mt cannot judge the script of input N." and goes on.
+
+      **Which script is believed.** First the one that the coin's txid proves (a
+      PSBT's `non_witness_utxo`, §8.2d). Then the node's. Then a PSBT's
+      `witness_utxo`, which nothing proves; where an input was judged by it, `mt`
+      says "input N: the script this was checked against is the PSBT's claim; mt
+      did not see the coin."
 
    > **Legacy inputs are ACCEPTED. Operator ruling 2026-08-23:** *"Do not
    > exclude legacy inputs. It is user responsibility to know their inputs for
@@ -4215,6 +4271,22 @@ signed PSBT.
     `d17e43bfca946be09034ac97e7950cdd50d3b5a3e3cf4bad5cb65516897978f6`, the top
     65 bits are `0x1a2fc877f9528d7c1`, the value occupies exactly 65 bits, and it
     differs from both constants already in use.
+
+    **The checksum register starts at `0x23181b3`, not at 1.** That is the start
+    value of BIP-93's `ms32_polymod`. The five values of the prefix are fed after
+    it, then the rest:
+
+        start     : 0x23181b3
+        prefix    : hrp_expand("mt") = 3 3 0 13 20
+        to read   : polymod(prefix, data, checksum) = MT_REGULAR_CONST
+        to write  : checksum = polymod(prefix, data, 0 0 0 0 0 0 0 0 0 0 0 0 0)
+                               XOR MT_REGULAR_CONST
+
+    `data` is every character after `mt1` up to the checksum, as numbers from 0 to
+    31. To write, 13 zeros stand in the place of the 13 characters of the checksum.
+    The result has 65 bits: 13 characters of 5 bits, highest bits first. A reader
+    that starts at 1 refuses every `mt1` string. `FORMAT_mt1_v1.md` section 4 has
+    the whole calculation.
 
     `MD_REGULAR_CONST` is hardcoded into checksum create and verify
     (`crates/md-codec/src/bch.rs`), so every constellation format needs its own.

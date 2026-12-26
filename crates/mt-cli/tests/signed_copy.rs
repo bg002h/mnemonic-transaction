@@ -135,6 +135,30 @@ fn encode_verify_decode_and_inspect_print_the_same_number() {
     );
 }
 
+/// `repair` prints the number of the set it corrected, if the set is complete: a wrong
+/// correction in a signature passes the checksum, and the txid too.
+#[test]
+fn repair_prints_the_number_of_a_complete_set() {
+    for tx in [payment(0x22), legacy()] {
+        let mut set = strings(&tx);
+        for wrong in [false, true] {
+            if wrong {
+                let last = set[1].pop().unwrap();
+                set[1].push(if last == 'q' { 'p' } else { 'q' });
+            }
+            let (_, err, _) = mt(&["repair"], set.join("\n").as_bytes());
+            assert_eq!(times(&err, &line(&tx)), 1, "{err}");
+            assert!(
+                err.contains("Compare it with that line on the plate, if there is one."),
+                "{err}"
+            );
+        }
+        // A set with a string missing has no transaction, and no number.
+        let (_, err, _) = mt(&["repair"], set[1..].join("\n").as_bytes());
+        assert!(!err.contains("SIGNED COPY"), "{err}");
+    }
+}
+
 /// A PSBT without all its signatures is no signed copy, and gets no number.
 #[test]
 fn an_unfinished_psbt_has_no_number() {

@@ -108,6 +108,20 @@ const DEAD: &str = "another transaction spent an input of this one, so it can ne
 const DONE: &str = "this transaction is already in a block.";
 const WAITS: &str = "an input spends a coin that is not in a block yet.";
 
+/// A node of another network knows no coin of a payment that is in order.
+#[test]
+fn a_coin_that_the_node_does_not_know_may_be_of_another_network() {
+    let stub = common::node_stub("", &[]);
+    let (raw, set) = (hex(&payment()), strings(&payment()));
+    for (verb, input) in [("encode", &raw), ("inspect", &raw), ("decode", &set)] {
+        let (_, err, _) = run(&[verb], Some(&stub), input.as_bytes());
+        let err = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        let says = "Check that the node is on this transaction's network: one of another \
+                    network knows none of its coins.";
+        assert_eq!(err.matches(says).count(), 1, "{verb}: {err}");
+    }
+}
+
 /// A STATUS row is not a warning, and `--quiet` prints no row.
 #[test]
 fn a_payment_that_is_done_or_dead_or_waits_is_warned_of() {
@@ -168,7 +182,7 @@ fn coins_in_an_op_return_are_warned_of() {
     both_ways("decode", None, &set, says);
     both_ways("inspect", None, &set, says);
     both_ways("inspect", None, &raw, says);
-    for (verb, input) in [("encode", &raw), ("verify", &set)] {
+    for (verb, input) in [("encode", &raw), ("verify", &set), ("repair", &set)] {
         let (_, err, code) = run(&[verb], None, input.as_bytes());
         assert_eq!(code, Some(OK), "{err}");
         assert_eq!(err.matches(&format!("WARNING: {says}")).count(), 1, "{err}");
@@ -193,7 +207,7 @@ fn too_many_coins_and_an_input_twice_are_warned_of_in_every_reading_verb() {
         ),
     ] {
         let set = strings(&tx);
-        for verb in ["decode", "verify", "inspect"] {
+        for verb in ["decode", "verify", "inspect", "repair"] {
             let (_, err, code) = run(&[verb], None, set.as_bytes());
             assert_eq!(code, Some(OK), "{verb}: {err}");
             assert_eq!(err.matches(says).count(), 1, "{verb}: {err}");

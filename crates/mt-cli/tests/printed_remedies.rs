@@ -162,6 +162,28 @@ confirmed one needs a node with -txindex, or the block hash after `false`) and p
     }
 }
 
+/// mt-txid-0x-advice: Bitcoin Core takes a txid of 64 characters and nothing in front,
+/// so the advice to fetch it says to leave the 0x out. Without a 0x it does not.
+#[test]
+fn a_txid_with_0x_in_front_is_to_be_given_to_core_without() {
+    let (own, _) = common::fixture_txids(&base());
+    for verb in ["encode", "inspect", "decode", "verify"] {
+        for (front, wanted) in [("", 0), ("0x", 1), ("0X", 1)] {
+            let f = file_with(&format!("{front}{own}"));
+            let o = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(INVALID), "{verb}: {err}");
+            let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                flat.matches("Leave out the 0x in front: bitcoin-cli does not take it.")
+                    .count(),
+                wanted,
+                "{verb} {front}: {err}"
+            );
+        }
+    }
+}
+
 /// Row 3 (guard, GREEN on base; pins T15). Core's whole `finalizepsbt` answer
 /// is still refused, and the remedy as now printed works: its `hex` field
 /// encodes.

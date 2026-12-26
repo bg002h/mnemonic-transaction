@@ -279,7 +279,8 @@ fn decode_and_inspect_warn_of_signatures_as_verify_does() {
 
 /// `verify` runs `encode`'s satisfaction guard, as a warning
 /// (mt-repair-verify-satisfaction-check): it warns of a set whose raw hex
-/// `encode` refuses there, in the same words, and of no other.
+/// `encode` refuses there, in the same words, and of no other but those that `encode`
+/// warns of.
 #[test]
 fn verify_warns_where_encode_of_the_raw_hex_refuses_the_signatures() {
     let mut warned = 0;
@@ -296,11 +297,15 @@ fn verify_warns_where_encode_of_the_raw_hex_refuses_the_signatures() {
                 assert!(err.contains(&format!("WARNING: {what}")), "{what}:\n{err}");
             }
             // "NOT CHECKED: the signatures" stands on every set with a witness.
-            None => assert!(
-                !err.lines()
-                    .any(|l| l.contains("WARNING:") && l.to_lowercase().contains("signature")),
-                "{err}"
-            ),
+            None => {
+                let heads = |text: &str| -> Vec<String> {
+                    text.lines()
+                        .filter(|l| l.contains("WARNING: input ") && l.contains("signature"))
+                        .map(str::to_string)
+                        .collect()
+                };
+                assert_eq!(heads(&err), heads(&refusal), "{err}");
+            }
         }
     }
     assert!(warned > 0);

@@ -165,7 +165,10 @@ fn said(text: &str, inputs: usize) -> Set {
             (" holds a signature and not the public key", Said::NotSigned),
             (" carries only some of its signatures", Said::NotSigned),
             (" is half-signed: ", Said::NotSigned),
-            (" does not satisfy the script it spends", Said::NotSigned),
+            (
+                " is not fully signed, or its signatures do not fit: ",
+                Said::NotSigned,
+            ),
             (" may NOT be signed", Said::Unsure),
             (": signature recognition is uncertain", Said::Unsure),
             (" is signed with sighash 0x", Said::HashType),

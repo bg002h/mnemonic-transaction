@@ -971,7 +971,8 @@ fn mt_verify_transaction_given_strings() {
     assert!(err.contains("--transaction matches"), "{err}");
 }
 
-/// mt-txid-0x-prefix: a txid behind `0x` gets the answer the bare one gets.
+/// mt-txid-0x-prefix: a txid behind `0x` gets the answer the bare one gets, and is
+/// to be given to Bitcoin Core without it.
 #[test]
 fn mt_txid_0x_prefix() {
     let txid = "4f".repeat(32);
@@ -991,7 +992,11 @@ fn mt_txid_0x_prefix() {
             bare.2
         );
         for prefix in ["0x", "0X"] {
-            assert_eq!(answer(format!("{prefix}{txid}\n")), bare, "{verb} {prefix}");
+            let mut with = answer(format!("{prefix}{txid}\n"));
+            let sentence = "  Leave out the 0x in front: bitcoin-cli does not take it.\n  \n";
+            assert_eq!(with.2.matches(sentence).count(), 1, "{verb}: {}", with.2);
+            with.2 = with.2.replace(sentence, "");
+            assert_eq!(with, bare, "{verb} {prefix}");
         }
     }
 }

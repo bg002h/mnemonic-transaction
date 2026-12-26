@@ -432,9 +432,11 @@ impl Locks {
 
     /// The **engraved legend** lines: the `nLockTime` line, then each different
     /// relative lock once, in input order, with its inputs and what it is counted
-    /// from, no line wider than [`LEGEND_WIDTH`]. The `nLockTime` line is
-    /// dropped only where it would read `NO TIMELOCK` beside a relative lock,
-    /// which would put a falsehood on steel.
+    /// from, no line of a relative lock wider than [`LEGEND_WIDTH`] (the
+    /// `nLockTime` line with a height of seven digits and a season has 36
+    /// characters). The `nLockTime` line is dropped only where it would read
+    /// `NO TIMELOCK` beside a relative lock, which would put a falsehood on
+    /// steel.
     pub fn legend(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let absolute_locks = !matches!(self.absolute, Lock::None | Lock::NotEnforced(_));

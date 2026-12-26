@@ -15,6 +15,7 @@ use crate::read_strings;
 use crate::refusal::{Refusal, Warning};
 use crate::satisfy;
 use bitcoin::{Transaction, TxOut, Txid};
+use std::collections::{BTreeSet, HashSet};
 
 /// The absurd-fee ceiling, from `rust-bitcoin`'s own `DEFAULT_MAX_FEE_RATE`.
 ///
@@ -408,7 +409,7 @@ pub fn dust_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
     })
 }
 
-/// Coins sent to an output that nobody can spend (Core's `IsUnspendable`).
+/// Coins sent to an OP_RETURN, which nobody can spend.
 pub fn burn_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
     tx.output.iter().enumerate().filter_map(|(n, o)| {
         if !o.script_pubkey.is_op_return() || o.value == bitcoin::Amount::ZERO {
@@ -2725,6 +2726,7 @@ pub fn signature_findings(
     };
     let refused = |(n, r): (usize, Refusal)| (n, as_warning(r));
     let mut all: Vec<SignatureFinding> = Vec::new();
+    let mut said: HashSet<String> = HashSet::new();
     for f in inputs_without_signature(tx, spent)
         .into_iter()
         .map(|n| (n, no_signature_refusal(n, &tx.input[n], spent_at(spent, n))))
@@ -2746,11 +2748,11 @@ pub fn signature_findings(
                 .map(finding(FindingKind::NotSigned)),
         )
     {
-        if all.iter().all(|a| a.warning.headline != f.warning.headline) {
+        if said.insert(f.warning.headline.clone()) {
             all.push(f);
         }
     }
-    let judged: Vec<usize> = all
+    let judged: HashSet<usize> = all
         .iter()
         .filter(|f| f.kind == FindingKind::NotSigned)
         .map(|f| f.input)
@@ -2775,7 +2777,7 @@ pub fn claimed_script_warning(n: usize) -> Warning {
 }
 
 /// The inputs of a finalized PSBT whose spent script is only a `witness_utxo`'s.
-pub fn claimed_scripts(psbt: &bitcoin::Psbt) -> Vec<usize> {
+pub fn claimed_scripts(psbt: &bitcoin::Psbt) -> BTreeSet<usize> {
     (0..psbt.inputs.len())
         .filter(|&n| {
             let i = &psbt.inputs[n];
@@ -2828,7 +2830,7 @@ fn signature_doubt(
              wallet that the transaction is fully signed.",
         ));
     }
-    let too_few = match satisfy::verdict(input, spent, work) {
+    match satisfy::verdict(input, spent, work) {
         satisfy::Verdict::Holds | satisfy::Verdict::Unknown => return None,
         satisfy::Verdict::TooMuch => {
             return doubt(Warning::new(
@@ -2837,15 +2839,7 @@ fn signature_doubt(
                  know whether this input is fully signed. Confirm it in the signing wallet.",
             ));
         }
-        satisfy::Verdict::Fails { signatures_missing } => signatures_missing,
-    };
-    if !too_few {
-        return doubt(Warning::new(
-            format!("input {n} does not satisfy the script it spends."),
-            "The script fails with what this input holds, even if every signature in it is \
-             good, so no node will accept this transaction. Check it in the wallet that \
-             signed it.",
-        ));
+        satisfy::Verdict::Fails => {}
     }
     let held = satisfaction_elements(input, spent)
         .iter()
@@ -2856,10 +2850,12 @@ fn signature_doubt(
         FindingKind::NotSigned,
         Warning::new(
             format!(
-                "input {n} is half-signed: its script fails with the {held} signature{s} it holds."
+                "input {n} is not fully signed, or its signatures do not fit: its script \
+                 fails with the {held} signature{s} it holds."
             ),
-            "The script needs another signature, so no node will accept this transaction. \
-             Finish signing in the wallet, then encode the finalized PSBT.",
+            "No node will accept this transaction, even if each signature is good. Finish \
+             signing in the wallet, or check the transaction there, then encode the \
+             finalized PSBT.",
         ),
     ))
 }

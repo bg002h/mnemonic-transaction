@@ -17,11 +17,13 @@ use common::exit::OK;
 const CHECKSIG: u8 = 0xac;
 const DROP: u8 = 0x75;
 
-const FAILS: &str = "input 0 does not satisfy the script it spends.";
+const FAILS: &str = "input 0 is not fully signed, or its signatures do not fit: \
+                     its script fails with the 1 signature it holds.";
 const TOO_MUCH: &str = "mt cannot judge the script of input 0.";
 
-/// Seconds for one run, and KiB of address space.
+/// Seconds for one run, by the clock and of the processor, and KiB of address space.
 const TIME: Duration = Duration::from_secs(20);
+const PROCESSOR: &str = "8";
 const MEMORY: &str = "2000000";
 
 fn hex(tx: &Transaction) -> String {
@@ -86,7 +88,13 @@ fn psbt(tx: &Transaction) -> Vec<u8> {
 fn limited(dir: &std::path::Path, args: &[&str], input: &str) -> (Option<i32>, String) {
     let err = dir.join("err");
     let mut child = Command::new("sh")
-        .args(["-c", "ulimit -v \"$1\"; shift; exec \"$@\"", "sh", MEMORY])
+        .args([
+            "-c",
+            "ulimit -v \"$1\"; ulimit -t \"$2\"; shift 2; exec \"$@\"",
+            "sh",
+            MEMORY,
+            PROCESSOR,
+        ])
         .arg(assert_cmd::cargo::cargo_bin("mt"))
         .args(args)
         .env("PATH", "/usr/bin:/bin")
@@ -161,13 +169,13 @@ fn a_large_item_copied_by_ifdup_takes_no_memory() {
 #[test]
 fn many_open_branches_take_no_time() {
     let rest = [0x51, 0x63].repeat(150_000);
-    every_verb_answers(&spend(&[(&[vec![]], rest)]), TOO_MUCH);
+    every_verb_answers(&spend(&[(&[vec![]], rest)]), FAILS);
 }
 
-/// An empty item is read as a signature, so the walk is tried again and again.
+/// Hashes of a large item, more of them than `mt` runs.
 #[test]
-fn a_long_walk_tried_again_takes_no_time() {
-    let rest = [0x76, 0xa8, DROP].repeat(100_000);
+fn a_long_walk_takes_no_time() {
+    let rest = [0x76, 0xa8, DROP].repeat(130_000);
     every_verb_answers(&spend(&[(&[vec![1; 520], vec![]], rest)]), TOO_MUCH);
 }
 
@@ -175,8 +183,51 @@ fn a_long_walk_tried_again_takes_no_time() {
 #[test]
 fn many_inputs_with_long_walks_take_no_time() {
     let items = [vec![1; 520], vec![]];
-    let rest = [0x76, 0xa8, DROP].repeat(2_500);
+    let rest = [0x76, 0xa8, DROP].repeat(3_200);
     let inputs: Vec<(&[Vec<u8>], Vec<u8>)> = (0..40).map(|_| (&items[..], rest.clone())).collect();
     let wanted = "mt cannot judge the script of input 39.";
     every_verb_answers(&spend(&inputs), wanted);
+}
+
+/// `TAPROOT_CONTROL_MAX_NODE_COUNT`: a leaf may lie 128 deep and no deeper.
+#[test]
+fn a_leaf_deeper_than_128_is_not_signed() {
+    for (depth, unsigned) in [(0, false), (128, false), (129, true)] {
+        let mut tx = spend(&[(&[], vec![0x51])]);
+        let mut items = tx.input[0].witness.to_vec();
+        items.last_mut().unwrap().extend(vec![5; 32 * depth]);
+        tx.input[0].witness = bitcoin::Witness::from_slice(&items);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("psbt"), psbt(&tx)).unwrap();
+        let (code, err) = limited(dir.path(), &["inspect", "--offline"], "psbt");
+        assert_eq!(code, Some(OK), "{err}");
+        assert_eq!(
+            err.contains("input 0's satisfaction carries no signature"),
+            unsigned,
+            "{depth}: {err}"
+        );
+        assert!(!err.contains("its script fails"), "{depth}: {err}");
+    }
+}
+
+/// One warning for each of many inputs.
+#[test]
+fn many_inputs_without_a_signature_take_no_time() {
+    let mut tx = spend(&[(&[], vec![])]);
+    let first = tx.input[0].clone();
+    tx.input = (0..80_000)
+        .map(|n| {
+            let mut i = first.clone();
+            i.previous_output.vout = n;
+            if n > 0 {
+                i.witness = bitcoin::Witness::new();
+            }
+            i
+        })
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("raw"), hex(&tx)).unwrap();
+    let (code, err) = limited(dir.path(), &["inspect", "--offline"], "raw");
+    assert_eq!(code, Some(OK));
+    assert!(err.contains("input 79999's satisfaction carries no signature"));
 }

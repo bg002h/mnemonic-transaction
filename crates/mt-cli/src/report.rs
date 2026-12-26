@@ -184,7 +184,8 @@ pub fn status_warning(status: Status, tx: &Transaction) -> Option<crate::refusal
         Status::Pending => Some(Warning::new(
             "an input spends a coin that is not in a block yet.",
             "This transaction cannot confirm before the one that makes the coin does. If \
-             that one never does, this one is worth nothing.",
+             that one never does, this one is worth nothing. Check that the node is on \
+             this transaction's network: one of another network knows none of its coins.",
         )),
         _ => None,
     }

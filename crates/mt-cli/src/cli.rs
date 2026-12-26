@@ -18,6 +18,7 @@
 // judgement rather than suppressed silently.
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
 use crate::exit::Exit;
@@ -1146,7 +1147,7 @@ fn encode(
     // Both payloads reach the same checks, each by ITS OWN VOCABULARY (§8.1).
     // The spent scripts, kept from a PSBT for §8.6; raw hex has none.
     let mut spent_scripts: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
-    let mut claimed_scripts: Vec<usize> = Vec::new();
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -1296,15 +1297,19 @@ fn encode(
     let mut already_confirmed = own == Some(node::ParentState::Confirmed);
     let mut node_unanswered = own == Some(node::ParentState::Unanswered);
 
-    // The node's word on each spent script goes before the PSBT's, whose
-    // `witness_utxo` is only the wallet's; raw hex names none.
+    // The node's word on each spent script goes before a PSBT's `witness_utxo`, which
+    // is only the wallet's; raw hex names none. A script that the coin's txid proves
+    // (`non_witness_utxo`) stays.
     spent_scripts.resize(tx.input.len(), None);
     if let (Some(nd), false) = (readings.as_mut(), node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
+            if spent_scripts[n].is_some() && !claimed_scripts.contains(&n) {
+                continue;
+            }
             if let Some(s) = nd.spent_script(&op.txid.to_string(), op.vout) {
                 spent_scripts[n] = Some(s);
-                claimed_scripts.retain(|c| *c != n);
+                claimed_scripts.remove(&n);
             }
         }
     }
@@ -2752,7 +2757,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     // them. Under `--quiet` too: a warning is never suppressed.
     let mut money = validate::money_warnings(&tx);
     money.extend(report::status_warning(r.status, &tx));
-    let signatures = reported_signature_findings(&tx, &r, &[]);
+    let signatures = reported_signature_findings(&tx, &r, &[], &BTreeSet::new());
     let mut hex = String::with_capacity(set.bytes.len() * 2);
     {
         use core::fmt::Write as _;
@@ -2906,7 +2911,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     // The spent scripts, where a PSBT with the strings' own transaction names them.
     let mut known_spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
     // Those of them that are only the PSBT's word.
-    let mut claimed_scripts: Vec<usize> = Vec::new();
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
     // The inputs the comparison below warns of as unsigned.
     let mut said_unsigned: Vec<usize> = Vec::new();
 
@@ -2966,7 +2971,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             validate::secret_guard(&supplied, "verify")?;
             input::transaction_flag_guard(&supplied)?;
             let mut supplied_spent = Vec::new();
-            let mut supplied_claims = Vec::new();
+            let mut supplied_claims = BTreeSet::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 // sniff's remedies name `--in`, which here is the flag of the
@@ -3171,22 +3176,31 @@ pub(crate) fn signature_findings(
         .unwrap_or_default()
 }
 
-/// The same for `decode` and `inspect`: `claimed` is what a PSBT says of the
-/// spent scripts, and the node's word, where it has the coin, goes before it. A
-/// confirmed transaction is signed.
+/// The same for `decode` and `inspect`: `named` is what a PSBT says of the spent
+/// scripts. The node's word, where it has the coin, goes before those that are only
+/// `claimed`, and not before those that the coin's txid proves. A confirmed
+/// transaction is signed.
 fn reported_signature_findings(
     tx: &bitcoin::Transaction,
     r: &report::Report,
-    claimed: &[Option<bitcoin::ScriptBuf>],
+    named: &[Option<bitcoin::ScriptBuf>],
+    claimed: &BTreeSet<usize>,
 ) -> Vec<validate::SignatureFinding> {
     if r.status == report::Status::AlreadyConfirmed {
         return Vec::new();
     }
     let spent: Vec<Option<bitcoin::ScriptBuf>> = (0..tx.input.len())
         .map(|n| {
-            validate::spent_at(&r.spent_scripts, n)
-                .or_else(|| validate::spent_at(claimed, n))
-                .map(bitcoin::Script::to_owned)
+            let (named, node) = (
+                validate::spent_at(named, n),
+                validate::spent_at(&r.spent_scripts, n),
+            );
+            if claimed.contains(&n) {
+                node.or(named)
+            } else {
+                named.or(node)
+            }
+            .map(bitcoin::Script::to_owned)
         })
         .collect();
     validate::signature_findings(tx, &spent)
@@ -3365,7 +3379,7 @@ fn inspect_transaction(
     let mut values: Vec<Option<(u64, report::Provenance)>> = Vec::new();
     let mut provisional = false;
     let mut spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
-    let mut claimed_scripts: Vec<usize> = Vec::new();
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
     // True where the report's txid has a legacy-malleable input (R4).
     let mut has_legacy_psbt: Option<bool> = None;
     // The inputs a PSBT finding already calls not finalized.
@@ -3440,7 +3454,7 @@ fn inspect_transaction(
     for (_, j) in &finding_texts {
         warnings.push(j.clone());
     }
-    let mut signatures = reported_signature_findings(&tx, &r, &spent);
+    let mut signatures = reported_signature_findings(&tx, &r, &spent, &claimed_scripts);
     signatures.retain(|f| !unfinalized.contains(&f.input));
     if r.status != report::Status::AlreadyConfirmed {
         signatures.extend(
@@ -3612,7 +3626,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     money.extend(report::status_warning(r.status, &tx));
     money.extend(mode_warning);
     warnings.extend(money.iter().map(|w| w.headline.clone()));
-    let signatures = reported_signature_findings(&tx, &r, &[]);
+    let signatures = reported_signature_findings(&tx, &r, &[], &BTreeSet::new());
     warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
@@ -4110,11 +4124,15 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    // The `0x` that `sniff` allows in front of hex names the same txid.
-    let text = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(&text);
+    // The `0x` that `sniff` allows in front of hex names the same txid, and Bitcoin
+    // Core refuses it there.
+    let bare = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+    let leave_out = if bare.is_some() {
+        "Leave out the 0x in front: bitcoin-cli does not take it.\n\n"
+    } else {
+        ""
+    };
+    let text = bare.unwrap_or(&text);
     if text.len() != 64 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Ok(());
     }
@@ -4132,19 +4150,20 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
     )
     .with_remedy(if verb == "decode" || verb == "verify" {
         format!(
-            "`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
+            "{leave_out}`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
              To look at the transaction this txid names, fetch it with \
              `bitcoin-cli getrawtransaction <txid>` (a confirmed one needs a node with \
              -txindex, or the block hash after `false`) and pass that to `mt inspect`."
         )
     } else {
-        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a confirmed \
-         one needs a node with -txindex, or the block hash after `false`), then pass \
-         that. If you have not broadcast yet, put the PSBT in tx.psbt, as base64 on one \
-         line, run this instead and pass the value of its `hex` field (present once it \
-         shows `\"complete\": true`):\n\n\
-         bitcoin-cli -stdin finalizepsbt < tx.psbt"
-            .to_string()
+        format!(
+            "{leave_out}Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a \
+             confirmed one needs a node with -txindex, or the block hash after `false`), \
+             then pass that. If you have not broadcast yet, put the PSBT in tx.psbt, as \
+             base64 on one line, run this instead and pass the value of its `hex` field \
+             (present once it shows `\"complete\": true`):\n\n\
+             bitcoin-cli -stdin finalizepsbt < tx.psbt"
+        )
     }))
 }
 
