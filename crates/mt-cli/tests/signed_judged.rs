@@ -11,6 +11,10 @@
 //!
 //! `MT_JUDGED_ROWS` names another file of rows, and `MT_JUDGED_CLI` a `bitcoin-cli`
 //! for a node that has their coins.
+//!
+//! A second file has a spend one below, at and one above each limit of Bitcoin Core's
+//! script interpreter (`--limits`); `MT_LIMIT_ROWS` names another one. A limit of
+//! `mt`'s own (the row `heavy`) says that it cannot judge, and refuses nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
@@ -42,14 +46,9 @@ struct Row {
     inputs: Vec<Value>,
 }
 
-fn rows() -> Vec<Row> {
-    let path = std::env::var("MT_JUDGED_ROWS").unwrap_or_else(|_| {
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/signed_judged_v1.json"
-        )
-        .into()
-    });
+fn rows(other: &str, file: &str) -> Vec<Row> {
+    let path = std::env::var(other)
+        .unwrap_or_else(|_| format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR")));
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     doc["transactions"]
         .as_array()
@@ -175,7 +174,9 @@ fn said(text: &str, inputs: usize) -> Set {
                 add(n, s);
             }
         }
-        if text.contains(&format!("cannot see how many signatures input {n} needs")) {
+        if text.contains(&format!("cannot see how many signatures input {n} needs"))
+            || text.contains(&format!("cannot judge the script of input {n}."))
+        {
             add(n, Said::Unsure);
         }
     }
@@ -331,7 +332,13 @@ fn judge(row: &Row, cli: &str, dir: &std::path::Path) -> (Vec<String>, BTreeMap<
             if !(good || is(Said::NotSigned) || bare && some) {
                 wrong.push(what(&format!("input {i} is {state}, and nothing is said")));
             }
-            if is(Said::Unsure) && !(bare || alone && place == "tr_key") {
+            let heavy = input["kind"] == "heavy";
+            if heavy && !is(Said::Unsure) {
+                wrong.push(what(&format!(
+                    "input {i} was not judged, and nothing is said"
+                )));
+            }
+            if is(Said::Unsure) && !(bare || heavy || alone && place == "tr_key") {
                 wrong.push(what(&format!("input {i} can be told")));
             }
             let other = !matches!(input["type"].as_u64(), Some(0 | 1));
@@ -387,11 +394,10 @@ fn encoded(row: &Row, cli: &str) -> Vec<String> {
     wrong
 }
 
-#[test]
-fn every_verb_agrees_with_bitcoin_core() {
-    let rows = rows();
+/// Every row through every verb; how often each rule was put to use.
+fn compare(rows: &[Row]) -> BTreeMap<String, usize> {
     let dir = tempfile::tempdir().unwrap();
-    let cli = node(dir.path(), &rows);
+    let cli = node(dir.path(), rows);
     let cli = cli.to_str().unwrap();
     let share = rows.len().div_ceil(8);
     let done: Vec<(Vec<String>, BTreeMap<String, usize>)> = std::thread::scope(|s| {
@@ -431,6 +437,21 @@ fn every_verb_agrees_with_bitcoin_core() {
         wrong.len(),
         &wrong[..wrong.len().min(8)]
     );
+    counts
+}
+
+#[test]
+fn no_limit_of_a_script_refuses_what_bitcoin_core_takes() {
+    let rows = rows("MT_LIMIT_ROWS", "script_limits_v1.json");
+    let valid = rows.iter().filter(|r| r.valid).count();
+    assert!(valid >= 50 && rows.len() - valid >= 25, "{valid}");
+    compare(&rows);
+}
+
+#[test]
+fn every_verb_agrees_with_bitcoin_core() {
+    let rows = rows("MT_JUDGED_ROWS", "signed_judged_v1.json");
+    let counts = compare(&rows);
     // Each rule was put to use.
     for state in ["finished", "unsigned", "half", "broken"] {
         for knows in ["alone", "known"] {

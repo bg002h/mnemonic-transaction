@@ -1370,6 +1370,16 @@ fn encode(
         }
     }
 
+    // §8.7b — before chunking, so the ceiling is named rather than a codec error, and
+    // before any script is walked.
+    let tx_bytes = bitcoin::consensus::serialize(&tx);
+    debug_assert_eq!(txid_of(&tx), tx.compute_txid().to_string());
+    validate::chunk_ceiling_guard(
+        tx_bytes
+            .len()
+            .div_ceil(mt_codec::consts::PAYLOAD_CEILING_BYTES),
+    )?;
+
     // What §8.6 cannot tell of an input's signatures, and a script that fails with
     // what the input holds. A confirmed transaction is signed.
     if !already_confirmed {
@@ -1388,15 +1398,6 @@ fn encode(
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
     let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
     validate::value_guard(&tx, &sats, node.is_some())?;
-
-    // §8.7b — before chunking, so the ceiling is named rather than a codec error.
-    let tx_bytes = bitcoin::consensus::serialize(&tx);
-    debug_assert_eq!(txid_of(&tx), tx.compute_txid().to_string());
-    validate::chunk_ceiling_guard(
-        tx_bytes
-            .len()
-            .div_ceil(mt_codec::consts::PAYLOAD_CEILING_BYTES),
-    )?;
 
     let txid = tx.compute_txid().to_string();
     let strings = pipeline::encode(&tx_bytes, &txid).map_err(|e| {

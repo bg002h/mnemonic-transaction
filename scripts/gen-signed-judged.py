@@ -15,7 +15,13 @@ The keys are those of gen-bare-multisig-signed.py (published). The comparison wi
 `mt` is crates/mt-cli/tests/signed_judged.rs, which reads another file of rows from
 MT_JUDGED_ROWS and asks the node that MT_JUDGED_CLI names.
 
-Usage: scripts/gen-signed-judged.py <new-empty-datadir> <out.json> [count] [seed] [--keep]
+With --limits it makes script_limits_v1.json instead: for each limit of Bitcoin Core's
+script interpreter a spend one below it, one at it and one above it, and spends of a
+tapscript, which has fewer limits. With --heavy one more, valid and long, which is
+past the work `mt` does for one transaction (800 kB, so it is not in the repository).
+
+Usage: scripts/gen-signed-judged.py <new-empty-datadir> <out.json> [count] [seed]
+       [--limits] [--heavy] [--keep]
 `bitcoind` and `bitcoin-cli` come from PATH. With --keep the node goes on running.
 """
 
@@ -288,6 +294,92 @@ class Build:
         return rows
 
 
+NOP, DROP, DUP, ONE = b"\x61", b"\x75", b"\x76", b"\x51"
+
+
+def limits(build, heavy):
+    """One input for each transaction, and one signature in each."""
+    a = build.pool[0]
+    x = even(a.d)[1]
+    check, tap_check = g.p2pk(a), push(x) + CHECKSIG
+    rows = []
+
+    def add(name, over, where, script, items):
+        rows.append(build.row(name, where, script, items, "broken" if over else "finished"))
+
+    def tap(name, over, script, items, nodes=0):
+        root, path = leaf_hash(script), b""
+        for n in range(nodes):
+            node = g.sha(bytes([n]))
+            root, path = tagged("TapBranch", b"".join(sorted([root, node]))), path + node
+        _, out, parity = tweaked(a, root)
+        control = bytes([0xC0 + parity]) + x + path
+        rows.append(build.row(name, "tr_script", script, lambda sign: items(sign(a.d)),
+                              "broken" if over else "finished", spk=b"\x51" + push(out), control=control))
+
+    def unread(n):
+        """A branch that does not run, of `n` bytes that are pushes."""
+        return b"\x00\x63" + b"\x00" * n + b"\x68"
+
+    for by in (-1, 0, 1):
+        over = by > 0
+        one = lambda sign: [sign(a)]
+        for where in ("bare", "p2sh", "p2wsh"):
+            add("operations", over, where, NOP * (200 + by) + check, one)
+            branch = b"\x00\x63" + NOP * (198 + by) + b"\x68"
+            add("operations_not_run", over, where, branch + check, one)
+            keys = NOP * (197 + by) + g.multisig(1, build.pool[:3])
+            add("operations_of_keys", over, where, keys, lambda sign: [b"", sign(a)])
+        for where in ("bare", "p2wsh"):
+            # A node keeps no coin of a bare script above the limit (`IsUnspendable`).
+            if where == "p2wsh" or not over:
+                add("script_size", over, where, unread(9_997 - len(check) + by) + check, one)
+            large = b"\x07" * (520 + by)
+            add("item_pushed", over, where, push(large) + DROP + check, one)
+            not_run = b"\x00\x63" + push(large) + b"\x68"
+            add("item_not_run", over, where, not_run + check, one)
+            add("item_given", over, where, DROP + check, lambda sign, e=large: [sign(a), e])
+
+        def script_sig(sign, size=10_000 + by):
+            sig = sign(a)
+            left = size - len(push(sig))
+            return [b"\x07" * 520] * (left // 523) + [b""] * (left % 523) + [sig]
+
+        add("script_sig_size", over, "bare", check, script_sig)
+        add("stack", over, "bare", check + ONE * (999 + by), one)
+        given = [b"\x01"] * (998 + by)
+        add("items_given", over, "bare", check, lambda sign, e=given: [*e, sign(a)])
+        first = [b"\x01"] * (998 + by)
+        add("items_given_and_dropped", over, "bare", DROP + check,
+            lambda sign, e=first: [*e, sign(a), b"\x01"])
+        tap("items_given", over, DROP * (999 + by) + tap_check,
+            lambda sig, n=999 + by: [sig] + [b"\x01"] * n)
+        n = 998 + by
+        both = b"\x6b" * 500 + ONE + DROP * (n - 499) + tap_check
+        tap("alt_stack", over, both, lambda sig, n=n: [sig] + [b"\x01"] * n)
+        tap("item_given", over, DROP + tap_check, lambda sig, e=large: [sig, e])
+        tap("item_pushed", over, push(large) + DROP + tap_check, lambda sig: [sig])
+        tap("depth", over, tap_check, lambda sig: [sig], 128 + by)
+        # Eleven checks of one signature, for a witness of 500 bytes.
+        checks = (DUP + push(x) + CHECKSIGVERIFY) * 10
+        fill = 500 - (1 + 65 + 3 + len(checks + tap_check) + 34) - by
+        tap("signature_weight", over, NOP * fill + checks + tap_check, lambda sig: [sig])
+
+    # A version 0 script cannot take off so many: it must end with one item.
+    add("items_given", True, "p2wsh", DROP * 200 + check, lambda sign: [b"\x01"] * 1000 + [sign(a)])
+    # What a tapscript may.
+    tap("tapscript_size_and_operations", False, NOP * 10_001 + tap_check, lambda sig: [sig])
+    # OP_SUCCESS80 goes before every limit (BIP-342).
+    tap("success_over_limits", False, b"\x50" + push(b"\x07" * 521) + tap_check,
+        lambda sig: [sig] + [b""] * 1000 + [b"\x07" * 521])
+    if heavy:
+        hashes = DUP + b"\xa8" + DROP
+        tap("heavy", False, hashes * 130_000 + DROP + tap_check, lambda sig: [sig, b"\x07" * 520])
+    for r in rows:
+        r["type"] = 0x00 if r["where"] == "tr_script" else 0x01
+    return [[r] for r in rows]
+
+
 def spk(r):
     where, script = r["where"], r["script"]
     if where == "bare":
@@ -337,7 +429,7 @@ def signed(rows, payee):
     return tx
 
 
-def main(datadir, out, count, seed, keep):
+def main(datadir, out, count, seed, keep, limit_rows, heavy):
     base = ["-regtest", f"-datadir={datadir}", f"-rpcport={RPCPORT}"]
 
     def cli(*args):
@@ -353,14 +445,18 @@ def main(datadir, out, count, seed, keep):
 
     build = Build(random.Random(seed))
     miner, payee = g.Key(100), g.Key(101)
-    transactions = [build.transaction() for _ in range(count)]
+    if limit_rows:
+        transactions = limits(build, heavy)
+    else:
+        transactions = [build.transaction() for _ in range(count)]
     flat = [r for rows in transactions for r in rows]
     node = ["bitcoind", *base, "-daemon", "-listen=0", "-connect=0", "-txindex=1"]
     subprocess.run(node, check=True, stdout=subprocess.DEVNULL)
     try:
         version = cli("getnetworkinfo")["subversion"]
         mine_to = cli("getdescriptorinfo", f"wpkh({miner.pub.hex()})")["descriptor"]
-        groups = [flat[x : x + 200] for x in range(0, len(flat), 200)]
+        size = 60 if limit_rows else 200  # a block holds the large scripts of 60 rows
+        groups = [flat[x : x + size] for x in range(0, len(flat), size)]
         blocks = cli("generatetodescriptor", 101 + len(groups), mine_to)
         value = 50 * 100_000_000
         for block, group in zip(blocks, groups):
@@ -413,8 +509,9 @@ def main(datadir, out, count, seed, keep):
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--keep"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not 2 <= len(args) <= 4:
         sys.exit(__doc__)
     main(args[0], args[1], int(args[2]) if len(args) > 2 else COUNT,
-         int(args[3]) if len(args) > 3 else SEED, "--keep" in sys.argv)
+         int(args[3]) if len(args) > 3 else SEED, "--keep" in sys.argv,
+         "--limits" in sys.argv, "--heavy" in sys.argv)

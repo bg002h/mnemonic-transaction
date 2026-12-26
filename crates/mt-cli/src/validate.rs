@@ -2787,16 +2787,18 @@ pub fn claimed_scripts(psbt: &bitcoin::Psbt) -> Vec<usize> {
 
 /// What `encode` warns of and does not refuse, for each input: what `mt` cannot tell
 /// of its signatures, or that its script fails with what it holds. One warning for
-/// an input at most.
+/// an input at most. All scripts are walked by [`satisfy`], under its limits, and the
+/// work they may take is that of the whole transaction.
 pub fn signature_doubts(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Vec<SignatureFinding> {
+    let mut work = satisfy::Work::default();
     tx.input
         .iter()
         .enumerate()
         .filter_map(|(input, i)| {
-            let (kind, warning) = signature_doubt(input, i, spent_at(spent, input))?;
+            let (kind, warning) = signature_doubt(input, i, spent_at(spent, input), &mut work)?;
             Some(SignatureFinding {
                 input,
                 kind,
@@ -2810,6 +2812,7 @@ fn signature_doubt(
     n: usize,
     input: &bitcoin::TxIn,
     spent: Option<&bitcoin::Script>,
+    work: &mut satisfy::Work,
 ) -> Option<(FindingKind, Warning)> {
     let doubt = |w: Warning| Some((FindingKind::Doubt, w));
     if signature_by_length_alone(input, spent) {
@@ -2825,8 +2828,15 @@ fn signature_doubt(
              wallet that the transaction is fully signed.",
         ));
     }
-    let too_few = match satisfy::verdict(input, spent) {
+    let too_few = match satisfy::verdict(input, spent, work) {
         satisfy::Verdict::Holds | satisfy::Verdict::Unknown => return None,
+        satisfy::Verdict::TooMuch => {
+            return doubt(Warning::new(
+                format!("mt cannot judge the script of input {n}."),
+                "The scripts of this transaction take more steps than mt runs, so mt does not \
+                 know whether this input is fully signed. Confirm it in the signing wallet.",
+            ));
+        }
         satisfy::Verdict::Fails { signatures_missing } => signatures_missing,
     };
     if !too_few {

@@ -24,6 +24,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - Every verb warns of a script that fails with the signatures the input holds: a tapscript `multi_a` or an `and` of two keys with one missing ("is half-signed"), and any other known script ("does not satisfy the script it spends"). A warning, never a refusal.
 - Warnings, with `--quiet` and in `--json` too: a transaction that is already in a block, can never be sent, or waits for its parent; coins in an OP_RETURN; in the reading verbs more than 21 million BTC, and an input that stands twice.
 - `decode`, `verify` and `inspect` warn of an `--in` or `--transaction` file that others can read, as `encode` does.
+- The scripts of a transaction are read under Bitcoin Core's limits, and under one of `mt`'s own: a transaction whose scripts take too many steps is not refused, and `mt` says `mt cannot judge the script of input <n>.`
 - `input <n>: the script this was checked against is the PSBT's claim; mt did not see the coin.`
 - After 3 seconds without an answer, `mt` says that it waits for `bitcoin-cli`.
 

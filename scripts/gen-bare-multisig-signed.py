@@ -140,7 +140,9 @@ class Key:
 def varint(n):
     if n < 0xFD:
         return bytes([n])
-    return b"\xfd" + n.to_bytes(2, "little")
+    if n < 0x10000:
+        return b"\xfd" + n.to_bytes(2, "little")
+    return b"\xfe" + n.to_bytes(4, "little")
 
 
 def push(data):
