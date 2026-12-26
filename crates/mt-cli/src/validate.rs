@@ -2535,9 +2535,18 @@ fn unsigned_input(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> boo
         .any(|(e, c)| sig_shape(e, *c).is_some())
 }
 
-fn input_is_empty(input: &bitcoin::TxIn) -> bool {
+pub fn input_is_empty(input: &bitcoin::TxIn) -> bool {
     input.script_sig.is_empty() && input.witness.is_empty()
 }
+
+/// An empty input whose spent output nothing names.
+pub fn may_spend_an_anchor(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    input_is_empty(input) && spent.is_none()
+}
+
+/// Said where [`may_spend_an_anchor`] holds.
+pub const ANCHOR_NOTE: &str = " A pay-to-anchor output is the exception: it needs no signature, \
+     and mt cannot see here whether this input spends one.";
 
 /// §8.6 (b)'s refusal of input `n`.
 fn no_signature_refusal(
@@ -2556,9 +2565,8 @@ fn no_signature_refusal(
         )
         .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.");
     }
-    let anchor = if input_is_empty(input) && spent.is_none() {
-        " A pay-to-anchor output is the exception: it needs no signature, and mt cannot see \
-         here whether this input spends one."
+    let anchor = if may_spend_an_anchor(input, spent) {
+        ANCHOR_NOTE
     } else {
         ""
     };

@@ -180,15 +180,32 @@ fn verify_says_to_compare_the_number_with_the_plate() {
     assert!(!err.contains("NOT CHECKED"), "{err}");
 }
 
-/// Two signings of one payment, mixed plate by plate: `verify` passes every mixture,
-/// and its number is that of neither signing.
+/// Two signings of one payment that Bitcoin Core made, mixed plate by plate: `verify`
+/// passes every mixture, and its number is that of neither signing. A wrong correction
+/// in a signature shows the same way.
 #[test]
 fn every_mixture_of_two_signings_shows_another_number() {
-    let (one, two) = (payment(0x22), payment(0x33));
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/two_signings.json"
+    );
+    let f: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let of = |name: &str| -> Transaction {
+        let bytes = common::hex_to_bytes(f[name].as_str().unwrap());
+        bitcoin::consensus::deserialize(&bytes).unwrap()
+    };
+    let (one, two) = (of("hex_12"), of("hex_13"));
     assert_eq!(one.compute_txid(), two.compute_txid());
     let (a, b) = (strings(&one), strings(&two));
     let differ: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-    assert!(differ.len() >= 4, "{differ:?}");
+    assert_eq!(differ.len(), 4, "{differ:?}");
+    let verify = |set: &[String]| {
+        let (_, err, _) = mt(&["verify"], set.join("\n").as_bytes());
+        assert!(err.contains("mt verify: OK"), "{err}");
+        assert_eq!(err.matches("  SIGNED COPY ").count(), 1, "{err}");
+        (times(&err, &line(&one)), times(&err, &line(&two)))
+    };
     let all = (1u32 << differ.len()) - 1;
     for picked in 0..=all {
         let mut mix = a.clone();
@@ -197,14 +214,10 @@ fn every_mixture_of_two_signings_shows_another_number() {
                 mix[i].clone_from(&b[i]);
             }
         }
-        let (_, err, code) = mt(&["verify"], mix.join("\n").as_bytes());
-        assert_eq!(code, Some(0), "{err}");
-        assert_eq!(times(&err, &line(&one)), usize::from(picked == 0), "{err}");
-        assert_eq!(
-            times(&err, &line(&two)),
-            usize::from(picked == all),
-            "{err}"
-        );
-        assert_eq!(err.matches("  SIGNED COPY ").count(), 1, "{err}");
+        let wanted = (usize::from(picked == 0), usize::from(picked == all));
+        assert_eq!(verify(&mix), wanted, "{picked:04b}");
     }
+    let mut wrong = a.clone();
+    wrong[6] = f["five_wrong"].as_str().unwrap().to_owned();
+    assert_eq!(verify(&wrong), (0, 0));
 }

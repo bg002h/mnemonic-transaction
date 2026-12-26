@@ -3031,19 +3031,28 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                     })?;
                 let bare = validate::inputs_without_signature(&tx, &supplied_spent);
                 if !bare.is_empty() {
+                    let anchor = bare.iter().any(|&n| {
+                        validate::may_spend_an_anchor(
+                            &tx.input[n],
+                            validate::spent_at(&supplied_spent, n),
+                        )
+                    });
                     let _ = writeln!(
                         std::io::stderr(),
                         "{}",
                         refusal::Warning::new(
                             format!("no signature for {}.", inputs_named(&bare)),
-                            "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel."
+                            format!(
+                                "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel.{}",
+                                if anchor { validate::ANCHOR_NOTE } else { "" }
+                            )
                         )
                     );
                     said_unsigned = bare;
                 }
                 return Ok(true);
             }
-            supplied_signed_guard(&supplied, &supplied_spent)?;
+            supplied_signed_guard(bytes, &supplied, &supplied_spent)?;
             if want != got {
                 return Err(Refusal::new(
                     Exit::NO,
@@ -3215,18 +3224,31 @@ fn inputs_named(n: &[usize]) -> String {
 
 /// §1.1: the file given to `verify --transaction` must be a signed transaction, as a
 /// PSBT given there must be finalized. An unsigned or half-signed one is a fault of
-/// the file (2), and says nothing about the strings.
+/// the file (2), and says nothing about the strings. An input that is empty in the
+/// strings' own copy of the transaction too (`ours`) may spend a pay-to-anchor output,
+/// and is no difference between the two.
 fn supplied_signed_guard(
+    ours: &[u8],
     supplied: &[u8],
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
     let tx = decode_tx(supplied, "verify", Subject::Input)?;
-    let bare = validate::inputs_without_signature(&tx, spent);
+    let same: Option<bitcoin::Transaction> = bitcoin::consensus::deserialize(ours)
+        .ok()
+        .filter(|o: &bitcoin::Transaction| o.compute_txid() == tx.compute_txid());
+    let empty_in_both = |n: usize| {
+        validate::input_is_empty(&tx.input[n])
+            && same
+                .as_ref()
+                .is_some_and(|o| validate::input_is_empty(&o.input[n]))
+    };
+    let mut bare = validate::inputs_without_signature(&tx, spent);
+    bare.retain(|&n| !empty_in_both(n));
     let verdict = if bare.is_empty() {
         let findings = validate::signature_findings(&tx, spent);
         let Some(f) = findings
             .iter()
-            .find(|f| f.kind == validate::FindingKind::NotSigned)
+            .find(|f| f.kind == validate::FindingKind::NotSigned && !empty_in_both(f.input))
         else {
             return Ok(());
         };

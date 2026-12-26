@@ -356,6 +356,23 @@ fn a_pay_to_anchor_input_needs_no_signature() {
     }
 }
 
+/// Raw bytes with such an input, against the strings of another signing of the same
+/// payment: the witness differs, and the anchor input is not held against the file.
+#[test]
+fn an_anchor_input_is_no_fault_of_the_file_in_verify() {
+    let key = [&[2u8][..], &[3; 32]].concat();
+    let with = |sig: Vec<u8>| spend(&[(vec![], vec![sig, key.clone()]), (vec![], vec![])]);
+    let f = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(f.path(), hex(&with(der_of(31)))).unwrap();
+    let r = run(
+        &["verify", "--transaction", f.path().to_str().unwrap()],
+        None,
+        strings(&with(der())).as_bytes(),
+    );
+    assert_eq!(r.code, Some(NO), "{}", r.err);
+    assert!(flat(&r.err).contains("differs at input 0"), "{}", r.err);
+}
+
 /// The same for one that has confirmed: the coin is spent, and the parent
 /// transaction still holds its script. Unsigned bytes of a confirmed transaction
 /// are refused as before.

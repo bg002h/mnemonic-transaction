@@ -361,23 +361,40 @@ fn the_printed_iconv_command_runs() {
     for u in hex(&payment()).encode_utf16() {
         wide.extend(u.to_le_bytes());
     }
-    std::fs::write(dir.path().join("tx.txt"), &wide).unwrap();
-    let (_, err, _) = run(&["encode"], None, &wide);
-    let command = err
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("iconv "))
-        .unwrap();
+    let file = dir.path().join("tx.txt");
+    std::fs::write(&file, &wide).unwrap();
+    std::fs::write(dir.path().join("typed-from-steel.txt"), strings(&payment())).unwrap();
     let mt = assert_cmd::cargo::cargo_bin("mt");
-    let o = std::process::Command::new("sh")
-        .args(["-c", &format!("{command} --offline")])
-        .current_dir(dir.path())
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", mt.parent().unwrap().display()),
-        )
-        .output()
-        .unwrap();
+    let as_printed = |err: &str, more: &str| {
+        let command = err
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("iconv "))
+            .unwrap();
+        std::process::Command::new("sh")
+            .args(["-c", &format!("{command}{more}")])
+            .current_dir(dir.path())
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", mt.parent().unwrap().display()),
+            )
+            .output()
+            .unwrap()
+    };
+    let (_, err, _) = run(
+        &["verify", "--transaction", file.to_str().unwrap()],
+        None,
+        strings(&payment()).as_bytes(),
+    );
+    let o = as_printed(&err, "");
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{said}");
+    assert!(
+        said.contains("  --transaction matches, on the full txid.\n"),
+        "{said}"
+    );
+    let (_, err, _) = run(&["encode"], None, &wide);
+    let o = as_printed(&err, " --offline");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(
         String::from_utf8_lossy(&o.stdout).trim(),
