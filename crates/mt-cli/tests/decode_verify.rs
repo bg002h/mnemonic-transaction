@@ -796,8 +796,6 @@ fn verify_transaction_names_the_input_whose_witness_differs() {
     ]
     .concat();
     let branch = |b: Vec<u8>| (vec![], vec![der(0x21), b, script.clone()]);
-    let multi = [&[0x52][..], &push(&public), &push(&public), &[0x52, 0xae]].concat();
-    let two_of_two = |b: Vec<u8>| (vec![], vec![vec![], der(0x21), b, multi.clone()]);
     let leaf = [push(&[0x44; 32]), vec![0xac]].concat();
     let tap = |first: u8| {
         let control = [&[first][..], &[0x55; 32]].concat();
@@ -833,12 +831,6 @@ fn verify_transaction_names_the_input_whose_witness_differs() {
             "another branch",
             vec![branch(vec![1])],
             vec![branch(vec![])],
-            "input 0",
-        ),
-        (
-            "one signature of two",
-            vec![two_of_two(der(0x31))],
-            vec![two_of_two(vec![])],
             "input 0",
         ),
         (

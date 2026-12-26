@@ -167,7 +167,7 @@ pub(crate) struct Readings<'a> {
     pub(crate) node: &'a Node,
     index: Option<bool>,
     chain: Option<ChainReply>,
-    confirmations: std::collections::BTreeMap<String, ParentState>,
+    transactions: std::collections::BTreeMap<String, (ParentState, OutputScripts)>,
     outputs: std::collections::BTreeMap<(String, u32), (Utxo, Option<bitcoin::ScriptBuf>)>,
 }
 
@@ -177,7 +177,7 @@ impl<'a> Readings<'a> {
             node,
             index: None,
             chain: None,
-            confirmations: Default::default(),
+            transactions: Default::default(),
             outputs: Default::default(),
         }
     }
@@ -191,17 +191,21 @@ impl<'a> Readings<'a> {
     }
 
     pub(crate) fn is_confirmed(&mut self, txid: &str) -> ParentState {
-        *self
-            .confirmations
+        self.transaction(txid).0
+    }
+
+    fn transaction(&mut self, txid: &str) -> &(ParentState, OutputScripts) {
+        self.transactions
             .entry(txid.to_owned())
-            .or_insert_with(|| self.node.is_confirmed(txid))
+            .or_insert_with(|| self.node.transaction(txid))
     }
 
     // An input can have disappeared because this very transaction just
     // confirmed. Refresh only that fact before inferring a competing spend.
     pub(crate) fn recheck_own(&mut self, txid: &str) -> ParentState {
-        let state = self.node.is_confirmed(txid);
-        self.confirmations.insert(txid.to_owned(), state);
+        let read = self.node.transaction(txid);
+        let state = read.0;
+        self.transactions.insert(txid.to_owned(), read);
         state
     }
 
@@ -212,7 +216,20 @@ impl<'a> Readings<'a> {
             .or_insert_with(|| self.node.coin(txid, vout))
             .clone()
     }
+
+    /// The script of an output, by the node's word: from the coin where the node has
+    /// it, else from the transaction that made it, which the node may know after the
+    /// coin was spent or before it confirms.
+    pub(crate) fn spent_script(&mut self, txid: &str, vout: u32) -> Option<bitcoin::ScriptBuf> {
+        match self.coin(txid, vout) {
+            (Utxo::Null, _) => self.transaction(txid).1.get(&vout).cloned(),
+            (_, script) => script,
+        }
+    }
 }
+
+/// The script of each output of a transaction, by its index.
+type OutputScripts = std::collections::BTreeMap<u32, bitcoin::ScriptBuf>;
 
 impl Node {
     /// Locate `bitcoin-cli`. Absent or not runnable is **not a refusal** —
@@ -416,26 +433,37 @@ impl Node {
     /// the mempool too, and **found is not confirmed**. Only one of those means
     /// someone else took the money — which is why `DEAD` requires this and not
     /// the weaker question.
-    pub fn is_confirmed(&self, txid: &str) -> ParentState {
-        match self.call(&["getrawtransaction", txid, "true"]) {
-            Reply::Failed(Some(5)) => ParentState::NotFound,
-            Reply::Failed(_) => ParentState::Unanswered,
-            Reply::Answered(json) => match serde_json::from_str::<serde_json::Value>(&json) {
-                Ok(serde_json::Value::Object(o)) => match o.get("confirmations") {
-                    None => ParentState::InMempool,
-                    Some(c) => match c.as_u64() {
-                        Some(0) => ParentState::InMempool,
-                        Some(_) => ParentState::Confirmed,
-                        None => unusable(ParentState::Unanswered),
-                    },
-                },
-                _ => unusable(ParentState::Unanswered),
-            },
-        }
+    ///
+    /// With it come the scripts of its outputs, where the reply holds them.
+    fn transaction(&self, txid: &str) -> (ParentState, OutputScripts) {
+        let without = |s: ParentState| (s, OutputScripts::new());
+        let json = match self.call(&["getrawtransaction", txid, "true"]) {
+            Reply::Failed(Some(5)) => return without(ParentState::NotFound),
+            Reply::Failed(_) => return without(ParentState::Unanswered),
+            Reply::Answered(json) => json,
+        };
+        let Ok(serde_json::Value::Object(o)) = serde_json::from_str::<serde_json::Value>(&json)
+        else {
+            return unusable(without(ParentState::Unanswered));
+        };
+        let state = match o.get("confirmations").map(serde_json::Value::as_u64) {
+            None | Some(Some(0)) => ParentState::InMempool,
+            Some(Some(_)) => ParentState::Confirmed,
+            Some(None) => return unusable(without(ParentState::Unanswered)),
+        };
+        let scripts = o
+            .get("vout")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| Some((u32::try_from(v.get("n")?.as_u64()?).ok()?, script_of(v)?)))
+            .collect();
+        (state, scripts)
     }
 }
 
-/// The output script in `gettxout`'s JSON.
+/// The output script in `gettxout`'s JSON, or in one `vout` of
+/// `getrawtransaction`'s.
 fn script_of(v: &serde_json::Value) -> Option<bitcoin::ScriptBuf> {
     bitcoin::ScriptBuf::from_hex(v.get("scriptPubKey")?.get("hex")?.as_str()?).ok()
 }

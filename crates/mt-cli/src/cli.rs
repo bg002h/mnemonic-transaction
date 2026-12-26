@@ -1144,6 +1144,7 @@ fn encode(
     // Both payloads reach the same checks, each by ITS OWN VOCABULARY (§8.1).
     // The spent scripts, kept from a PSBT for §8.6; raw hex has none.
     let mut spent_scripts: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    let mut claimed_scripts: Vec<usize> = Vec::new();
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -1237,6 +1238,7 @@ fn encode(
             spent_scripts = (0..psbt.inputs.len())
                 .map(|n| validate::psbt_spent_script(&psbt, n))
                 .collect();
+            claimed_scripts = validate::claimed_scripts(&psbt);
             (
                 psbt.extract_tx_unchecked_fee_rate(),
                 values,
@@ -1246,7 +1248,6 @@ fn encode(
         }
         input::Input::RawHex(b) => {
             let tx = decode_tx(&b, "encode", Subject::Input)?;
-            validate::finalized_guard_raw(&tx)?; // §8.3
             let values: Vec<Option<(u64, report::Provenance)>> = (0..tx.input.len())
                 .map(|n| {
                     asserted
@@ -1260,10 +1261,6 @@ fn encode(
     };
 
     input_index_range_guard(&asserted, tx.input.len())?;
-
-    // §8.6 binds both payloads: an input whose satisfaction does not bind the
-    // outputs is redirectable by any holder, and the legend's TO line is a lie.
-    validate::satisfaction_guard(&tx, &spent_scripts)?;
 
     // §6a: the node is consulted AUTOMATICALLY. It is where an unbound value
     // becomes a bound one, so it runs BEFORE §8.2b's arithmetic.
@@ -1295,6 +1292,25 @@ fn encode(
     let own = readings.as_mut().map(|nd| nd.is_confirmed(&txid_of(&tx)));
     let already_confirmed = own == Some(node::ParentState::Confirmed);
     let mut node_unanswered = own == Some(node::ParentState::Unanswered);
+
+    // The node's word on each spent script goes before the PSBT's, whose
+    // `witness_utxo` is only the wallet's; raw hex names none.
+    spent_scripts.resize(tx.input.len(), None);
+    if let (Some(nd), false) = (readings.as_mut(), node_unanswered) {
+        for (n, inp) in tx.input.iter().enumerate() {
+            let op = inp.previous_output;
+            if let Some(s) = nd.spent_script(&op.txid.to_string(), op.vout) {
+                spent_scripts[n] = Some(s);
+                claimed_scripts.retain(|c| *c != n);
+            }
+        }
+    }
+    if from_raw_hex {
+        validate::finalized_guard_raw(&tx, &spent_scripts)?; // §8.3
+    }
+    // §8.6 binds both payloads: an input whose satisfaction does not bind the
+    // outputs is redirectable by any holder, and the legend's TO line is a lie.
+    validate::satisfaction_guard(&tx, &spent_scripts)?;
 
     if let (Some(nd), false, false) = (readings.as_mut(), already_confirmed, node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
@@ -1346,46 +1362,18 @@ fn encode(
         }
     }
 
-    // §8.6 again, with the coin's own script where a node answered for the
-    // coin: a PSBT's `witness_utxo` script is only the wallet's word, and raw
-    // hex names none, which matters for a signature that rests on its length
-    // alone and for a bare multisig. Without a script for one of these, say so.
-    // A confirmed transaction is signed.
+    // What §8.6 cannot tell of an input's signatures, and a script that fails with
+    // what the input holds. A confirmed transaction is signed.
     if !already_confirmed {
-        spent_scripts.resize(tx.input.len(), None);
-        for (n, inp) in tx.input.iter().enumerate() {
-            let length_alone =
-                validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n));
-            if let (Some(nd), true) = (readings.as_mut(), bound_by_chain[n]) {
-                let op = inp.previous_output;
-                if let (_, Some(script)) = nd.coin(&op.txid.to_string(), op.vout) {
-                    spent_scripts[n] = Some(script);
-                }
-            }
-            if length_alone && spent_scripts[n].is_none() {
-                let _ = writeln!(stderr, "{}", validate::length_alone_warning(n));
-            }
-            if let Some(held) =
-                validate::signature_count_unknown(inp, validate::spent_at(&spent_scripts, n))
-            {
-                let _ = writeln!(stderr, "{}", validate::signature_count_warning(n, held));
-            }
-        }
-        validate::satisfaction_guard(&tx, &spent_scripts)?;
         validate::multisig_complete_guard(&tx, &spent_scripts)?;
         validate::bare_signatures_complete_guard(&tx, &spent_scripts)?;
-    }
-
-    for (n, input) in tx.input.iter().enumerate() {
-        if validate::uncertain_script_path(input, validate::spent_at(&spent_scripts, n)) {
-            let _ = writeln!(
-                stderr,
-                "{}",
-                refusal::Warning::new(
-                    format!("input {n}: signature recognition is uncertain."),
-                    "The witness may use a new script path or leaf version. Confirm the transaction is fully signed in the signing wallet before engraving."
-                )
-            );
+        say_findings(
+            &validate::signature_doubts(&tx, &spent_scripts),
+            |_| false,
+            &mut stderr,
+        );
+        for &n in &claimed_scripts {
+            let _ = writeln!(stderr, "{}", validate::claimed_script_warning(n));
         }
     }
 
@@ -2872,6 +2860,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let bytes = &set.bytes;
     // The spent scripts, where a PSBT with the strings' own transaction names them.
     let mut known_spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    // Those of them that are only the PSBT's word.
+    let mut claimed_scripts: Vec<usize> = Vec::new();
     // The inputs the comparison below warns of as unsigned.
     let mut said_unsigned: Vec<usize> = Vec::new();
 
@@ -2923,6 +2913,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             validate::secret_guard(&supplied, "verify")?;
             input::transaction_flag_guard(&supplied)?;
             let mut supplied_spent = Vec::new();
+            let mut supplied_claims = Vec::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 // sniff's remedies name `--in`, which here is the flag of the
@@ -2965,6 +2956,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                     supplied_spent = (0..psbt.inputs.len())
                         .map(|n| validate::psbt_spent_script(&psbt, n))
                         .collect();
+                    supplied_claims = validate::claimed_scripts(&psbt);
                     bitcoin::consensus::serialize(&psbt.extract_tx_unchecked_fee_rate())
                 }
             };
@@ -2976,6 +2968,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if bytes.as_slice() == supplied.as_slice() {
                 let tx = decode_tx(&supplied, "verify", Subject::Input)?;
                 known_spent.clone_from(&supplied_spent);
+                claimed_scripts = supplied_claims;
                 // Equal bytes are not a signed transaction: a half-signed
                 // multisig is refused here as `encode` refuses it.
                 validate::multisig_complete_guard(&tx, &supplied_spent)
@@ -3074,6 +3067,9 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
             }
             say_findings(&findings, |n| said_unsigned.contains(&n), &mut stderr);
+            for n in claimed_scripts {
+                let _ = writeln!(stderr, "{}", validate::claimed_script_warning(n));
+            }
         }
     }
     Ok(())
@@ -3130,7 +3126,10 @@ pub(crate) fn say_findings(
     said: impl Fn(usize) -> bool,
     out: &mut impl Write,
 ) {
-    for f in findings.iter().filter(|f| f.sighash || !said(f.input)) {
+    for f in findings
+        .iter()
+        .filter(|f| f.kind == validate::FindingKind::HashType || !said(f.input))
+    {
         let _ = writeln!(out, "{}", f.warning);
     }
 }
@@ -3154,19 +3153,31 @@ fn supplied_signed_guard(
 ) -> Result<(), Refusal> {
     let tx = decode_tx(supplied, "verify", Subject::Input)?;
     let bare = validate::inputs_without_signature(&tx, spent);
-    if bare.is_empty() {
-        return Ok(());
-    }
+    let verdict = if bare.is_empty() {
+        let findings = validate::signature_findings(&tx, spent);
+        let Some(f) = findings
+            .iter()
+            .find(|f| f.kind == validate::FindingKind::NotSigned)
+        else {
+            return Ok(());
+        };
+        format!(
+            "the supplied transaction is not signed: {}",
+            f.warning.headline.trim_end_matches('.')
+        )
+    } else {
+        format!(
+            "the supplied transaction has no signature for {}",
+            inputs_named(&bare)
+        )
+    };
     Err(Refusal::new(
         Exit::INVALID,
         "verify",
         "§1.1",
-        format!(
-            "the supplied transaction has no signature for {}",
-            inputs_named(&bare)
-        ),
-        "An unsigned or half-signed transaction looks like this, and the strings \
-         cannot be checked against one. This says nothing against the strings.",
+        verdict,
+        "The strings cannot be checked against an unsigned or half-signed transaction. \
+         This says nothing against the strings.",
     )
     .with_remedy(
         "Give the signed transaction that was engraved, as raw hex or as a finalized \
@@ -3251,6 +3262,7 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     let mut values: Vec<Option<(u64, report::Provenance)>> = Vec::new();
     let mut provisional = false;
     let mut spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    let mut claimed_scripts: Vec<usize> = Vec::new();
     // True where the report's txid has a legacy-malleable input (R4).
     let mut has_legacy_psbt: Option<bool> = None;
     // The inputs a PSBT finding already calls not finalized.
@@ -3281,6 +3293,8 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
             spent = (0..psbt.inputs.len())
                 .map(|n| validate::psbt_spent_script(&psbt, n))
                 .collect();
+            claimed_scripts = validate::claimed_scripts(&psbt);
+            claimed_scripts.retain(|n| !unfinalized.contains(n));
             let prov = validate::provisional_inputs(&psbt);
             provisional = !prov.is_empty();
             let tx = psbt.clone().extract_tx_unchecked_fee_rate();
@@ -3319,6 +3333,18 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     }
     let mut signatures = reported_signature_findings(&tx, &r, &spent);
     signatures.retain(|f| !unfinalized.contains(&f.input));
+    if r.status != report::Status::AlreadyConfirmed {
+        signatures.extend(
+            claimed_scripts
+                .into_iter()
+                .filter(|&n| validate::spent_at(&r.spent_scripts, n).is_none())
+                .map(|input| validate::SignatureFinding {
+                    input,
+                    kind: validate::FindingKind::Doubt,
+                    warning: validate::claimed_script_warning(input),
+                }),
+        );
+    }
     warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());

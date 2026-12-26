@@ -201,7 +201,7 @@ pub struct Report {
     pub inputs: Vec<(String, Option<u64>, Provenance)>,
     /// Liveness.
     pub status: Status,
-    /// The script of each input's coin, where a node has the coin.
+    /// The script of the output each input spends, where a node named it.
     pub spent_scripts: Vec<Option<bitcoin::ScriptBuf>>,
 }
 
@@ -260,9 +260,9 @@ impl Report {
             let op = format!("{}:{}", i.previous_output.txid, i.previous_output.vout);
             match readings.as_deref_mut() {
                 Some(n) => {
-                    let (coin, script) =
-                        n.coin(&i.previous_output.txid.to_string(), i.previous_output.vout);
-                    spent_scripts[idx as usize] = script;
+                    let prev = i.previous_output.txid.to_string();
+                    let (coin, _) = n.coin(&prev, i.previous_output.vout);
+                    spent_scripts[idx as usize] = n.spent_script(&prev, i.previous_output.vout);
                     match coin {
                         Utxo::Unspent(sats) => {
                             total_in = total_in.and_then(|t| t.checked_add(sats));
