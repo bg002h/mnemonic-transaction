@@ -7,6 +7,10 @@ this repo implements it.
 master `a181fc6bc78e805686d499005f535e96e6e7ba93` (engrave#110, the Daybreak mt deltas; engrave-first).
 The vector files are identical to their source.
 
+The specification here has amendments of 2026-12-25 that its source does not have yet
+(`SIGNED COPY`, the relative lock's legend, the `PREFIX` row, the `umask` line), so
+`scripts/check-provenance.sh` reports it until the source has them.
+
 | file | source | source commit |
 | --- | --- | --- |
 | `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `a181fc6bc78e805686d499005f535e96e6e7ba93` |

@@ -488,6 +488,17 @@ overturned an earlier assumption and are marked.
    >
    > **What the operator is owed instead is the limit, stated plainly** — which
    > is what the report below does.
+   >
+   > **AMENDED 2026-12-25: and a number that covers the witness.** Two signings
+   > of one payment have one txid, so one set id and one prefix; a string of the
+   > one passes in a set of the other, and so does a wrong correction in a
+   > signature. The line **`SIGNED COPY <8 hex>`** is the first 8 characters of
+   > the **wtxid** (BIP-141), which covers the whole transaction; without a
+   > witness they are those of the txid. `encode` prints it in its report and as
+   > a line of the legend (§5), `verify`, `decode` and `inspect` print it, and
+   > `--json` has it as `signed_copy`. A PSBT that is not finalized has none
+   > (`UNKNOWN`, `null`). `verify` without `--transaction` says to compare it
+   > with the line on the plate. The set id and the strings do not change.
 
        mt verify: FAILED — 14 chunks, set 0x0e17e, every checksum holds,
                   but the transaction does not re-derive its id.
@@ -731,7 +742,7 @@ overturned an earlier assumption and are marked.
    | `TX` | **always** | the **txid** — double-SHA-256 of the decoded transaction **with marker, flag and witnesses stripped**. Needs no node and no network. **Not** a hash of the engraved bytes; see the note below |
    | `OUT` | **always** | the transaction itself |
    | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when no input's value is chain-fetched or txid-bound, `(CLAIMED — at least one input value unverified)` when some are and some are not |
-   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` line per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
+   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` row per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
    | `INPUTS` | **always**; the value and provenance columns need a node | outpoints from the transaction, values from `gettxout` |
    | `STATUS` | **always** — `UNKNOWN` with no node | the liveness table above: `SPENT — ALREADY CONFIRMED` first, then LIVE / DEAD / PENDING / UNKNOWN |
 
@@ -794,8 +805,9 @@ overturned an earlier assumption and are marked.
       `STATUS`, so the operator's view is the recoverer's view plus a suffix:
 
           CUT       14 strings, 1,242 characters
-          PREFIX    all 14 strings begin mt1qzrf8xk2 — strings sharing that
-                    prefix belong together
+          PREFIX    all 14 strings begin mt1qzrf8xk2
+                    Two signings of one transaction share it too: never mix
+                    their plates.
 
       Anything `encode` needs to *change* about a row is a defect in the row,
       fixable in one place.
@@ -2025,7 +2037,8 @@ fields, **152 characters**, 6 lines — measured,
 > (`RESULTS_legend_budget_2026-08-22.txt`), so §4's reservation does not move.
 
 | `FROM WALLET <8 hex>` | 20 | wallet id or seed fingerprint. The transaction does **not** say what it spends *from* (§6). **Optional — loudly warned when absent** (§10.4) |
-| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime` **and no input carries a BIP-68 relative lock**; each relative-locked input adds a `RELATIVE LOCK <n> BLOCKS ON INPUT <i>` / `RELATIVE LOCK <s> SECONDS ON INPUT <i>` line, and `NO TIMELOCK` is then not printed (§8.4, amended 2026-11-25). **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
+| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime` **and no input carries a BIP-68 relative lock**; each different relative lock adds `RELATIVE LOCK <n> BLOCKS` / `RELATIVE LOCK <s> SECONDS`, its inputs, and what it counts from (`ON INPUT <i> AFTER ITS COIN CONFIRMS`), on two lines where one is too short, and `NO TIMELOCK` is then not printed (§8.4, amended 2026-11-25 and 2026-12-25). **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
+| `SIGNED COPY <8 hex>` | 20 | the first 8 characters of the wtxid (§1.1): tells this signing's plates from another's, without the file (2026-12-25) |
 | `TO <wallet id, fp or label>  <amount>` | 34 | names the destination **wallet**, not one truncated address — operator ruling, §10.4. **Optional — loudly warned when blank.** A free-text label is allowed **only behind an explicit flag**, since nothing can check it against the transaction |
 
 > **`PLATE n OF m` WAS A FIELD HERE AND IS DELETED — R8 coverage C-3.** §0a had
@@ -3041,7 +3054,7 @@ exactly as permanent, as a machine-engraved one.
          the engraving, in a form that copies itself.
 
            --out <FILE>              mt creates it owner-only (0600)
-           umask 077                 then re-run; the shell creates it 0600
+           umask 077                 then re-run into a NEW file; it is made 0600
            chmod 600 <file>          then re-run — `>` keeps the mode
            --allow-world-readable    proceed anyway
 
@@ -3325,12 +3338,16 @@ exactly as permanent, as a machine-engraved one.
 
    - **Legend:** `LOCKED TO BLOCK <n> ~<SEASON> <year>` for a height,
      **`LOCKED UNTIL <time>`** for a timestamp, or **`NO TIMELOCK`** — that exact
-     spelling, 11 characters, normative everywhere. Then one line per
-     relative-locked input, **`RELATIVE LOCK <n> BLOCKS ON INPUT <i>`** or
-     **`RELATIVE LOCK <s> SECONDS ON INPUT <i>`** (`<s>` = the 16-bit value
-     × 512, `<i>` counting from 0); `NO TIMELOCK` is never engraved beside one,
-     so with `nLockTime = 0` those lines are the whole lock legend (amended
-     2026-11-25, below).
+     spelling, 11 characters, normative everywhere. Then each different
+     relative lock once, in input order: **`RELATIVE LOCK <n> BLOCKS`** or
+     **`RELATIVE LOCK <s> SECONDS`** (`<s>` = the 16-bit value × 512), then
+     **`ON INPUT <i>`** (`<i>` counting from 0) and **`AFTER ITS COIN
+     CONFIRMS`**; for several inputs with one lock **`ON INPUTS 0, 2-4`** and
+     **`AFTER EACH COIN CONFIRMS`**, and where every input of two or more has it,
+     **`EACH INPUT: AFTER ITS COIN CONFIRMS`**. The parts stand on as few lines
+     as the field's 35 characters allow. `NO TIMELOCK` is never engraved beside
+     one, so with `nLockTime = 0` those lines are the whole lock legend (amended
+     2026-11-25, below, and 2026-12-25).
 
      > **This string existed in TWO spellings across four sites — `NO TIMELOCK`
      > and `NO BLOCK TIMELOCK`, 11 versus 17 characters — and §8.4 contradicted
@@ -3527,7 +3544,7 @@ exactly as permanent, as a machine-engraved one.
    | surface | spelling |
    | --- | --- |
    | the `stderr` REPORT | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>  after its coin confirms`, or `… <s> SECONDS …` |
-   | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>`, or `RELATIVE LOCK <s> SECONDS ON INPUT <i>` |
+   | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS`, or `RELATIVE LOCK <s> SECONDS`, then `ON INPUT <i>` and `AFTER ITS COIN CONFIRMS` (the Legend rule above) |
 
    `<n>` is the 16-bit value; `<s>` is the value × 512, so the plate states
    seconds rather than a unit a stranger must look up; `<i>` counts from 0, as
@@ -3557,9 +3574,9 @@ exactly as permanent, as a machine-engraved one.
    disposable; a legend line is forever. The lock lines state what the fields
    say and nothing else.
 
-   **Cost.** A `RELATIVE LOCK` line is 37 characters for the RCW leaf
-   (`RELATIVE LOCK 32768 BLOCKS ON INPUT 0`), against `NO TIMELOCK`'s 11, and a
-   transaction with several relative-locked inputs gets one line each. The
+   **Cost.** The RCW leaf takes two lines (`RELATIVE LOCK 32768 BLOCKS`, 26
+   characters, and `ON INPUT 0 AFTER ITS COIN CONFIRMS`, 34), against
+   `NO TIMELOCK`'s 11, and equal locks of several inputs are said once. The
    legend budget figures (`RESULTS_legend_budget_2026-08-22.txt`) measure a
    legend with one lock line and were not re-measured for this amendment; the
    legend is a suggestion and the device chooses the plate layout. The mt1
