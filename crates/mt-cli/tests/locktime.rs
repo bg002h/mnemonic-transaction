@@ -546,7 +546,7 @@ fn mt_reference_height_no_node_warning_says_if_mainnet() {
     );
 }
 
-/// The legend's lock lines: from the first one to the end of the block.
+/// The legend's lock lines: from the first one to the check number.
 fn lock_lines(err: &str) -> Vec<String> {
     legend_lines(err)
         .into_iter()
@@ -555,6 +555,7 @@ fn lock_lines(err: &str) -> Vec<String> {
                 .iter()
                 .any(|head| l.starts_with(head))
         })
+        .take_while(|l| !l.starts_with("SIGNED COPY "))
         .collect()
 }
 

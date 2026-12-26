@@ -40,7 +40,10 @@ alphabet above (`q` = 0, `l` = 31). Case says nothing; write one case, read both
 3. **13 characters of checksum.**
 
 The transaction id does not cover the witness. Two signings of one transaction have the same
-set number, and their strings can be told apart only by comparing them.
+set number, and their strings can be told apart only by comparing them. A plate may say which signing it is:
+the line `SIGNED COPY` with the first 8 characters of the wtxid (BIP-141), which covers the whole transaction.
+Without a witness these are the first 8 of the transaction id. A set that gives another number holds a wrong
+string, or strings of two signings. The line is not part of a string.
 
 ## 4. The checksum
 

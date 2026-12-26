@@ -367,15 +367,18 @@ fn bh1119_mt_g_verify_refusal_keeps_the_notices() {
     assert!(c < r, "the notices must come before the refusal:\n{e}");
 }
 
-/// Row 13, CONTROL: a matching transaction prints exactly one OK, first, and
-/// the match line last.
+/// Row 13, CONTROL: a matching transaction prints exactly one OK, first, then the
+/// check number, and the match line last.
 #[test]
 fn bh1119_mt_g_verify_match_prints_one_ok_then_the_match_line() {
     let right = tmp(&raw_of("even"));
     let o = verify(&(strings_of("even").join("\n") + "\n"), right.path());
     let e = s(&o.stderr);
     assert_eq!(o.status.code(), Some(0), "{e}");
-    assert_eq!(e, format!("{OK_EVEN}\n{MATCH_LINE}\n"));
+    assert_eq!(
+        e,
+        format!("{OK_EVEN}\n  SIGNED COPY d5717c03\n{MATCH_LINE}\n")
+    );
 }
 
 /// Row 14, CONTROL: on success the order stays OK, notices, match line.

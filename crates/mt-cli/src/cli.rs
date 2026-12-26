@@ -1649,16 +1649,15 @@ fn encode(
             .to_label
             .as_deref()
             .map(|v| validate::shown_label("--to-label", v));
-        let outs: Vec<u64> = tx.output.iter().map(|o| o.value.to_sat()).collect();
         let _ = write!(
             stderr,
             "{}",
             blocks::legend(
+                &tx,
                 &lock,
                 from.as_deref(),
                 to.as_deref(),
                 to_label.as_deref(),
-                &outs,
                 strings.len(),
                 form,
             )
@@ -2444,9 +2443,10 @@ pub fn margin_report(
                  that string and this transaction is unrecoverable.\n  \
                  FIRST read every string marked NO MARGIN LEFT from the steel again,\n  \
                  every character, and run this once more. When 5 or more characters are\n  \
-                 wrong, the correction can end at a WRONG string (about 1 time in 7,500),\n  \
-                 and nothing shows that in the signatures. If the steel itself is wrong\n  \
-                 there: Re-cut it.\n  \
+                 wrong, the correction can end at a WRONG string (about 1 time in 7,500).\n  \
+                 In the signatures only the plate's SIGNED COPY line shows that: mt verify\n  \
+                 prints the number to compare. If the steel itself is wrong there:\n  \
+                 Re-cut it.\n  \
                  KEEP the old plate until this transaction has confirmed.",
                     worst.header.index + 1
                 );
@@ -3042,15 +3042,20 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 "mt verify: OK — {} chunks, set {set_id:#07x}, transaction re-derives.",
                 set.chunks.len()
             );
+            if let Ok(tx) = decode_tx(&set.bytes, "verify", Subject::Set) {
+                let _ = writeln!(stderr, "  SIGNED COPY {}", report::signed_copy(&tx));
+            }
             // The txid does not cover the witness: a string of another signing of
             // the same transaction, or a wrong correction there, passes this check.
+            // The number above shows either, to one who has the plate's.
             if !matched && has_witness(&set.bytes) {
                 let _ = writeln!(
                     stderr,
-                    "\n  NOT CHECKED: the signatures. The transaction id does not cover them. A\n  \
-                     string of another signing of the same transaction passes, and so does a\n  \
-                     wrong correction in a signature. To check every byte, run this with the\n  \
-                     PSBT or hex file you engraved from in place of tx.psbt:\n\n    \
+                    "\n  NOT CHECKED: the signatures. The transaction id does not cover them.\n  \
+                     Compare the SIGNED COPY number above with that line on the plate. If it\n  \
+                     differs, a string is wrong, or it is of another signing of the same\n  \
+                     transaction. If the plate has no such line, run this with the PSBT or hex\n  \
+                     file you engraved from in place of tx.psbt:\n\n    \
                      mt verify --transaction tx.psbt < typed-from-steel.txt\n"
                 );
             }
@@ -3319,6 +3324,9 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
         .collect();
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &claimed);
     r.txid_provisional = provisional;
+    if !unfinalized.is_empty() {
+        r.signed_copy = None;
+    }
 
     let mut warnings: Vec<String> = Vec::new();
     // E4: the output-range warning is element 0 (JSON) and first on stderr (text).

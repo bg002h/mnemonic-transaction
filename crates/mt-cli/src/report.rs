@@ -201,6 +201,9 @@ pub struct Report {
     pub inputs: Vec<(String, Option<u64>, Provenance)>,
     /// Liveness.
     pub status: Status,
+    /// [`signed_copy`] of the transaction, or `None` where it is not signed yet: a
+    /// PSBT that is not finalized.
+    pub signed_copy: Option<String>,
     /// The script of the output each input spends, where a node named it.
     pub spent_scripts: Vec<Option<bitcoin::ScriptBuf>>,
 }
@@ -442,6 +445,7 @@ impl Report {
             ),
             inputs,
             status,
+            signed_copy: Some(signed_copy(tx)),
             spent_scripts,
         }
     }
@@ -488,6 +492,15 @@ impl Report {
             );
         } else {
             let _ = writeln!(s, "TX        {}", self.txid);
+        }
+
+        match &self.signed_copy {
+            Some(n) => {
+                let _ = writeln!(s, "SIGNED COPY {n}");
+            }
+            None => {
+                let _ = writeln!(s, "SIGNED COPY UNKNOWN   (this PSBT is not finalized)");
+            }
         }
 
         let _ = writeln!(s, "{}", self.out_row());
@@ -541,6 +554,13 @@ impl Report {
     }
 }
 
+/// The check number of the whole signed transaction: the first 8 characters of its
+/// wtxid. The txid, and so the set number, does not cover the witness; without a
+/// witness the two ids are one.
+pub fn signed_copy(tx: &Transaction) -> String {
+    tx.compute_wtxid().to_string().chars().take(8).collect()
+}
+
 fn btc(sats: u64) -> String {
     format!("{}.{:08} BTC", sats / 100_000_000, sats % 100_000_000)
 }
@@ -579,6 +599,11 @@ pub fn render_json(r: &Report, warnings: &[String]) -> String {
     let _ = writeln!(s, "{{");
     let _ = writeln!(s, "  \"txid\": \"{}\",", esc(&r.txid));
     let _ = writeln!(s, "  \"txid_provisional\": {},", r.txid_provisional);
+    let copy = r
+        .signed_copy
+        .as_ref()
+        .map_or("null".into(), |n| format!("\"{n}\""));
+    let _ = writeln!(s, "  \"signed_copy\": {copy},");
     match r.set {
         Some((n, _)) => {
             let _ = writeln!(s, "  \"strings\": {n},");
@@ -863,6 +888,7 @@ mod tests {
                 locktime: (lt.into(), Chain { height: h, mtp: h }),
                 inputs: vec![],
                 status: Status::Unknown,
+                signed_copy: None,
                 spent_scripts: vec![],
             };
             let out = r.render();
@@ -893,17 +919,27 @@ mod tests {
             locktime: (Lock::Height(900_000).into(), Chain::default()),
             inputs: vec![("x:0".into(), None, Provenance::Unknown)],
             status: Status::Unknown,
+            signed_copy: None,
             spent_scripts: vec![],
         };
         let out = r.render();
-        for row in ["TX ", "OUT ", "FEE ", "LOCKTIME ", "INPUTS ", "STATUS "] {
+        for row in [
+            "TX ",
+            "SIGNED COPY ",
+            "OUT ",
+            "FEE ",
+            "LOCKTIME ",
+            "INPUTS ",
+            "STATUS ",
+        ] {
             assert!(out.contains(row), "row {row:?} was omitted");
         }
-        // FOUR rows unanswerable, and each says so in its own section's words:
+        // FIVE rows unanswerable, and each says so in its own section's words:
+        // SIGNED COPY is unknown of a PSBT that is not finalized;
         // FEE and INPUTS use `UNKNOWN`, STATUS uses `UNKNOWN — no node
         // reachable`, and LOCKTIME uses §8.4's `unknown (no node)`. Counting one
-        // spelling across all four would force mt to invent a sixth.
-        assert_eq!(out.matches("UNKNOWN").count(), 3, "got:\n{out}");
+        // spelling across all would force mt to invent a sixth.
+        assert_eq!(out.matches("UNKNOWN").count(), 4, "got:\n{out}");
         assert!(
             out.contains("current height unknown (no node)"),
             "got:\n{out}"
@@ -964,6 +1000,7 @@ mod tests {
             locktime: (Lock::None.into(), Chain::default()),
             inputs: vec![],
             status: Status::Unknown,
+            signed_copy: None,
             spent_scripts: vec![],
         };
         let w = "a\nb\rc\td\u{8}e\u{c}f\u{0}g\u{1}h\u{1f}i\"j\\k".to_string();
