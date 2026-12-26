@@ -106,14 +106,14 @@ fn the_three_mandatory_blocks_are_printed() {
         .arg(f.path())
         .output()
         .unwrap();
+    // The rendered text is wrapped: joined again, so that no phrase straddles a break.
     let err = String::from_utf8(out.stderr).unwrap();
+    let err = err.split_whitespace().collect::<Vec<_>>().join(" ");
 
     assert!(
         err.contains("can broadcast this transaction"),
         "BEARER block missing"
     );
-    // The rendered text is wrapped, so match on a phrase that cannot straddle
-    // a break rather than on one that can.
     assert!(
         err.contains("WITNESS SHAPE"),
         "BEARER block does not qualify the check"
