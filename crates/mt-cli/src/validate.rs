@@ -86,7 +86,10 @@ pub fn finalized_guard_psbt(psbt: &bitcoin::Psbt) -> Result<(), Refusal> {
          unrepresentable, so mt has to check it.",
     )
     .with_remedy(
-        "Run `bitcoin-cli finalizepsbt <psbt>`. If its answer shows `\"complete\": true`, \
+        "With the PSBT in tx.psbt, as base64 on one line, run this (on a command line it \
+         stays in the shell history, and a long one is refused):\n\n\
+         bitcoin-cli -stdin finalizepsbt < tx.psbt\n\n\
+         If its answer shows `\"complete\": true`, \
          pass the value of its `hex` field (the signed transaction), not the whole \
          answer. If it shows `\"complete\": false`, the PSBT still lacks signatures: \
          sign it first (`walletprocesspsbt`), then run `finalizepsbt` again.",
@@ -126,7 +129,13 @@ pub fn finalized_guard_raw(tx: &Transaction) -> Result<(), Refusal> {
          nothing satisfies it. An unsigned transaction cannot be broadcast, so \
          engraving it produces a plate that is not a backup of anything.",
     )
-    .with_remedy("Sign it first — `walletprocesspsbt`, then `finalizepsbt`."))
+    .with_remedy(
+        "Sign it in the wallet that holds the keys. With Bitcoin Core, and the hex in \
+         tx.hex:\n\n\
+         bitcoin-cli -stdin signrawtransactionwithwallet < tx.hex\n\n\
+         If its answer \
+         shows `\"complete\": true`, pass the value of its `hex` field, not the whole answer.",
+    ))
 }
 
 // ── §8.2b — value-blind acceptance ───────────────────────────────────────────
@@ -1853,7 +1862,7 @@ pub fn world_readable_stdout_guard(
              moment the file is moved, copied, or its parent relaxed \
              (F-252).\n\nFour ways on:\n\n  \
              --out <FILE>              mt creates it owner-only (0600)\n  \
-             umask 077                 then re-run; the shell creates it 0600\n  \
+             umask 077                 then re-run into a NEW file; it is made 0600\n  \
              chmod 600 <file>          then re-run -- `>` truncates but keeps the mode\n  \
              --allow-world-readable    proceed anyway",
         ));
@@ -1932,7 +1941,7 @@ pub fn stdout_mode_warning(mode: Option<u32>) -> Option<Warning> {
              same destination because what it writes is about to be cut into \
              metal.\n\nTo change it:\n\n  \
              chmod 600 <file>          the file already exists; this is the fix\n  \
-             umask 077                 then re-run; the shell creates it 0600\n\n\
+             umask 077                 then re-run into a NEW file; it is made 0600\n\n\
              Only the file's OWN mode was checked. If a directory above it \
              denies search to others -- a 0700 home directory does -- nobody \
              else can open it today; the mode still becomes dangerous the moment \
@@ -2550,9 +2559,9 @@ fn as_warning(r: Refusal) -> Warning {
 }
 
 /// Everything `encode`'s signature guards find in `tx`, each different finding
-/// once, in the order `encode` runs the guards, then what it cannot tell: for
-/// `verify` and `repair`, which warn of it and do not refuse it. The strings say
-/// nothing of the spent scripts; a PSBT given beside them does.
+/// once, in the order `encode` runs the guards, then what it cannot tell: for the
+/// reading verbs and `repair`, which warn of it and do not refuse it. The strings
+/// say nothing of the spent scripts; a PSBT or a node does.
 pub fn signature_findings(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
@@ -2593,20 +2602,6 @@ pub fn signature_findings(
         }
     }
     all
-}
-
-/// The findings on half-signed inputs alone, for `inspect`, which says nothing
-/// else of signatures.
-pub fn half_signed_warnings(
-    tx: &Transaction,
-    spent: &[Option<bitcoin::ScriptBuf>],
-) -> Vec<Warning> {
-    inputs_signed_in_part(tx, spent)
-        .map(|n| (n, some_signatures_refusal(n)))
-        .chain(half_signed_inputs(tx, spent))
-        .map(|(_, r)| as_warning(r))
-        .chain(unknown_counts(tx, spent).map(|(_, w)| w))
-        .collect()
 }
 
 fn unknown_counts<'a>(

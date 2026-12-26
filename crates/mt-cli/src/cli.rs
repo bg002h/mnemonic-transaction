@@ -1299,7 +1299,7 @@ fn encode(
     if let (Some(nd), false, false) = (readings.as_mut(), already_confirmed, node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
-            match nd.txout(&op.txid.to_string(), op.vout) {
+            match nd.coin(&op.txid.to_string(), op.vout).0 {
                 node::Utxo::Unspent(chain_sat) => {
                     bound_by_chain[n] = true;
                     match values[n] {
@@ -1356,13 +1356,9 @@ fn encode(
         for (n, inp) in tx.input.iter().enumerate() {
             let length_alone =
                 validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n));
-            let ask = bound_by_chain[n]
-                && (length_alone
-                    || validate::bare_multisig_form(inp).is_some()
-                    || spent_scripts[n].is_some());
-            if let (Some(nd), true) = (node.as_ref(), ask) {
+            if let (Some(nd), true) = (readings.as_mut(), bound_by_chain[n]) {
                 let op = inp.previous_output;
-                if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
+                if let (_, Some(script)) = nd.coin(&op.txid.to_string(), op.vout) {
                     spent_scripts[n] = Some(script);
                 }
             }
@@ -2054,8 +2050,10 @@ fn finding_texts(f: &validate::PsbtFinding) -> (String, String) {
                     "Every unsigned input is native SegWit or Taproot, whose signatures are \
                      not part of the txid, so TX is the txid the signed transaction will \
                      have. mt encode refuses a PSBT that is not finalized; finalize it and \
-                     keep the PSBT form, which carries the input values: bitcoin-cli \
-                     finalizepsbt <psbt> false",
+                     keep the PSBT form, which carries the input values. With the PSBT in \
+                     tx.psbt, as base64 on one line, this answers with it in the `psbt` \
+                     field:\n\nawk '1;END{print \"false\"}' tx.psbt | bitcoin-cli -stdin \
+                     finalizepsbt",
                 );
                 (w.to_string(), w.headline)
             } else {
@@ -2069,7 +2067,9 @@ fn finding_texts(f: &validate::PsbtFinding) -> (String, String) {
                          no explorer or node knows the one shown. The outputs, fee, locktime and \
                          inputs above do not change when it is signed. mt encode refuses a PSBT \
                          that is not finalized; finalize it and keep the PSBT form, which \
-                         carries the input values: bitcoin-cli finalizepsbt <psbt> false",
+                         carries the input values. With the PSBT in tx.psbt, as base64 on one \
+                         line, this answers with it in the `psbt` field:\n\nawk \
+                         '1;END{{print \"false\"}}' tx.psbt | bitcoin-cli -stdin finalizepsbt",
                         index_list(provisional)
                     ),
                 );
@@ -2719,6 +2719,64 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let stdout_mode = mnemonic_io_lib::fd::stdout_mode();
 
     let mut stderr = std::io::stderr();
+    let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
+    let txid = tx.compute_txid().to_string();
+    let node = node::Node::find(&args.bitcoin_cli);
+    let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
+    r.set = Some((set.chunks.len(), set.chunks.len()));
+    r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    // LIVE says that the coins are there, not that this transaction can spend
+    // them. Under `--quiet` too: a warning is never suppressed.
+    let signatures = reported_signature_findings(&tx, &r, &[]);
+    let mut hex = String::with_capacity(set.bytes.len() * 2);
+    {
+        use core::fmt::Write as _;
+        for b in &set.bytes {
+            let _ = write!(hex, "{b:02x}");
+        }
+    }
+    hex.push('\n');
+
+    // `--json` is honoured HERE too, and is decided BEFORE anything is
+    // written. It was wired into `inspect` alone, so on this verb it parsed
+    // and did nothing -- the precise defect render_json's own doc comment
+    // condemns. The first fix then wrote the PROSE report and the JSON to
+    // the same stream, which does not parse: a machine-readable flag whose
+    // output has to be sliced before it parses is not machine-readable.
+    //
+    // With --json the prose becomes DATA, inside the one document.
+    if args.json {
+        let mut warnings: Vec<String> = finding_heads(&signatures).collect();
+        if node.is_none() {
+            warnings.push(node::no_node_json_warning());
+        }
+        for (pos, from, to) in printed_notes(&read) {
+            warnings.push(format!("pos {pos}: you typed {from}, mt read it as {to}"));
+        }
+        for u in &set.unreadable {
+            warnings.push(format!(
+                "string {} could not be read: {}",
+                u.input_position,
+                unreadable_reason(&read, u)
+            ));
+        }
+        for d in &set.duplicates {
+            warnings.push(duplicate_warning(d));
+        }
+        warnings.extend(correction_warnings(&set.chunks));
+        // F-275 UNDER `--json`: the warning becomes DATA, inside the one
+        // document. Printing it beside the JSON would mean a caller who
+        // asked for machine-readable output has to slice prose off stderr
+        // before anything parses -- which is the defect `render_json`'s own
+        // doc comment condemns.
+        if let Some(w) = validate::stdout_mode_warning(stdout_mode) {
+            warnings.push(w.headline);
+        }
+        let _ = write!(stderr, "{}", report::render_json(&r, &warnings));
+        out::stdout_write(&hex);
+        return Ok(());
+    }
+
     if !args.quiet {
         // decode PRINTS §1.1's REPORT — the same one, not a summary of its own.
         // It is the verb a recoverer reaches for first (`inspect` is the one
@@ -2733,116 +2791,34 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         // none of the rows that decide whether to broadcast. That is also a
         // second implementation of the `mt1 SET` row, in a different format —
         // the drift the single-owner rule exists to prevent.
-        let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
-        let txid = tx.compute_txid().to_string();
-        let node = node::Node::find(&args.bitcoin_cli);
-        let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
-        r.set = Some((set.chunks.len(), set.chunks.len()));
-        r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
-        // `--json` is honoured HERE too, and is decided BEFORE anything is
-        // written. It was wired into `inspect` alone, so on this verb it parsed
-        // and did nothing -- the precise defect render_json's own doc comment
-        // condemns. The first fix then wrote the PROSE report and the JSON to
-        // the same stream, which does not parse: a machine-readable flag whose
-        // output has to be sliced before it parses is not machine-readable.
-        //
-        // With --json the prose becomes DATA, inside the one document.
-        if args.json {
-            let mut warnings: Vec<String> = Vec::new();
-            if node.is_none() {
-                warnings.push(node::no_node_json_warning());
-            }
-            for (pos, from, to) in printed_notes(&read) {
-                warnings.push(format!("pos {pos}: you typed {from}, mt read it as {to}"));
-            }
-            for u in &set.unreadable {
-                warnings.push(format!(
-                    "string {} could not be read: {}",
-                    u.input_position,
-                    unreadable_reason(&read, u)
-                ));
-            }
-            for d in &set.duplicates {
-                warnings.push(duplicate_warning(d));
-            }
-            warnings.extend(correction_warnings(&set.chunks));
-            // F-275 UNDER `--json`: the warning becomes DATA, inside the one
-            // document. Printing it beside the JSON would mean a caller who
-            // asked for machine-readable output has to slice prose off stderr
-            // before anything parses -- which is the defect `render_json`'s own
-            // doc comment condemns.
-            if let Some(w) = validate::stdout_mode_warning(stdout_mode) {
-                warnings.push(w.headline);
-            }
-            let _ = write!(stderr, "{}", report::render_json(&r, &warnings));
-            let mut hex = String::with_capacity(set.bytes.len() * 2);
-            {
-                use core::fmt::Write as _;
-                for b in &set.bytes {
-                    let _ = write!(hex, "{b:02x}");
-                }
-            }
-            hex.push('\n');
-            out::stdout_write(&hex);
-            return Ok(());
-        }
-
         let _ = write!(stderr, "{}", r.render());
-
-        // §6a's no-node warning belongs here for the same reason the report
-        // does: this reader is a recoverer, and four rows just said UNKNOWN.
-        if node.is_none() {
-            let _ = writeln!(stderr);
-            let _ = write!(
-                stderr,
-                "{}",
-                report::no_node_warning(
-                    &locktime::read(&tx),
-                    &txid,
-                    tx.input.iter().any(|i| i.witness.is_empty()),
-                    false,
-                    report::ReadFrom::Strings,
-                )
-            );
-        }
-        transliteration_notices(&read, &mut stderr);
-        set_notices(
-            &read,
-            &set.duplicates,
-            &set.unreadable,
-            "decode",
-            &mut stderr,
-        );
-        margin_report(&set.chunks, &read, &mut stderr);
-    } else {
-        let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
-        let txid = tx.compute_txid().to_string();
-        let node = node::Node::find(&args.bitcoin_cli);
-        if node.is_none() {
-            let _ = writeln!(stderr);
-            let _ = write!(
-                stderr,
-                "{}",
-                report::no_node_warning(
-                    &locktime::read(&tx),
-                    &txid,
-                    tx.input.iter().any(|i| i.witness.is_empty()),
-                    false,
-                    report::ReadFrom::Strings,
-                )
-            );
-        }
-        transliteration_notices(&read, &mut stderr);
-        set_notices(
-            &read,
-            &set.duplicates,
-            &set.unreadable,
-            "decode",
-            &mut stderr,
-        );
-        margin_report(&set.chunks, &read, &mut stderr);
     }
-    let bytes = set.bytes;
+    // §6a's no-node warning belongs here for the same reason the report
+    // does: this reader is a recoverer, and four rows just said UNKNOWN.
+    if node.is_none() {
+        let _ = writeln!(stderr);
+        let _ = write!(
+            stderr,
+            "{}",
+            report::no_node_warning(
+                &locktime::read(&tx),
+                &txid,
+                tx.input.iter().any(|i| i.witness.is_empty()),
+                false,
+                report::ReadFrom::Strings,
+            )
+        );
+    }
+    transliteration_notices(&read, &mut stderr);
+    set_notices(
+        &read,
+        &set.duplicates,
+        &set.unreadable,
+        "decode",
+        &mut stderr,
+    );
+    margin_report(&set.chunks, &read, &mut stderr);
+    say_findings(&signatures, |_| false, &mut stderr);
 
     // F-275, on every path that did not already carry it as JSON data. The
     // `--json` arm above RETURNS, so reaching here means no document was
@@ -2855,14 +2831,6 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     // stdout ONLY on success: every check above passed, so these bytes are
     // vouched for. A failure path that still printed hex would let the
     // documented pipeline broadcast a transaction that failed mt's own checks.
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    {
-        use core::fmt::Write as _;
-        for b in &bytes {
-            let _ = write!(hex, "{b:02x}");
-        }
-    }
-    hex.push('\n');
     out::stdout_write(&hex);
     Ok(())
 }
@@ -3118,7 +3086,7 @@ fn has_witness(bytes: &[u8]) -> bool {
 }
 
 /// [`validate::signature_findings`] of the transaction the strings hold, for
-/// `verify` and `repair`.
+/// `verify` and `repair`, which ask no node.
 pub(crate) fn signature_findings(
     bytes: &[u8],
     spent: &[Option<bitcoin::ScriptBuf>],
@@ -3126,6 +3094,32 @@ pub(crate) fn signature_findings(
     bitcoin::consensus::deserialize(bytes)
         .map(|tx| validate::signature_findings(&tx, spent))
         .unwrap_or_default()
+}
+
+/// The same for `decode` and `inspect`: `claimed` is what a PSBT says of the
+/// spent scripts, and the node's word, where it has the coin, goes before it. A
+/// confirmed transaction is signed.
+fn reported_signature_findings(
+    tx: &bitcoin::Transaction,
+    r: &report::Report,
+    claimed: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<validate::SignatureFinding> {
+    if r.status == report::Status::AlreadyConfirmed {
+        return Vec::new();
+    }
+    let spent: Vec<Option<bitcoin::ScriptBuf>> = (0..tx.input.len())
+        .map(|n| {
+            validate::spent_at(&r.spent_scripts, n)
+                .or_else(|| validate::spent_at(claimed, n))
+                .map(bitcoin::Script::to_owned)
+        })
+        .collect();
+    validate::signature_findings(tx, &spent)
+}
+
+/// Each finding as an entry of the `warnings` of `--json`.
+fn finding_heads(findings: &[validate::SignatureFinding]) -> impl Iterator<Item = String> + '_ {
+    findings.iter().map(|f| f.warning.headline.clone())
 }
 
 /// Each finding as a warning in `encode`'s own words, without its refusal line.
@@ -3234,30 +3228,6 @@ fn strings_subject(text: &str) -> bool {
     opens(text) || text.lines().any(opens)
 }
 
-/// What `inspect` says of half-signed inputs. `spent` is what a PSBT says of the
-/// spent scripts; a node that has the coin is asked first, for the inputs whose
-/// form leaves it open. A confirmed transaction is signed.
-fn inspect_half_signed(
-    tx: &bitcoin::Transaction,
-    status: report::Status,
-    node: Option<&node::Node>,
-    mut spent: Vec<Option<bitcoin::ScriptBuf>>,
-) -> Vec<refusal::Warning> {
-    if status == report::Status::AlreadyConfirmed {
-        return Vec::new();
-    }
-    spent.resize(tx.input.len(), None);
-    for (n, inp) in tx.input.iter().enumerate() {
-        if let (Some(nd), Some(_)) = (node, validate::bare_multisig_form(inp)) {
-            let op = inp.previous_output;
-            if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
-                spent[n] = Some(script);
-            }
-        }
-    }
-    validate::half_signed_warnings(tx, &spent)
-}
-
 /// `mt inspect` over a RAW TRANSACTION (or a PSBT) rather than `mt1` strings.
 ///
 /// **This is what the post-cut verify step actually needs.** The device tells
@@ -3283,6 +3253,8 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     let mut spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
     // True where the report's txid has a legacy-malleable input (R4).
     let mut has_legacy_psbt: Option<bool> = None;
+    // The inputs a PSBT finding already calls not finalized.
+    let mut unfinalized: Vec<usize> = Vec::new();
     let tx = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -3302,6 +3274,7 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
             // template's for that input, and `inspect` demands no finalization
             // of someone asking what a file contains (Q1, Q2, Q3: it reports).
             findings = validate::psbt_findings(&psbt);
+            unfinalized = validate::unfinalized_inputs(&psbt);
             values = (0..psbt.inputs.len())
                 .map(|n| psbt_record_value(&psbt, n))
                 .collect();
@@ -3344,8 +3317,9 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     for (_, j) in &finding_texts {
         warnings.push(j.clone());
     }
-    let half_signed = inspect_half_signed(&tx, r.status, node.as_ref(), spent);
-    warnings.extend(half_signed.iter().map(|w| w.headline.clone()));
+    let mut signatures = reported_signature_findings(&tx, &r, &spent);
+    signatures.retain(|f| !unfinalized.contains(&f.input));
+    warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3379,9 +3353,9 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{t}");
     }
-    for w in &half_signed {
+    for f in &signatures {
         let _ = writeln!(stderr);
-        let _ = write!(stderr, "{w}");
+        let _ = write!(stderr, "{}", f.warning);
     }
     if node.is_none() {
         let _ = writeln!(stderr);
@@ -3498,8 +3472,8 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     if let Some(w) = &range_warning {
         warnings.push(w.headline.clone());
     }
-    let half_signed = inspect_half_signed(&tx, r.status, node.as_ref(), Vec::new());
-    warnings.extend(half_signed.iter().map(|w| w.headline.clone()));
+    let signatures = reported_signature_findings(&tx, &r, &[]);
+    warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3534,10 +3508,10 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{w}");
     }
-    for w in &half_signed {
+    for f in &signatures {
         let mut stderr = std::io::stderr();
         let _ = writeln!(stderr);
-        let _ = write!(stderr, "{w}");
+        let _ = write!(stderr, "{}", f.warning);
     }
     // The no-node warning goes to STDERR, in its recovery-time wording.
     if node.is_none() {
@@ -4025,9 +3999,10 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
     } else {
         "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a confirmed \
          one needs a node with -txindex, or the block hash after `false`), then pass \
-         that. If you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` \
-         instead and pass the value of its `hex` field (present once it shows \
-         `\"complete\": true`)."
+         that. If you have not broadcast yet, put the PSBT in tx.psbt, as base64 on one \
+         line, run this instead and pass the value of its `hex` field (present once it \
+         shows `\"complete\": true`):\n\n\
+         bitcoin-cli -stdin finalizepsbt < tx.psbt"
             .to_string()
     }))
 }

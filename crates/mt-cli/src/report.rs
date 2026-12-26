@@ -201,6 +201,8 @@ pub struct Report {
     pub inputs: Vec<(String, Option<u64>, Provenance)>,
     /// Liveness.
     pub status: Status,
+    /// The script of each input's coin, where a node has the coin.
+    pub spent_scripts: Vec<Option<bitcoin::ScriptBuf>>,
 }
 
 impl Report {
@@ -244,6 +246,7 @@ impl Report {
         let mut any_index_not_synced = false;
 
         let mut inputs = Vec::new();
+        let mut spent_scripts = vec![None; tx.input.len()];
         // None once the known values overflow u64: no total, so no fee figure.
         let mut total_in: Option<u64> = Some(0);
         let mut all_known = true;
@@ -257,7 +260,10 @@ impl Report {
             let op = format!("{}:{}", i.previous_output.txid, i.previous_output.vout);
             match readings.as_deref_mut() {
                 Some(n) => {
-                    match n.txout(&i.previous_output.txid.to_string(), i.previous_output.vout) {
+                    let (coin, script) =
+                        n.coin(&i.previous_output.txid.to_string(), i.previous_output.vout);
+                    spent_scripts[idx as usize] = script;
+                    match coin {
                         Utxo::Unspent(sats) => {
                             total_in = total_in.and_then(|t| t.checked_add(sats));
                             inputs.push((op, Some(sats), Provenance::ChainFetched));
@@ -436,6 +442,7 @@ impl Report {
             ),
             inputs,
             status,
+            spent_scripts,
         }
     }
 
@@ -856,6 +863,7 @@ mod tests {
                 locktime: (lt.into(), Chain { height: h, mtp: h }),
                 inputs: vec![],
                 status: Status::Unknown,
+                spent_scripts: vec![],
             };
             let out = r.render();
             assert!(
@@ -885,6 +893,7 @@ mod tests {
             locktime: (Lock::Height(900_000).into(), Chain::default()),
             inputs: vec![("x:0".into(), None, Provenance::Unknown)],
             status: Status::Unknown,
+            spent_scripts: vec![],
         };
         let out = r.render();
         for row in ["TX ", "OUT ", "FEE ", "LOCKTIME ", "INPUTS ", "STATUS "] {
@@ -955,6 +964,7 @@ mod tests {
             locktime: (Lock::None.into(), Chain::default()),
             inputs: vec![],
             status: Status::Unknown,
+            spent_scripts: vec![],
         };
         let w = "a\nb\rc\td\u{8}e\u{c}f\u{0}g\u{1}h\u{1f}i\"j\\k".to_string();
         let out = render_json(&r, std::slice::from_ref(&w));

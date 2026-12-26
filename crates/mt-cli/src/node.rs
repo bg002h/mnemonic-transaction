@@ -168,7 +168,7 @@ pub(crate) struct Readings<'a> {
     index: Option<bool>,
     chain: Option<ChainReply>,
     confirmations: std::collections::BTreeMap<String, ParentState>,
-    outputs: std::collections::BTreeMap<(String, u32), Utxo>,
+    outputs: std::collections::BTreeMap<(String, u32), (Utxo, Option<bitcoin::ScriptBuf>)>,
 }
 
 impl<'a> Readings<'a> {
@@ -205,11 +205,12 @@ impl<'a> Readings<'a> {
         state
     }
 
-    pub(crate) fn txout(&mut self, txid: &str, vout: u32) -> Utxo {
-        *self
-            .outputs
+    /// What the node says of one coin, and the coin's script where it has it.
+    pub(crate) fn coin(&mut self, txid: &str, vout: u32) -> (Utxo, Option<bitcoin::ScriptBuf>) {
+        self.outputs
             .entry((txid.to_owned(), vout))
-            .or_insert_with(|| self.node.txout(txid, vout))
+            .or_insert_with(|| self.node.coin(txid, vout))
+            .clone()
     }
 }
 
@@ -317,27 +318,22 @@ impl Node {
     /// the mempool is a statement about the last few hours. The cost is that a
     /// mempool-spent input reads as unspent, which is why `LIVE` says *"unspent
     /// in the UTXO set"* rather than *"unspent"*.
-    pub fn txout(&self, txid: &str, vout: u32) -> Utxo {
+    ///
+    /// With it comes the script of an unspent output, where the reply holds one.
+    pub fn coin(&self, txid: &str, vout: u32) -> (Utxo, Option<bitcoin::ScriptBuf>) {
         let vout = vout.to_string();
         match self.call(&["gettxout", txid, &vout, "false"]) {
-            Reply::Failed(_) => Utxo::Unanswered,
-            Reply::Answered(s) if s.is_empty() => Utxo::Null,
+            Reply::Failed(_) => (Utxo::Unanswered, None),
+            Reply::Answered(s) if s.is_empty() => (Utxo::Null, None),
             Reply::Answered(s) => match serde_json::from_str::<serde_json::Value>(&s) {
-                Ok(serde_json::Value::Null) => Utxo::Null,
-                Ok(v) => {
-                    extract_value_sats(&v).map_or_else(|| unusable(Utxo::Unanswered), Utxo::Unspent)
-                }
-                Err(_) => unusable(Utxo::Unanswered),
+                Ok(serde_json::Value::Null) => (Utxo::Null, None),
+                Ok(v) => match extract_value_sats(&v) {
+                    Some(sats) => (Utxo::Unspent(sats), script_of(&v)),
+                    None => unusable((Utxo::Unanswered, None)),
+                },
+                Err(_) => unusable((Utxo::Unanswered, None)),
             },
         }
-    }
-
-    /// The script of an unspent output, from the same reply as [`Node::txout`].
-    pub fn txout_script(&self, txid: &str, vout: u32) -> Option<bitcoin::ScriptBuf> {
-        let v: serde_json::Value =
-            serde_json::from_str(&self.answer(&["gettxout", txid, &vout.to_string(), "false"])?)
-                .ok()?;
-        bitcoin::ScriptBuf::from_hex(v.get("scriptPubKey")?.get("hex")?.as_str()?).ok()
     }
 
     /// The chain's current **median-time-past**.
@@ -437,6 +433,11 @@ impl Node {
             },
         }
     }
+}
+
+/// The output script in `gettxout`'s JSON.
+fn script_of(v: &serde_json::Value) -> Option<bitcoin::ScriptBuf> {
+    bitcoin::ScriptBuf::from_hex(v.get("scriptPubKey")?.get("hex")?.as_str()?).ok()
 }
 
 /// Pull `"value": 0.00123` out of `gettxout`'s JSON and convert to satoshis.

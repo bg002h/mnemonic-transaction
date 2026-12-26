@@ -254,18 +254,27 @@ fn decode_returns_a_new_kind_transaction_byte_for_byte_wanted() {
     }
 }
 
-/// Nothing about these: of signatures, `inspect` speaks only of a half-signed
-/// multisig (`tests/bare_multisig_signed.rs`), and `decode` of none.
+/// `decode` and `inspect` warn of a set's signatures where `verify` does, in the
+/// same words, and of no other.
 #[test]
-fn decode_and_inspect_say_nothing_about_signatures_today() {
+fn decode_and_inspect_warn_of_signatures_as_verify_does() {
+    let heads = |err: &str| -> Vec<String> {
+        err.lines()
+            .filter(|l| l.starts_with("WARNING: input "))
+            .map(str::to_string)
+            .collect()
+    };
+    let mut warned = 0;
     for (_, strings) in foreign_sets() {
+        let (_, _, verify) = run("verify", strings.as_bytes());
+        warned += heads(&verify).len();
         for verb in ["decode", "inspect"] {
-            let (code, out, err) = run(verb, strings.as_bytes());
+            let (code, _, err) = run(verb, strings.as_bytes());
             assert_eq!(code, Some(OK), "{verb}: {err}");
-            let all = format!("{out}{err}").to_lowercase();
-            assert!(!all.contains("signature"), "{verb}: {all}");
+            assert_eq!(heads(&err), heads(&verify), "{verb}: {err}");
         }
     }
+    assert!(warned > 0);
 }
 
 /// `verify` runs `encode`'s satisfaction guard, as a warning
