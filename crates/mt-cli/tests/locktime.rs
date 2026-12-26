@@ -269,9 +269,7 @@ fn bh1125_t1_a_bip68_relative_lock_is_never_engraved_no_timelock() {
     );
     let legend = legend_lines(&err);
     assert!(
-        legend
-            .iter()
-            .any(|l| l == "RELATIVE LOCK 32768 BLOCKS ON ALL INPUTS"),
+        legend.iter().any(|l| l == "RELATIVE LOCK 32768 BLOCKS"),
         "the legend does not carry the relative lock: {legend:?}"
     );
     assert!(
@@ -309,9 +307,7 @@ fn bh1125_t1_absolute_and_relative_rows_both_print() {
         "{legend:?}"
     );
     assert!(
-        legend
-            .iter()
-            .any(|l| l == "RELATIVE LOCK 51200 SECONDS ON ALL INPUTS"),
+        legend.iter().any(|l| l == "RELATIVE LOCK 51200 SECONDS"),
         "{legend:?}"
     );
 }
@@ -449,8 +445,9 @@ fn mt_t1_json_relative_untested_mixed_units_and_several_legend_lines() {
         serde_json::json!({
             "legend": "LOCKED TO BLOCK 1383520 ~SUMMER 2034\n\
                        RELATIVE LOCK 144 BLOCKS ON INPUT 0\n\
-                       RELATIVE LOCK 51200 SECONDS ON INPUT 1\n\
-                       (each counts after its coin confirms)",
+                       AFTER ITS COIN CONFIRMS\n\
+                       RELATIVE LOCK 51200 SECONDS\n\
+                       ON INPUT 1 AFTER ITS COIN CONFIRMS",
             "relative": [
                 { "input": 0, "blocks": 144 },
                 { "input": 1, "seconds": 51200 },
@@ -578,11 +575,12 @@ fn with_sequences(sequences: &[u32], locktime: u32) -> bitcoin::Transaction {
     tx
 }
 
-const COUNTS: &str = "(counts after its coin confirms)";
-const EACH_COUNTS: &str = "(each counts after its coin confirms)";
+const COUNTS: &str = "AFTER ITS COIN CONFIRMS";
+const ALL_COUNT: &str = "EACH INPUT: AFTER ITS COIN CONFIRMS";
 
-/// mt-t1-legend-counts-from mt-t1-legend-width: the legend says what a relative
-/// lock is counted from, on a line of its own, once, after the lock lines.
+/// mt-t1-legend-counts-from mt-t1-legend-width: the legend says of each relative
+/// lock what it is counted from, and no line is wider than the 35 characters of
+/// the legend's field.
 #[test]
 fn mt_t1_legend_counts_from() {
     let blocks = 0x0000_0090;
@@ -601,7 +599,10 @@ fn mt_t1_legend_counts_from() {
         (
             &[0x0040_0064],
             0,
-            vec!["RELATIVE LOCK 51200 SECONDS ON INPUT 0", COUNTS],
+            vec![
+                "RELATIVE LOCK 51200 SECONDS",
+                "ON INPUT 0 AFTER ITS COIN CONFIRMS",
+            ],
         ),
         (
             &[blocks],
@@ -626,9 +627,8 @@ fn mt_t1_legend_counts_from() {
     }
 }
 
-/// mt-t1-legend-group-inputs: one line where every input of two or more has the
-/// same relative lock; otherwise one for each locked input. The report's rows
-/// stay one for each.
+/// mt-t1-legend-group-inputs: equal locks of several inputs are said once, with
+/// their inputs. The report's rows stay one for each.
 #[test]
 fn mt_t1_legend_group_inputs() {
     let blocks = 0x0000_0090;
@@ -636,30 +636,41 @@ fn mt_t1_legend_group_inputs() {
     for (sequences, wanted) in [
         (
             &[blocks, blocks][..],
-            vec!["RELATIVE LOCK 144 BLOCKS ON ALL INPUTS", EACH_COUNTS],
+            vec!["RELATIVE LOCK 144 BLOCKS", ALL_COUNT],
         ),
         (
             &[blocks, blocks, blocks],
-            vec!["RELATIVE LOCK 144 BLOCKS ON ALL INPUTS", EACH_COUNTS],
+            vec!["RELATIVE LOCK 144 BLOCKS", ALL_COUNT],
         ),
         (
             &[0x0040_0064, 0x0040_0064],
-            vec!["RELATIVE LOCK 51200 SECONDS ON ALL INPUTS", EACH_COUNTS],
+            vec!["RELATIVE LOCK 51200 SECONDS", ALL_COUNT],
         ),
         (
             &[blocks, blocks, free],
             vec![
-                "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
-                "RELATIVE LOCK 144 BLOCKS ON INPUT 1",
-                EACH_COUNTS,
+                "RELATIVE LOCK 144 BLOCKS",
+                "ON INPUTS 0, 1",
+                "AFTER EACH COIN CONFIRMS",
+            ],
+        ),
+        (
+            &[blocks, 0x0000_0091, blocks, blocks, blocks, free, blocks],
+            vec![
+                "RELATIVE LOCK 144 BLOCKS",
+                "ON INPUTS 0, 2-4, 6",
+                "AFTER EACH COIN CONFIRMS",
+                "RELATIVE LOCK 145 BLOCKS ON INPUT 1",
+                COUNTS,
             ],
         ),
         (
             &[blocks, 0x0000_0091],
             vec![
                 "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
+                COUNTS,
                 "RELATIVE LOCK 145 BLOCKS ON INPUT 1",
-                EACH_COUNTS,
+                COUNTS,
             ],
         ),
         // The same number in the other unit is another lock.
@@ -667,15 +678,16 @@ fn mt_t1_legend_group_inputs() {
             &[blocks, 0x0040_0090],
             vec![
                 "RELATIVE LOCK 144 BLOCKS ON INPUT 0",
-                "RELATIVE LOCK 73728 SECONDS ON INPUT 1",
-                EACH_COUNTS,
+                COUNTS,
+                "RELATIVE LOCK 73728 SECONDS",
+                "ON INPUT 1 AFTER ITS COIN CONFIRMS",
             ],
         ),
     ] {
         let tx = with_sequences(sequences, 0);
         let err = encode_stderr(&tx);
         assert_eq!(lock_lines(&err), wanted, "{sequences:x?}");
-        assert!(!err.contains("ON ALL INPUTS  after"), "{err}");
+        assert!(wanted.iter().all(|l| l.len() <= 35), "{wanted:?}");
 
         let f = hex_file(&tx);
         let out = mt()
@@ -686,6 +698,23 @@ fn mt_t1_legend_group_inputs() {
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(doc["locktime"]["legend"], wanted.join("\n"));
     }
+    // The widest lock on the last of many inputs, and a list too long for a line.
+    let mut many = vec![free; 1000];
+    many[999] = 0x0040_FFFF;
+    for n in (0..60).step_by(2) {
+        many[n] = blocks;
+    }
+    let lines = lock_lines(&encode_stderr(&with_sequences(&many, 0)));
+    assert!(lines.iter().all(|l| l.len() <= 35), "{lines:?}");
+    assert_eq!(
+        lines[lines.len() - 3..],
+        [
+            "RELATIVE LOCK 33553920 SECONDS",
+            "ON INPUT 999",
+            "AFTER ITS COIN CONFIRMS"
+        ]
+    );
+    assert_eq!(lines[1], "ON INPUTS 0, 2, 4, 6, 8, 10, 12,");
     let err = encode_stderr(&with_sequences(&[blocks, blocks], 0));
     for n in 0..2 {
         let row = format!("RELATIVE LOCK 144 BLOCKS ON INPUT {n}  after its coin confirms");

@@ -120,10 +120,60 @@ impl Relative {
         }
     }
 
-    /// The legend line, and the head of the report line.
-    pub fn legend(&self) -> String {
+    /// The head of the report's row.
+    pub fn row_head(&self) -> String {
         format!("RELATIVE LOCK {} ON INPUT {}", self.amount(), self.input)
     }
+}
+
+/// The widest line of the legend's lock field (§5).
+const LEGEND_WIDTH: usize = 35;
+
+/// The legend lines of one relative lock, which the inputs `on` carry. `all` says
+/// that every input of the transaction does.
+fn relative_legend(amount: &str, on: &[usize], all: bool) -> Vec<String> {
+    let pieces = match on {
+        _ if all => vec!["EACH INPUT: AFTER ITS COIN CONFIRMS".to_string()],
+        [one] => vec![
+            format!("ON INPUT {one}"),
+            "AFTER ITS COIN CONFIRMS".to_string(),
+        ],
+        _ => vec![
+            format!("ON INPUTS {}", input_ranges(on)),
+            "AFTER EACH COIN CONFIRMS".to_string(),
+        ],
+    };
+    let mut lines = vec![format!("RELATIVE LOCK {amount}")];
+    for piece in pieces {
+        match lines.last_mut() {
+            Some(l) if l.len() + 1 + piece.len() <= LEGEND_WIDTH => {
+                l.push(' ');
+                l.push_str(&piece);
+            }
+            _ => lines.extend(crate::refusal::wrap(&piece, LEGEND_WIDTH)),
+        }
+    }
+    lines
+}
+
+/// `0, 2-4, 6`: ascending indexes, a run of three or more as a range.
+fn input_ranges(on: &[usize]) -> String {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < on.len() {
+        let mut j = i;
+        while j + 1 < on.len() && on[j + 1] == on[j] + 1 {
+            j += 1;
+        }
+        if j - i >= 2 {
+            parts.push(format!("{}-{}", on[i], on[j]));
+            i = j + 1;
+        } else {
+            parts.push(on[i].to_string());
+            i += 1;
+        }
+    }
+    parts.join(", ")
 }
 
 /// Every input's BIP-68 relative lock, in input order.
@@ -360,7 +410,7 @@ impl Locks {
             rows.push(self.absolute.report_row(chain));
         }
         for r in &self.relative {
-            rows.push(format!("{}  after its coin confirms", r.legend()));
+            rows.push(format!("{}  after its coin confirms", r.row_head()));
         }
         // BIP-68 counts a 512-second lock in median-time-past (BIP-113's),
         // not from the time stamp of the block that confirmed the coin.
@@ -380,10 +430,9 @@ impl Locks {
         rows
     }
 
-    /// The **engraved legend** lines: the `nLockTime` line, then one
-    /// `RELATIVE LOCK` line per relative-locked input, or one for them all
-    /// where every input of two or more has the same lock, then one line that
-    /// says what a relative lock is counted from. The `nLockTime` line is
+    /// The **engraved legend** lines: the `nLockTime` line, then each different
+    /// relative lock once, in input order, with its inputs and what it is counted
+    /// from, no line wider than [`LEGEND_WIDTH`]. The `nLockTime` line is
     /// dropped only where it would read `NO TIMELOCK` beside a relative lock,
     /// which would put a falsehood on steel.
     pub fn legend(&self) -> Vec<String> {
@@ -392,28 +441,18 @@ impl Locks {
         if absolute_locks || self.relative.is_empty() {
             lines.push(self.absolute.legend(self.reference));
         }
-        let Some(first) = self.relative.first() else {
-            return lines;
-        };
-        let all_alike = self.inputs >= 2
-            && self.relative.len() == self.inputs
-            && self
-                .relative
-                .iter()
-                .all(|r| (r.value, r.time) == (first.value, first.time));
-        if all_alike {
-            lines.push(format!("RELATIVE LOCK {} ON ALL INPUTS", first.amount()));
-        } else {
-            lines.extend(self.relative.iter().map(Relative::legend));
-        }
-        lines.push(
-            if self.relative.len() == 1 {
-                "(counts after its coin confirms)"
-            } else {
-                "(each counts after its coin confirms)"
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for r in &self.relative {
+            let amount = r.amount();
+            match groups.iter_mut().find(|(a, _)| *a == amount) {
+                Some((_, on)) => on.push(r.input),
+                None => groups.push((amount, vec![r.input])),
             }
-            .to_string(),
-        );
+        }
+        for (amount, on) in &groups {
+            let all = self.inputs >= 2 && on.len() == self.inputs;
+            lines.extend(relative_legend(amount, on, all));
+        }
         lines
     }
 
@@ -646,8 +685,8 @@ mod tests {
         assert_eq!(
             l.legend(),
             vec![
-                "RELATIVE LOCK 32768 BLOCKS ON INPUT 0",
-                "(counts after its coin confirms)"
+                "RELATIVE LOCK 32768 BLOCKS",
+                "ON INPUT 0 AFTER ITS COIN CONFIRMS"
             ]
         );
         assert!(!l.is_unlocked());
@@ -666,8 +705,8 @@ mod tests {
         assert_eq!(
             l.legend(),
             vec![
-                "RELATIVE LOCK 51200 SECONDS ON INPUT 0",
-                "(counts after its coin confirms)"
+                "RELATIVE LOCK 51200 SECONDS",
+                "ON INPUT 0 AFTER ITS COIN CONFIRMS"
             ]
         );
     }
@@ -694,7 +733,7 @@ mod tests {
             l.legend(),
             vec![
                 "RELATIVE LOCK 16 BLOCKS ON INPUT 0",
-                "(counts after its coin confirms)"
+                "AFTER ITS COIN CONFIRMS"
             ]
         );
     }
@@ -709,7 +748,7 @@ mod tests {
             vec![
                 "LOCKED TO BLOCK 1383520 ~SUMMER 2034".to_string(),
                 "RELATIVE LOCK 144 BLOCKS ON INPUT 1".to_string(),
-                "(counts after its coin confirms)".to_string(),
+                "AFTER ITS COIN CONFIRMS".to_string(),
             ]
         );
         let rows = l.report_rows(Chain::default());
