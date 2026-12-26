@@ -13,7 +13,9 @@
 use crate::exit::Exit;
 use crate::read_strings;
 use crate::refusal::{Refusal, Warning};
+use crate::satisfy;
 use bitcoin::{Transaction, TxOut, Txid};
+use std::collections::{BTreeSet, HashSet};
 
 /// The absurd-fee ceiling, from `rust-bitcoin`'s own `DEFAULT_MAX_FEE_RATE`.
 ///
@@ -51,12 +53,15 @@ pub fn input_is_finalized(i: &bitcoin::psbt::Input) -> bool {
     sig || wit
 }
 
-/// The indexes of the inputs that are not finalized (§8.1's test), in order.
+/// The indexes of the inputs that are not finalized (§8.1's test), in order. The
+/// spend of a pay-to-anchor output is finished when it is empty.
 pub fn unfinalized_inputs(psbt: &bitcoin::Psbt) -> Vec<usize> {
+    let anchor =
+        |n: usize| psbt_spent_script(psbt, n).is_some_and(|s| satisfy::is_pay_to_anchor(&s));
     psbt.inputs
         .iter()
         .enumerate()
-        .filter(|(_, i)| !input_is_finalized(i))
+        .filter(|(n, i)| !input_is_finalized(i) && !anchor(*n))
         .map(|(n, _)| n)
         .collect()
 }
@@ -86,7 +91,10 @@ pub fn finalized_guard_psbt(psbt: &bitcoin::Psbt) -> Result<(), Refusal> {
          unrepresentable, so mt has to check it.",
     )
     .with_remedy(
-        "Run `bitcoin-cli finalizepsbt <psbt>`. If its answer shows `\"complete\": true`, \
+        "With the PSBT in tx.psbt, as base64 on one line, run this (on a command line it \
+         stays in the shell history, and a long one is refused):\n\n\
+         bitcoin-cli -stdin finalizepsbt < tx.psbt\n\n\
+         If its answer shows `\"complete\": true`, \
          pass the value of its `hex` field (the signed transaction), not the whole \
          answer. If it shows `\"complete\": false`, the PSBT still lacks signatures: \
          sign it first (`walletprocesspsbt`), then run `finalizepsbt` again.",
@@ -98,17 +106,32 @@ pub fn finalized_guard_psbt(psbt: &bitcoin::Psbt) -> Result<(), Refusal> {
 ///
 /// The disjunction is deliberate — §10.16 accepts legacy inputs, whose
 /// satisfaction lives in the `scriptSig` and whose witness is empty.
-pub fn finalized_guard_raw(tx: &Transaction) -> Result<(), Refusal> {
+///
+/// The spend of a pay-to-anchor output is empty and finished. Only `spent` can say
+/// that an input is one: an unsigned input looks the same.
+pub fn finalized_guard_raw(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
     let bad: Vec<usize> = tx
         .input
         .iter()
         .enumerate()
-        .filter(|(_, i)| i.script_sig.is_empty() && i.witness.is_empty())
+        .filter(|(n, i)| {
+            input_is_empty(i) && !spent_at(spent, *n).is_some_and(satisfy::is_pay_to_anchor)
+        })
         .map(|(n, _)| n)
         .collect();
     if bad.is_empty() {
         return Ok(());
     }
+    let anchor = if bad.iter().all(|&n| spent_at(spent, n).is_some()) {
+        ""
+    } else {
+        "\n\nA pay-to-anchor output needs no signature. If one of these inputs spends one, \
+         encode the PSBT that names the output, or run mt with a node that knows the \
+         transaction it comes from."
+    };
     Err(Refusal::new(
         Exit::INVALID,
         "encode",
@@ -126,7 +149,14 @@ pub fn finalized_guard_raw(tx: &Transaction) -> Result<(), Refusal> {
          nothing satisfies it. An unsigned transaction cannot be broadcast, so \
          engraving it produces a plate that is not a backup of anything.",
     )
-    .with_remedy("Sign it first — `walletprocesspsbt`, then `finalizepsbt`."))
+    .with_remedy(format!(
+        "Sign it in the wallet that holds the keys. With Bitcoin Core, and the hex in \
+         tx.hex:\n\n\
+         bitcoin-cli -stdin signrawtransactionwithwallet < tx.hex\n\n\
+         If its answer \
+         shows `\"complete\": true`, pass the value of its `hex` field, not the whole \
+         answer.{anchor}"
+    )))
 }
 
 // ── §8.2b — value-blind acceptance ───────────────────────────────────────────
@@ -377,6 +407,49 @@ pub fn dust_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
             ),
         ))
     })
+}
+
+/// Coins sent to an OP_RETURN, which nobody can spend.
+pub fn burn_warnings(tx: &Transaction) -> impl Iterator<Item = Warning> + '_ {
+    tx.output.iter().enumerate().filter_map(|(n, o)| {
+        if !o.script_pubkey.is_op_return() || o.value == bitcoin::Amount::ZERO {
+            return None;
+        }
+        Some(Warning::new(
+            format!(
+                "output {n} puts {} into an OP_RETURN: nobody can ever spend it.",
+                btc(o.value.to_sat())
+            ),
+            "These coins are lost when this transaction confirms. Bitcoin Core 25 and newer \
+             do not send it unless the maxburnamount of sendrawtransaction allows the amount. \
+             If this is not what you want, build the transaction again.",
+        ))
+    })
+}
+
+/// An outpoint that two inputs spend: `encode` refuses it (§8.2b).
+fn twice_spent_warning(tx: &Transaction) -> Option<Warning> {
+    let mut seen = std::collections::BTreeMap::new();
+    tx.input.iter().enumerate().find_map(|(n, i)| {
+        let first = seen.insert(i.previous_output, n)?;
+        Some(Warning::new(
+            format!(
+                "inputs {first} and {n} spend the same coin, so no node will ever accept this \
+                 transaction."
+            ),
+            "These bytes can never be broadcast, whatever the fee or the node.",
+        ))
+    })
+}
+
+/// What the amounts and the inputs alone say against a transaction, for the verbs
+/// that read one: [`output_range_warning`] first.
+pub fn money_warnings(tx: &Transaction) -> Vec<Warning> {
+    output_range_warning(tx)
+        .into_iter()
+        .chain(twice_spent_warning(tx))
+        .chain(burn_warnings(tx))
+        .collect()
 }
 
 /// Call after `non_witness_utxo_guard` has checked every full parent.
@@ -1073,9 +1146,7 @@ pub fn warning_block(
         out.push_str(&format!("        {c}\n"));
     }
     out.push('\n');
-    out.push_str(&mnemonic_io_lib::remedy::history_purge_block(
-        &purge_surface(argv),
-    ));
+    out.push_str(&crate::refusal::purge_block(&purge_surface(argv)));
     out.push_str("\n\n");
     out
 }
@@ -1635,9 +1706,9 @@ pub fn grants_write(mode: u32) -> bool {
 /// Every other refusal and warning mt makes is platform-independent and
 /// unaffected; this is the ONE check that does not run here.
 #[cfg(not(unix))]
-pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
+pub fn file_mode_warning(path: Option<&std::path::Path>, flag: &str) -> Option<Warning> {
     let what = match path {
-        Some(_) => "the --in file".to_string(),
+        Some(_) => format!("the {flag} file"),
         None => "the redirected input".to_string(),
     };
     Some(Warning::new(
@@ -1655,12 +1726,12 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
 }
 
 #[cfg(unix)]
-pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
+pub fn file_mode_warning(path: Option<&std::path::Path>, flag: &str) -> Option<Warning> {
     use std::os::unix::io::AsRawFd;
 
     let (md, label) = match path {
         // §6j J9: a file is named by its flag, never by its path.
-        Some(p) => (std::fs::metadata(p).ok()?, "the --in file".to_string()),
+        Some(p) => (std::fs::metadata(p).ok()?, format!("the {flag} file")),
         None => {
             let f = std::io::stdin();
             let md = std::fs::File::from(
@@ -1729,8 +1800,7 @@ pub fn file_mode_warning(path: Option<&std::path::Path>) -> Option<Warning> {
         ),
         format!(
             "A finalized transaction is BEARER. {hazard} It is exactly as \
-         dangerous as the plate you are about to \
-         cut.\n\nWHAT THIS DID NOT CHECK (F-252): only the file's own mode was \
+         dangerous as the plate.\n\nWHAT THIS DID NOT CHECK (F-252): only the file's own mode was \
          measured. If a directory above it denies search to others — a 0700 home \
          directory does — then nobody else can open it today, and this warning is \
          about a mode that becomes dangerous the moment the file is moved, copied \
@@ -1853,7 +1923,7 @@ pub fn world_readable_stdout_guard(
              moment the file is moved, copied, or its parent relaxed \
              (F-252).\n\nFour ways on:\n\n  \
              --out <FILE>              mt creates it owner-only (0600)\n  \
-             umask 077                 then re-run; the shell creates it 0600\n  \
+             umask 077                 then re-run into a NEW file; it is made 0600\n  \
              chmod 600 <file>          then re-run -- `>` truncates but keeps the mode\n  \
              --allow-world-readable    proceed anyway",
         ));
@@ -1932,7 +2002,7 @@ pub fn stdout_mode_warning(mode: Option<u32>) -> Option<Warning> {
              same destination because what it writes is about to be cut into \
              metal.\n\nTo change it:\n\n  \
              chmod 600 <file>          the file already exists; this is the fix\n  \
-             umask 077                 then re-run; the shell creates it 0600\n\n\
+             umask 077                 then re-run into a NEW file; it is made 0600\n\n\
              Only the file's OWN mode was checked. If a directory above it \
              denies search to others -- a 0700 home directory does -- nobody \
              else can open it today; the mode still becomes dangerous the moment \
@@ -1952,19 +2022,31 @@ pub fn stdout_mode_warning(mode: Option<u32>) -> Option<Warning> {
 /// parent sitting unconfirmed in the mempool that is a false statement of fact
 /// inside a refusal, since `include_mempool` is `false` by ruling and `null` is
 /// the *expected* answer there. **A mempool-only parent is a WARNING.**
-pub fn spent_input_guard(n: usize, outpoint: &str, parent_confirmed: bool) -> Result<(), Refusal> {
+pub fn spent_input_guard(
+    n: usize,
+    outpoint: &str,
+    parent_confirmed: bool,
+    legacy: bool,
+) -> Result<(), Refusal> {
     if !parent_confirmed {
         return Ok(());
     }
+    let maybe = if legacy {
+        format!(" {}", crate::report::MAY_BE_THIS_ONE)
+    } else {
+        String::new()
+    };
     Err(Refusal::new(
         Exit::NO,
         "encode",
         "§8.5",
         format!("input {n} ({outpoint}) is not in the UTXO set"),
-        "gettxout returned null for this outpoint AND its parent transaction is \
-         confirmed, so the output was spent or never existed. This transaction \
-         can never be broadcast — engraving it would produce a plate that looks \
-         like a backup and is not one.",
+        format!(
+            "gettxout returned null for this outpoint AND its parent transaction is \
+             confirmed, so the output was spent or never existed. This transaction \
+             can never be broadcast — engraving it would produce a plate that looks \
+             like a backup and is not one.{maybe}"
+        ),
     )
     .with_remedy("Build a new transaction from outputs that are still unspent."))
 }
@@ -2060,6 +2142,18 @@ pub fn sig_shape(e: &[u8], ctx: SigCtx) -> Option<SigShape> {
     }
 }
 
+/// Is this laid out as BIP-66 lays out a DER signature with its hash type byte: both
+/// integers where their lengths put them? No Schnorr signature is, but for one in
+/// 2^40.
+fn is_der_signature(e: &[u8]) -> bool {
+    let n = e.len();
+    if sig_shape(e, SigCtx::Ecdsa).is_none() || e[2] != 0x02 {
+        return false;
+    }
+    let r = usize::from(e[3]);
+    r > 0 && r + 6 < n && e[r + 4] == 0x02 && e[r + 5] > 0 && r + usize::from(e[r + 5]) + 7 == n
+}
+
 /// The elements of an input's satisfaction that can be signatures.
 ///
 /// **`scriptSig` AND witness alike.** An earlier version named only the witness,
@@ -2102,7 +2196,11 @@ pub fn satisfaction_elements(
         // The context is fixed before the script-path pops.
         let script_path = may_be_taproot && script_path(input, spent).is_some();
         // BIP-360: "Fail if the witness stack does not have two or more elements."
-        let key_path = w.len() == 1 && !spent.is_some_and(is_p2mr);
+        // Without `spent`, a lone item built as an ECDSA signature is one, and the
+        // public key that belongs beside it is missing.
+        let key_path = w.len() == 1
+            && !spent.is_some_and(is_p2mr)
+            && (spent.is_some() || !is_der_signature(&w[0]));
         let ctx = if may_be_taproot && (key_path || script_path) {
             SigCtx::Taproot
         } else {
@@ -2184,17 +2282,33 @@ pub fn uncertain_script_path(input: &bitcoin::TxIn, spent: Option<&bitcoin::Scri
     script_path(input, spent) == Some(true)
 }
 
+/// Is this, by its shape alone, a taproot script path of the leaf version that
+/// BIP-342 defines?
+pub fn plain_tapscript_path(input: &bitcoin::TxIn) -> bool {
+    script_path(input, None) == Some(false)
+}
+
 /// §8.1: a multisig with fewer signatures than its template needs can never
 /// pass, so it is not a backup. An input with none at all is §8.6(b)'s.
 pub fn multisig_complete_guard(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
-    for (n, input) in tx.input.iter().enumerate() {
-        let Some((filled, required)) = multisig_shortfall(input, spent_at(spent, n)) else {
-            continue;
-        };
-        return Err(Refusal::new(
+    match half_signed_inputs(tx, spent).next() {
+        Some((_, r)) => Err(r),
+        None => Ok(()),
+    }
+}
+
+/// Every input [`multisig_complete_guard`] refuses, with its refusal.
+fn half_signed_inputs<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = (usize, Refusal)> + 'a {
+    tx.input.iter().enumerate().filter_map(|(n, input)| {
+        let (filled, required) =
+            multisig_shortfall(input, spent_at(spent, n)).filter(|(f, r)| f < r)?;
+        let r = Refusal::new(
             Exit::INVALID,
             "encode",
             "§8.1",
@@ -2202,13 +2316,15 @@ pub fn multisig_complete_guard(
             "Its multisig script needs every one of them, so no node will accept this \
              transaction.",
         )
-        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT."));
-    }
-    Ok(())
+        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.");
+        Some((n, r))
+    })
 }
 
-/// Count signature slots only for the exact CHECKMULTISIG template.
-/// This counts signature shapes; it never verifies a signature.
+/// The signatures an exact CHECKMULTISIG template finds and those it needs, where
+/// it does not find enough. It reads the last `required` items and no others, so
+/// an empty item among them is a signature it does not find, however many the
+/// input holds. This counts signature shapes; it never verifies a signature.
 fn multisig_shortfall(
     input: &bitcoin::TxIn,
     spent: Option<&bitcoin::Script>,
@@ -2228,18 +2344,20 @@ fn multisig_shortfall(
         Some(s) => s.to_bytes(),
         None => items.pop()?,
     };
-    if !items.first()?.is_empty() {
+    // Without the script's own word for it, the items may be another script's.
+    if bare.is_none() && !items.first()?.is_empty() {
         return None;
     }
     let required = multisig_template_required(&script)?;
-    let filled = items
-        .iter()
-        .skip(1)
-        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
-        .count();
-    (1..required)
-        .contains(&filled)
-        .then_some((filled, required))
+    let signatures = |items: &[Vec<u8>]| {
+        items
+            .iter()
+            .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+            .count()
+    };
+    let filled = signatures(&items);
+    let read = signatures(&items[items.len().saturating_sub(required)..]);
+    (filled > 0 && read < required).then_some((filled, required))
 }
 
 /// The signatures `<m> <key>... <n> OP_CHECKMULTISIG` needs, for that exact
@@ -2399,19 +2517,386 @@ pub fn has_signature_guard(
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
     for (n, inp) in tx.input.iter().enumerate() {
-        let elements = satisfaction_elements(inp, spent_at(spent, n));
-        if elements.iter().any(|(e, c)| sig_shape(e, *c).is_some()) {
+        if !unsigned_input(inp, spent_at(spent, n)) {
             continue;
         }
-        return Err(Refusal::new(
+        return Err(no_signature_refusal(n, inp, spent_at(spent, n)));
+    }
+    Ok(())
+}
+
+/// Nothing in this input is shaped like a signature, and it needs one: the spend of
+/// a pay-to-anchor output does not.
+fn unsigned_input(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    if input_is_empty(input) && spent.is_some_and(satisfy::is_pay_to_anchor) {
+        return false;
+    }
+    !satisfaction_elements(input, spent)
+        .iter()
+        .any(|(e, c)| sig_shape(e, *c).is_some())
+}
+
+pub fn input_is_empty(input: &bitcoin::TxIn) -> bool {
+    input.script_sig.is_empty() && input.witness.is_empty()
+}
+
+/// An empty input whose spent output nothing names.
+pub fn may_spend_an_anchor(input: &bitcoin::TxIn, spent: Option<&bitcoin::Script>) -> bool {
+    input_is_empty(input) && spent.is_none()
+}
+
+/// Said where [`may_spend_an_anchor`] holds.
+pub const ANCHOR_NOTE: &str = " A pay-to-anchor output is the exception: it needs no signature, \
+     and mt cannot see here whether this input spends one.";
+
+/// §8.6 (b)'s refusal of input `n`.
+fn no_signature_refusal(
+    n: usize,
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Refusal {
+    if input.witness.len() == 1 && is_der_signature(&input.witness[0]) {
+        return Refusal::new(
             Exit::INVALID,
             "encode",
             "§8.6",
-            format!("input {n}'s satisfaction carries no signature"),
-            "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.",
+            format!("input {n} holds a signature and not the public key that goes with it"),
+            "Its whole witness is one signature. A segwit v0 input needs the public key or \
+             the script beside it, so no node will accept this transaction.",
+        )
+        .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.");
+    }
+    let anchor = if may_spend_an_anchor(input, spent) {
+        ANCHOR_NOTE
+    } else {
+        ""
+    };
+    Refusal::new(
+        Exit::INVALID,
+        "encode",
+        "§8.6",
+        format!("input {n}'s satisfaction carries no signature"),
+        format!(
+            "Nothing in this input's witness or scriptSig is shaped like a signature. If this path requires a key, finish signing in the wallet. If it requires only a timelock and a hash preimage, no signature binds the outputs and another holder can rewrite them.{anchor}"
+        ),
+    )
+}
+
+/// §8.6 (b)'s refusal of input `n` where it holds some signatures and not all.
+fn some_signatures_refusal(n: usize) -> Refusal {
+    Refusal::new(
+        Exit::INVALID,
+        "encode",
+        "§8.6",
+        format!("input {n} carries only some of its signatures"),
+        "An empty item stands where a multisig script reads a signature, so no node \
+         will accept this transaction.",
+    )
+    .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.")
+}
+
+/// Is this a bare output's scriptSig that is NOT fully signed? me and the device
+/// are to take this same rule. It is, when all three hold:
+///
+/// 1. its first item is empty (CHECKMULTISIG's dummy);
+/// 2. a later item is empty too;
+/// 3. every item with bytes is a DER signature with its hash type byte.
+///
+/// The items are the scriptSig's pushes, and the witness is empty. Condition 3
+/// leaves no room for a script, so only the spend of a bare output (no redeem
+/// script) can meet all three. A DER signature is read by its shape, as
+/// [`sig_shape`] reads it: 9 to 73 bytes, `0x30`, then the length of what
+/// follows, less the hash type byte.
+///
+/// The rule is for a reader that does not know the spent script. Two things it
+/// cannot tell:
+///
+/// - without an empty item (1 and 3 hold, 2 does not) the input is finished where
+///   the script needs that many signatures and half-signed where it needs more:
+///   [`signature_count_unknown`];
+/// - a bare script of another kind, which no wallet makes, may read the last empty
+///   item as a branch and be finished.
+///
+/// Where the spent script is known (a PSBT, a node), it decides, and this rule
+/// does not: see [`inputs_signed_in_part`].
+///
+/// The rows are `tests/fixtures/bare_multisig_signed_v1.json`: `script_sig_alone`
+/// is this rule's answer, `signed` is Bitcoin Core's.
+pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
+    if !input.witness.is_empty() {
+        return false;
+    }
+    let items = script_sig_pushes(input.script_sig.as_bytes());
+    let Some((dummy, later)) = items.split_first() else {
+        return false;
+    };
+    dummy.is_empty()
+        && later.iter().any(Vec::is_empty)
+        && later
+            .iter()
+            .all(|e| e.is_empty() || sig_shape(e, SigCtx::Ecdsa).is_some())
+}
+
+/// The signatures in a scriptSig that is an empty item, then signatures and
+/// perhaps more empty items, and nothing else: the form of a bare multisig's.
+/// `None` for any other input, and for one without a signature.
+pub fn bare_multisig_form(input: &bitcoin::TxIn) -> Option<usize> {
+    if !input.witness.is_empty() {
+        return None;
+    }
+    let items = script_sig_pushes(input.script_sig.as_bytes());
+    let (dummy, later) = items.split_first()?;
+    let signatures = later
+        .iter()
+        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+        .count();
+    let empty = later.iter().filter(|e| e.is_empty()).count();
+    (dummy.is_empty() && signatures > 0 && signatures + empty == later.len()).then_some(signatures)
+}
+
+/// The signatures this input holds, where nothing says how many it needs: a bare
+/// multisig's form without an empty item among the signatures, and no spent
+/// script. `0 <signature>` is a finished 1-of-2 and a half-signed 2-of-2.
+pub fn signature_count_unknown(
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Option<usize> {
+    if spent.is_some() || bare_script_sig_not_fully_signed(input) {
+        return None;
+    }
+    bare_multisig_form(input)
+}
+
+/// Said for each input [`signature_count_unknown`] names. The command it names
+/// takes strings, raw hex and a PSBT alike, so every verb can say it.
+pub fn signature_count_warning(n: usize, signatures: usize) -> Warning {
+    let s = if signatures == 1 { "" } else { "s" };
+    Warning::new(
+        format!("mt cannot see how many signatures input {n} needs."),
+        format!(
+            "Its scriptSig holds {signatures} signature{s}, and the script that says how \
+             many are needed is in the coin it spends. If that script needs more, the \
+             input is half-signed and no node will accept this transaction. To find \
+             out, run mt inspect on this transaction with a node that has the coin, or \
+             on its finalized PSBT: it warns if the input is half-signed."
+        ),
+    )
+}
+
+/// What a [`SignatureFinding`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindingKind {
+    /// The input has no signature, or not all of them.
+    NotSigned,
+    /// A hash type other than ALL.
+    HashType,
+    /// `mt` cannot tell, or the script fails for another reason.
+    Doubt,
+}
+
+/// One thing `encode` says of the signatures in a transaction.
+pub struct SignatureFinding {
+    /// The input it is about.
+    pub input: usize,
+    /// What kind of thing it is.
+    pub kind: FindingKind,
+    /// What `encode` says of it.
+    pub warning: Warning,
+}
+
+/// A refusal's verdict and mechanism, for a verb that warns and does not refuse.
+fn as_warning(r: Refusal) -> Warning {
+    Warning::new(r.verdict, r.mechanism)
+}
+
+/// Everything `encode`'s signature guards find in `tx`, each different finding
+/// once, in the order `encode` runs the guards, then what it cannot tell: for the
+/// reading verbs and `repair`, which warn of it and do not refuse it. The strings
+/// say nothing of the spent scripts; a PSBT or a node does.
+pub fn signature_findings(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<SignatureFinding> {
+    let finding = |kind: FindingKind| {
+        move |(input, warning): (usize, Warning)| SignatureFinding {
+            input,
+            kind,
+            warning,
+        }
+    };
+    let refused = |(n, r): (usize, Refusal)| (n, as_warning(r));
+    let mut all: Vec<SignatureFinding> = Vec::new();
+    let mut said: HashSet<String> = HashSet::new();
+    for f in inputs_without_signature(tx, spent)
+        .into_iter()
+        .map(|n| (n, no_signature_refusal(n, &tx.input[n], spent_at(spent, n))))
+        .map(refused)
+        .chain(
+            inputs_signed_in_part(tx, spent)
+                .map(|n| (n, some_signatures_refusal(n)))
+                .map(refused),
+        )
+        .map(finding(FindingKind::NotSigned))
+        .chain(
+            sighash_not_all_inputs(tx, spent)
+                .map(refused)
+                .map(finding(FindingKind::HashType)),
+        )
+        .chain(
+            half_signed_inputs(tx, spent)
+                .map(refused)
+                .map(finding(FindingKind::NotSigned)),
+        )
+    {
+        if said.insert(f.warning.headline.clone()) {
+            all.push(f);
+        }
+    }
+    let judged: HashSet<usize> = all
+        .iter()
+        .filter(|f| f.kind == FindingKind::NotSigned)
+        .map(|f| f.input)
+        .collect();
+    let mut doubts = signature_doubts(tx, spent);
+    doubts.retain(|f| !judged.contains(&f.input));
+    all.extend(doubts);
+    all
+}
+
+/// Said for each input judged by a script that only a PSBT's `witness_utxo` names:
+/// no signature and no txid covers that record.
+pub fn claimed_script_warning(n: usize) -> Warning {
+    Warning::new(
+        format!(
+            "input {n}: the script this was checked against is the PSBT's claim; mt did not \
+             see the coin."
+        ),
+        "If the coin has another script, the signatures may not fit it. To check it, run mt \
+         with a node that has the coin.",
+    )
+}
+
+/// The inputs of a finalized PSBT whose spent script is only a `witness_utxo`'s.
+pub fn claimed_scripts(psbt: &bitcoin::Psbt) -> BTreeSet<usize> {
+    (0..psbt.inputs.len())
+        .filter(|&n| {
+            let i = &psbt.inputs[n];
+            let bound = i.non_witness_utxo.is_some() && record_fault(psbt, n).is_none();
+            i.witness_utxo.is_some() && !bound
+        })
+        .collect()
+}
+
+/// What `encode` warns of and does not refuse, for each input: what `mt` cannot tell
+/// of its signatures, or that its script fails with what it holds. One warning for
+/// an input at most. All scripts are walked by [`satisfy`], under its limits, and the
+/// work they may take is that of the whole transaction.
+pub fn signature_doubts(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<SignatureFinding> {
+    let mut work = satisfy::Work::default();
+    tx.input
+        .iter()
+        .enumerate()
+        .filter_map(|(input, i)| {
+            let (kind, warning) = signature_doubt(input, i, spent_at(spent, input), &mut work)?;
+            Some(SignatureFinding {
+                input,
+                kind,
+                warning,
+            })
+        })
+        .collect()
+}
+
+fn signature_doubt(
+    n: usize,
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+    work: &mut satisfy::Work,
+) -> Option<(FindingKind, Warning)> {
+    let doubt = |w: Warning| Some((FindingKind::Doubt, w));
+    if signature_by_length_alone(input, spent) {
+        return doubt(length_alone_warning(n));
+    }
+    if let Some(held) = signature_count_unknown(input, spent) {
+        return doubt(signature_count_warning(n, held));
+    }
+    if uncertain_script_path(input, spent) {
+        return doubt(Warning::new(
+            format!("input {n}: signature recognition is uncertain."),
+            "The witness may use a new script path or leaf version. Confirm in the signing \
+             wallet that the transaction is fully signed.",
         ));
     }
-    Ok(())
+    match satisfy::verdict(input, spent, work) {
+        satisfy::Verdict::Holds | satisfy::Verdict::Unknown => return None,
+        satisfy::Verdict::TooMuch => {
+            return doubt(Warning::new(
+                format!("mt cannot judge the script of input {n}."),
+                "The scripts of this transaction take more steps than mt runs, so mt does not \
+                 know whether this input is fully signed. Confirm it in the signing wallet.",
+            ));
+        }
+        satisfy::Verdict::Fails => {}
+    }
+    let held = satisfaction_elements(input, spent)
+        .iter()
+        .filter(|(e, c)| sig_shape(e, *c).is_some())
+        .count();
+    let s = if held == 1 { "" } else { "s" };
+    Some((
+        FindingKind::NotSigned,
+        Warning::new(
+            format!(
+                "input {n} is not fully signed, or its signatures do not fit: its script \
+                 fails with the {held} signature{s} it holds."
+            ),
+            "No node will accept this transaction, even if each signature is good. Finish \
+             signing in the wallet, or check the transaction there, then encode the \
+             finalized PSBT.",
+        ),
+    ))
+}
+
+/// §8.6 (b) for a multisig with only a part of its signatures where
+/// [`multisig_complete_guard`] has no counts to name: it holds a signature, so
+/// [`has_signature_guard`] passes it. An input with none at all is not this
+/// guard's: each verb says that in its own way.
+pub fn bare_signatures_complete_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
+    match inputs_signed_in_part(tx, spent).next() {
+        Some(n) => Err(some_signatures_refusal(n)),
+        None => Ok(()),
+    }
+}
+
+/// Every input [`bare_signatures_complete_guard`] refuses. A known multisig
+/// script decides for itself: refused here where the input holds enough
+/// signatures and an empty item stands among those the script reads. A known bare
+/// script of another kind may read an empty item as a branch, so nothing is said
+/// of it. For the rest it is [`bare_script_sig_not_fully_signed`].
+fn inputs_signed_in_part<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = usize> + 'a {
+    let in_part = |n: usize, i: &bitcoin::TxIn| {
+        let script = spent_at(spent, n);
+        if let Some((filled, required)) = multisig_shortfall(i, script) {
+            return filled >= required;
+        }
+        let rule_decides = script
+            .is_none_or(|s| s.is_p2sh() || s.is_p2pkh() || s.is_p2pk() || s.is_witness_program());
+        rule_decides && bare_multisig_form(i).is_some() && bare_script_sig_not_fully_signed(i)
+    };
+    tx.input
+        .iter()
+        .enumerate()
+        .filter(move |(n, i)| in_part(*n, i))
+        .map(|(n, _)| n)
 }
 
 /// The indexes of the inputs whose scriptSig and witness hold nothing shaped like
@@ -2422,12 +2907,9 @@ pub fn inputs_without_signature(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Vec<usize> {
-    let signed = |n: usize| {
-        satisfaction_elements(&tx.input[n], spent_at(spent, n))
-            .iter()
-            .any(|(e, c)| sig_shape(e, *c).is_some())
-    };
-    (0..tx.input.len()).filter(|&n| !signed(n)).collect()
+    (0..tx.input.len())
+        .filter(|&n| unsigned_input(&tx.input[n], spent_at(spent, n)))
+        .collect()
 }
 
 /// §8.6 **(a)**: every signature must be `SIGHASH_ALL`, or taproot's
@@ -2440,14 +2922,26 @@ pub fn sighash_all_guard(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
-    for (n, inp) in tx.input.iter().enumerate() {
-        for s in satisfaction_elements(inp, spent_at(spent, n))
-            .iter()
-            .filter_map(|(e, c)| sig_shape(e, *c))
-        {
-            let Some(byte) = s.sighash() else { continue }; // SIGHASH_DEFAULT
-            if byte != 0x01 {
-                return Err(Refusal::new(
+    match sighash_not_all_inputs(tx, spent).next() {
+        Some((_, r)) => Err(r),
+        None => Ok(()),
+    }
+}
+
+/// Every signature [`sighash_all_guard`] refuses: its input, and the refusal.
+fn sighash_not_all_inputs<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = (usize, Refusal)> + 'a {
+    tx.input.iter().enumerate().flat_map(move |(n, inp)| {
+        satisfaction_elements(inp, spent_at(spent, n))
+            .into_iter()
+            .filter_map(|(e, c)| sig_shape(&e, c))
+            // `None` is SIGHASH_DEFAULT.
+            .filter_map(|s| s.sighash())
+            .filter(|&byte| byte != 0x01)
+            .map(move |byte| {
+                let r = Refusal::new(
                     Exit::INVALID,
                     "encode",
                     "§8.6",
@@ -2464,11 +2958,10 @@ pub fn sighash_all_guard(
                             _ => "is unsupported. mt cannot establish which outputs are bound.",
                         }
                     ),
-                ));
-            }
-        }
-    }
-    Ok(())
+                );
+                (n, r)
+            })
+    })
 }
 
 /// Name a sighash byte, so the refusal says what it saw.

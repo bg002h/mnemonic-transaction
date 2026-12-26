@@ -249,7 +249,7 @@ fn mt_argv_aw_04_inspect_positional_set_used_and_warned() {
     args.extend(fx.s.iter().map(String::as_str));
     let r = fx.run(&args);
     assert_eq!(r.rc, OK, "{}", r.err);
-    assert_eq!(lines(&r.out), 11, "{}", r.out);
+    assert_eq!(lines(&r.out), 12, "{}", r.out);
     let w: Vec<String> = (3..=8).map(|n| warning(n, 87, E_MT1_TAKEN)).collect();
     let h = head(&w, &[&ch_mt1("inspect")], "mt inspect");
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);

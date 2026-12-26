@@ -49,6 +49,9 @@ pub fn welcome_if_tty() -> Option<String> {
                 "  Paste a finalized PSBT (base64) or a raw signed transaction (hex),\n",
                 "  then press Ctrl-D on a new line. Or pass a file with --in.\n",
                 "\n",
+                "  A terminal keeps 4,095 characters of a pasted line (1,024 on macOS)\n",
+                "  and drops the rest. Most PSBTs are longer: pass those with --in.\n",
+                "\n",
                 "  Nothing has happened yet.\n",
                 "\n",
                 "  This writes `mt1` strings to engrave BY HAND. For a SeedHammer II,\n",
@@ -71,9 +74,9 @@ pub fn welcome_if_tty() -> Option<String> {
 pub fn bearer_warning() -> Warning {
     Warning::new(
         "anyone holding this engraving can broadcast this transaction.",
-        "mt checked that every input carries something shaped like a signature \
-         committing to the outputs, so a holder should not be able to send the money anywhere \
-         else. That check reads WITNESS SHAPE, not script — mt has no script \
+        "mt checked that every input that needs one carries something shaped like \
+         a signature committing to the outputs, so a holder should not be able to \
+         send the money anywhere else. That check reads WITNESS SHAPE, not script — mt has no script \
          engine (§8.2). An exotic or hostile input CAN defeat it. Treat the \
          engraving as if a holder could take the funds.",
     )
@@ -132,20 +135,27 @@ pub fn verify_the_steel(form: Form) -> Warning {
         Form::Strings => Warning::new(
             "when you are done, verify the ENGRAVING — not this output.",
             "Type the strings back from the steel and run:\n\n    mt verify < typed-from-steel.txt\n\n\
+             It must print the same SIGNED COPY number as the report above: that \
+             number covers the signatures, and a txid does not. Or let mt compare \
+             every byte: run this with the PSBT or hex file you engraved from in \
+             place of tx.psbt, while you still have it:\n\n    \
+             mt verify --transaction tx.psbt < typed-from-steel.txt\n\n\
              Verifying the file mt just produced tests nothing that can fail.",
         ),
         Form::RawRecord => Warning::new(
             "when you are done, verify the ENGRAVING — not this output.",
             "SCAN the cut symbol with an ordinary QR reader. The QR holds the raw \
              transaction bytes. If your reader saves those bytes, write them as \
-             hex first:\n\n    \
+             hex first. The first line keeps other users from reading the file:\n\n    \
+             umask 077\n    \
              xxd -p scanned.bin > scanned.hex\n\n\
              mt refuses the unconverted bytes; that refusal says nothing against \
              the plate. Then run:\n\n    \
              mt inspect --in scanned.hex\n\n\
-             It must report the same txid as the report above. A txid does not \
-             cover the signatures. To check every byte, run this with the PSBT \
-             or hex file you engraved from in place of tx.psbt:\n\n    \
+             It must report the same SIGNED COPY number as the report above: \
+             that number covers the signatures, and a txid does not. Or let mt \
+             compare every byte: run this with the PSBT or hex file you engraved \
+             from in place of tx.psbt:\n\n    \
              mt encode --offline < scanned.hex | mt verify --transaction tx.psbt\n\n\
              The strings it makes on the way are not for cutting. Its last \
              line must begin `--transaction matches`. Checking the file mt just \
@@ -172,21 +182,22 @@ pub fn verify_the_steel(form: Form) -> Warning {
 /// The `~` on the year is load-bearing: a projection presented as a fact is the
 /// mistake §9 refuses for fiat figures, and this text is cut into metal.
 pub fn legend(
+    tx: &bitcoin::Transaction,
     lock: &crate::locktime::Locks,
     from: Option<&str>,
     to: Option<&str>,
     to_label: Option<&str>,
-    outputs: &[u64],
     count: usize,
     form: Form,
 ) -> String {
     use core::fmt::Write as _;
+    let outputs: Vec<u64> = tx.output.iter().map(|o| o.value.to_sat()).collect();
     let mut s = String::new();
     let _ = writeln!(
         s,
         "SUGGESTED LEGEND — cut this beside the {}. mt cannot see your\n\
-         plate, so the layout is yours (§3b); these are the five facts a\n\
-         stranger needs BEFORE they can do anything with the steel.\n",
+         plate, so the layout is yours (§3b); these are the facts a stranger\n\
+         needs BEFORE they can do anything with the steel.\n",
         match form {
             Form::Strings => "strings",
             Form::RawRecord => "symbol",
@@ -235,7 +246,7 @@ pub fn legend(
     } else {
         ""
     };
-    match (name, outputs) {
+    match (name, outputs.as_slice()) {
         (Some(n), [only]) => {
             let _ = writeln!(s, "    TO {n}  {}{unverified}", btc(*only));
         }
@@ -256,6 +267,7 @@ pub fn legend(
     for line in lock.legend() {
         let _ = writeln!(s, "    {line}");
     }
+    let _ = writeln!(s, "    SIGNED COPY {}", crate::report::signed_copy(tx));
     // §5's `n/m` beside each engraved unit. It belongs on the PLATE, not on
     // stdout — stdout is the strings and nothing else — so it is a suggestion
     // like the rest of the legend. Without it a recoverer holding a pile of
@@ -389,11 +401,16 @@ pub fn redirected_output_warning(
                 "{subject} went into {} — and {are} BEARER, exactly like the plate.",
                 crate::validate::shown_path("--out", p)
             ),
-            "mt created that file mode 0600, so only its owner can read it \
-             today — that is what --out is for, and a shell redirect cannot do \
-             it. The mode still becomes dangerous the moment the file is \
-             copied, moved into a backup, or its parent relaxed."
-                .to_string(),
+            if cfg!(unix) {
+                "mt created that file mode 0600, so only its owner can read it \
+                 today — that is what --out is for, and a shell redirect cannot do \
+                 it. The mode still becomes dangerous the moment the file is \
+                 copied, moved into a backup, or its parent relaxed."
+            } else {
+                "On this system mt sets no permissions: the file has those of its \
+                 folder. Check who can read it."
+            }
+            .to_string(),
         ),
         None => (
             format!(
@@ -420,8 +437,11 @@ pub fn redirected_output_warning(
             "{where_it_went} Wherever that is, anyone who reads it can broadcast \
          this transaction: it is the engraving, in a form that copies itself.\n\
          \n\
-         {when}: `shred -u <file>` on Linux, `rm -P <file>` on macOS. Plain \
-         `rm` unlinks the name and leaves the bytes. And check it is not already \
+         {when}. On Linux `shred -u <file>` overwrites it, but not on btrfs, ZFS \
+         or another file system that writes changes to a new place. macOS and \
+         Windows have no command that overwrites one file: `rm -P` does nothing. \
+         Deleting takes away the name; the old bytes can stay on the disk, and only \
+         an encrypted disk hides them. And check it is not already \
          in a backup, a sync folder, or your editor's undo history."
         ),
     )
@@ -574,9 +594,10 @@ mod tests {
     /// is the one line that cannot be shared between the forms.
     #[test]
     fn the_legend_format_line_follows_the_form() {
-        let lock = crate::locktime::read(&sample_tx());
-        let strings = legend(&lock, None, None, None, &[1], 6, Form::Strings);
-        let record = legend(&lock, None, None, None, &[1], 6, Form::RawRecord);
+        let tx = sample_tx();
+        let lock = crate::locktime::read(&tx);
+        let strings = legend(&tx, &lock, None, None, None, 6, Form::Strings);
+        let record = legend(&tx, &lock, None, None, None, 6, Form::RawRecord);
         assert!(strings.contains("FORMAT: mt1 codex32"));
         assert!(!record.contains("mt1 codex32"), "got: {record}");
         assert!(record.contains("raw transaction, QR"), "got: {record}");

@@ -159,6 +159,12 @@ check = "src/validate.rs::has_signature_guard"
 class = "INVALID"
 
 [[refusal]]
+spec  = "§8.6b"
+test  = "mt_half_signed_bare_multisig_is_refused"
+check = "src/validate.rs::bare_signatures_complete_guard"
+class = "INVALID"
+
+[[refusal]]
 spec  = "§8.7b"
 test  = "refuses_over_the_chunk_ceiling"
 check = "src/validate.rs::chunk_ceiling_guard"
@@ -293,6 +299,12 @@ class = "INVALID"
 spec  = "§10.10"
 test  = "a_pasted_txid_is_named_on_every_verb"
 check = "src/cli.rs::txid_paste_guard"
+class = "INVALID"
+
+[[refusal]]
+spec  = "§8.2e"
+test  = "mt_verify_transaction_given_strings"
+check = "src/input.rs::transaction_flag_guard"
 class = "INVALID"
 
 # A flag that cannot work must REFUSE rather than sit inert. `--json` was wired
@@ -906,4 +918,11 @@ class = "INVALID"
 spec  = "§8.9"
 test  = "verify_transaction_refuses_ms1_before_sniffing_it"
 check = "src/validate.rs::secret_guard"
+class = "INVALID"
+
+# A UTF-16 file, which `>` makes in Windows PowerShell 5.1, is named with its way out.
+[[refusal]]
+spec  = "§8.2e"
+test  = "a_byte_order_mark_is_read_and_utf_16_is_named"
+check = "src/input.rs::utf16_guard"
 class = "INVALID"

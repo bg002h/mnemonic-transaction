@@ -18,6 +18,7 @@
 // judgement rather than suppressed silently.
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
 use crate::exit::Exit;
@@ -27,7 +28,7 @@ use mt_codec::string_layer::pipeline;
 
 /// Engravable codex32 backups of signed Bitcoin transactions.
 #[derive(Parser)]
-#[command(name = "mt", version, about, long_about = None, after_help = exit::LEGEND)]
+#[command(name = "mt", version, about, long_about = None, after_help = exit::root_help_tail())]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -48,7 +49,7 @@ enum Command {
     /// Check a set of `mt1` strings — structurally, and never asking a node.
     #[command(after_help = HELP_BITS_VERIFY)]
     Verify(ReadArgs),
-    /// Report what is IN a set. Queries a local node AUTOMATICALLY if one is reachable.
+    /// Report what is IN a set, a PSBT or a raw transaction. Queries a local node AUTOMATICALLY if one is reachable.
     #[command(after_help = HELP_BITS_INSPECT)]
     Inspect(ReadArgs),
     /// Deprecated: use `mnemonic repair --mt1` (it takes the same mt1 strings).
@@ -95,7 +96,7 @@ const ARGV_SECRET_HELP: &str = "Accepted for compatibility; it changes nothing. 
 /// Arguments shared by the two reading verbs.
 #[derive(clap::Args)]
 struct ReadArgs {
-    /// Read the strings from a file. Defaults to stdin. `-` reads stdin; a file named `-` is `./-`.
+    /// Read the strings from a file (`inspect` also a PSBT or a raw transaction). Defaults to stdin. `-` reads stdin; a file named `-` is `./-`.
     #[arg(long, value_name = "PATH")]
     r#in: Option<std::path::PathBuf>,
 
@@ -569,7 +570,7 @@ fn append_purge_advice(text: &mut String, argv: &[String]) {
              mt1 string, it is now in your shell history: purge it as below, and\n  \
              re-run with the material in a file or on stdin.\n\n",
     );
-    for l in mnemonic_io_lib::remedy::history_purge_block(&validate::purge_surface(argv)).lines() {
+    for l in refusal::purge_block(&validate::purge_surface(argv)).lines() {
         text.push_str("  ");
         text.push_str(l);
         text.push('\n');
@@ -1123,6 +1124,8 @@ fn encode(
             buf
         }
     };
+    input::utf16_guard(&raw, "encode", "mt encode")?;
+    let raw = input::without_mark(raw);
 
     // §8.9 BEFORE §8.2e. Sniffing's step-4 refusal names what it saw — the first
     // eight bytes — so an operator can tell what mt thought it received. For an
@@ -1132,7 +1135,7 @@ fn encode(
     validate::secret_guard(&raw, "encode")?;
 
     // §8.2g — a WARNING, never a refusal.
-    if let Some(w) = validate::file_mode_warning(args.r#in.as_deref()) {
+    if let Some(w) = validate::file_mode_warning(args.r#in.as_deref(), "--in") {
         let _ = writeln!(stderr, "{w}");
     }
 
@@ -1144,6 +1147,7 @@ fn encode(
     // Both payloads reach the same checks, each by ITS OWN VOCABULARY (§8.1).
     // The spent scripts, kept from a PSBT for §8.6; raw hex has none.
     let mut spent_scripts: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
     let (tx, mut values, from_raw_hex, source_warnings) = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -1237,6 +1241,7 @@ fn encode(
             spent_scripts = (0..psbt.inputs.len())
                 .map(|n| validate::psbt_spent_script(&psbt, n))
                 .collect();
+            claimed_scripts = validate::claimed_scripts(&psbt);
             (
                 psbt.extract_tx_unchecked_fee_rate(),
                 values,
@@ -1246,7 +1251,6 @@ fn encode(
         }
         input::Input::RawHex(b) => {
             let tx = decode_tx(&b, "encode", Subject::Input)?;
-            validate::finalized_guard_raw(&tx)?; // §8.3
             let values: Vec<Option<(u64, report::Provenance)>> = (0..tx.input.len())
                 .map(|n| {
                     asserted
@@ -1261,15 +1265,11 @@ fn encode(
 
     input_index_range_guard(&asserted, tx.input.len())?;
 
-    // §8.6 binds both payloads: an input whose satisfaction does not bind the
-    // outputs is redirectable by any holder, and the legend's TO line is a lie.
-    validate::satisfaction_guard(&tx, &spent_scripts)?;
-
     // §6a: the node is consulted AUTOMATICALLY. It is where an unbound value
     // becomes a bound one, so it runs BEFORE §8.2b's arithmetic.
+    node::say_when_waiting();
     let node = node::Node::find(&args.bitcoin_cli);
     let mut readings = node.as_ref().map(node::Readings::new);
-    let mut bound_by_chain = vec![false; tx.input.len()];
 
     // ASKED FIRST, exactly as `Report::build` asks it: has THIS transaction
     // already confirmed?
@@ -1292,16 +1292,39 @@ fn encode(
     let txindex = readings.as_mut().is_some_and(|n| n.has_txindex());
     let mut index_not_synced = false;
     let mut unknown_parent = false;
+    let mut pending = false;
     let own = readings.as_mut().map(|nd| nd.is_confirmed(&txid_of(&tx)));
-    let already_confirmed = own == Some(node::ParentState::Confirmed);
+    let mut already_confirmed = own == Some(node::ParentState::Confirmed);
     let mut node_unanswered = own == Some(node::ParentState::Unanswered);
+
+    // The node's word on each spent script goes before a PSBT's `witness_utxo`, which
+    // is only the wallet's; raw hex names none. A script that the coin's txid proves
+    // (`non_witness_utxo`) stays.
+    spent_scripts.resize(tx.input.len(), None);
+    if let (Some(nd), false) = (readings.as_mut(), node_unanswered) {
+        for (n, inp) in tx.input.iter().enumerate() {
+            let op = inp.previous_output;
+            if spent_scripts[n].is_some() && !claimed_scripts.contains(&n) {
+                continue;
+            }
+            if let Some(s) = nd.spent_script(&op.txid.to_string(), op.vout) {
+                spent_scripts[n] = Some(s);
+                claimed_scripts.remove(&n);
+            }
+        }
+    }
+    if from_raw_hex {
+        validate::finalized_guard_raw(&tx, &spent_scripts)?; // §8.3
+    }
+    // §8.6 binds both payloads: an input whose satisfaction does not bind the
+    // outputs is redirectable by any holder, and the legend's TO line is a lie.
+    validate::satisfaction_guard(&tx, &spent_scripts)?;
 
     if let (Some(nd), false, false) = (readings.as_mut(), already_confirmed, node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
-            match nd.txout(&op.txid.to_string(), op.vout) {
+            match nd.coin(&op.txid.to_string(), op.vout).0 {
                 node::Utxo::Unspent(chain_sat) => {
-                    bound_by_chain[n] = true;
                     match values[n] {
                         // §6a: two integers, both claiming to be this input's
                         // value. mt cannot tell which is wrong, so it refuses.
@@ -1328,16 +1351,22 @@ fn encode(
                         index_not_synced = true;
                     }
                     unknown_parent |= parent == node::ParentState::NotFound && !txindex;
+                    pending |= parent == node::ParentState::InMempool
+                        || parent == node::ParentState::NotFound && txindex;
                     let confirmed = parent == node::ParentState::Confirmed && txindex;
                     if confirmed {
                         match nd.recheck_own(&txid_of(&tx)) {
-                            node::ParentState::Confirmed => break,
+                            node::ParentState::Confirmed => {
+                                already_confirmed = true;
+                                break;
+                            }
                             node::ParentState::Unanswered => {
                                 node_unanswered = true;
                                 break;
                             }
                             node::ParentState::NotFound | node::ParentState::InMempool => {
-                                validate::spent_input_guard(n, &op.to_string(), true)?;
+                                let legacy = tx.input.iter().any(|i| i.witness.is_empty());
+                                validate::spent_input_guard(n, &op.to_string(), true, legacy)?;
                             }
                         }
                     }
@@ -1346,48 +1375,8 @@ fn encode(
         }
     }
 
-    // §8.6 again, with the coin's own script where a node answered for the
-    // coin: a PSBT's `witness_utxo` script is only the wallet's word, and an
-    // input whose signature rests on its length alone names none. Without a
-    // script for the latter, say so. A confirmed transaction is signed.
-    if !already_confirmed {
-        spent_scripts.resize(tx.input.len(), None);
-        for (n, inp) in tx.input.iter().enumerate() {
-            let length_alone =
-                validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n));
-            let ask = bound_by_chain[n] && (length_alone || spent_scripts[n].is_some());
-            if let (Some(nd), true) = (node.as_ref(), ask) {
-                let op = inp.previous_output;
-                if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
-                    spent_scripts[n] = Some(script);
-                }
-            }
-            if length_alone && spent_scripts[n].is_none() {
-                let _ = writeln!(stderr, "{}", validate::length_alone_warning(n));
-            }
-        }
-        validate::satisfaction_guard(&tx, &spent_scripts)?;
-        validate::multisig_complete_guard(&tx, &spent_scripts)?;
-    }
-
-    for (n, input) in tx.input.iter().enumerate() {
-        if validate::uncertain_script_path(input, validate::spent_at(&spent_scripts, n)) {
-            let _ = writeln!(
-                stderr,
-                "{}",
-                refusal::Warning::new(
-                    format!("input {n}: signature recognition is uncertain."),
-                    "The witness may use a new script path or leaf version. Confirm the transaction is fully signed in the signing wallet before engraving."
-                )
-            );
-        }
-    }
-
-    // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
-    let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
-    validate::value_guard(&tx, &sats, node.is_some())?;
-
-    // §8.7b — before chunking, so the ceiling is named rather than a codec error.
+    // §8.7b — before chunking, so the ceiling is named rather than a codec error, and
+    // before any script is walked.
     let tx_bytes = bitcoin::consensus::serialize(&tx);
     debug_assert_eq!(txid_of(&tx), tx.compute_txid().to_string());
     validate::chunk_ceiling_guard(
@@ -1395,6 +1384,25 @@ fn encode(
             .len()
             .div_ceil(mt_codec::consts::PAYLOAD_CEILING_BYTES),
     )?;
+
+    // What §8.6 cannot tell of an input's signatures, and a script that fails with
+    // what the input holds. A confirmed transaction is signed.
+    if !already_confirmed {
+        validate::multisig_complete_guard(&tx, &spent_scripts)?;
+        validate::bare_signatures_complete_guard(&tx, &spent_scripts)?;
+        say_findings(
+            &validate::signature_doubts(&tx, &spent_scripts),
+            |_| false,
+            &mut stderr,
+        );
+        for &n in &claimed_scripts {
+            let _ = writeln!(stderr, "{}", validate::claimed_script_warning(n));
+        }
+    }
+
+    // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
+    let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
+    validate::value_guard(&tx, &sats, node.is_some())?;
 
     let txid = tx.compute_txid().to_string();
     let strings = pipeline::encode(&tx_bytes, &txid).map_err(|e| {
@@ -1450,8 +1458,17 @@ fn encode(
     for warning in source_warnings
         .into_iter()
         .chain(validate::dust_warnings(&tx))
+        .chain(validate::burn_warnings(&tx))
     {
         let _ = writeln!(stderr, "{warning}");
+    }
+    let status = if already_confirmed {
+        Some(report::Status::AlreadyConfirmed)
+    } else {
+        (pending && !node_unanswered).then_some(report::Status::Pending)
+    };
+    if let Some(w) = status.and_then(|s| report::status_warning(s, &tx)) {
+        let _ = writeln!(stderr, "{w}");
     }
 
     // §8.2b again, in its WARNING half: no minimum fee, but say the rate.
@@ -1618,10 +1635,15 @@ fn encode(
             );
             let _ = writeln!(
                 stderr,
-                "PREFIX    all {} strings begin mt1{prefix} — strings sharing that",
+                "PREFIX    all {} strings begin mt1{prefix}",
                 strings.len()
             );
-            let _ = writeln!(stderr, "          prefix belong together");
+            if has_witness(&tx_bytes) {
+                let _ = writeln!(
+                    stderr,
+                    "          Two signings of one transaction share it too: never mix\n          their plates."
+                );
+            }
         } else {
             // What was produced, in the same column as CUT. Its LENGTH and
             // nothing more: whether a record fits an NFC tag is a separate
@@ -1650,16 +1672,15 @@ fn encode(
             .to_label
             .as_deref()
             .map(|v| validate::shown_label("--to-label", v));
-        let outs: Vec<u64> = tx.output.iter().map(|o| o.value.to_sat()).collect();
         let _ = write!(
             stderr,
             "{}",
             blocks::legend(
+                &tx,
                 &lock,
                 from.as_deref(),
                 to.as_deref(),
                 to_label.as_deref(),
-                &outs,
                 strings.len(),
                 form,
             )
@@ -1715,21 +1736,20 @@ fn encode(
         // than panicking: a run that has passed every check must not die at the
         // last step over a case that cannot happen.
         (mnemonic_io_lib::Destination::Stream, _) | (mnemonic_io_lib::Destination::File, None) => {
+            // §8.2h. Placed before a single byte of stdout is written, because a
+            // refusal must leave no artifact, and before the warning, which says
+            // that the strings left.
+            validate::world_readable_stdout_guard(args.allow_world_readable, form, "encode")?;
+
             // §8.2g's other half: mt warns about the INPUT file's permissions
             // and then writes the strings to an output file it never mentions
-            // again.
+            // again. The guard above is about who can READ the file, this is about
+            // how long it LASTS (a 0600 file still outlives the session).
             let _ = writeln!(
                 stderr,
                 "{}",
                 blocks::redirected_output_warning(form, None, blocks::Writer::Encode)
             );
-
-            // §8.2h. The refusal is ADDITIVE to the warning above, not a
-            // replacement: that one is about how long the file LASTS (a 0600
-            // file still outlives the session), this one is about who can READ
-            // it. Placed before a single byte of stdout is written, because a
-            // refusal must leave no artifact.
-            validate::world_readable_stdout_guard(args.allow_world_readable, form, "encode")?;
             emit(&body);
         }
         (mnemonic_io_lib::Destination::Terminal, _) => emit(&body),
@@ -1809,7 +1829,7 @@ pub fn write_out_file_to(
                     note.push_str(&format!("  {line}\n"));
                 }
                 note.push('\n');
-                for line in mnemonic_io_lib::remedy::history_purge_block(surface).lines() {
+                for line in crate::refusal::purge_block(surface).lines() {
                     note.push_str(&format!("  {line}\n"));
                 }
                 let _ = writeln!(stderr, "{note}");
@@ -2039,8 +2059,10 @@ fn finding_texts(f: &validate::PsbtFinding) -> (String, String) {
                     "Every unsigned input is native SegWit or Taproot, whose signatures are \
                      not part of the txid, so TX is the txid the signed transaction will \
                      have. mt encode refuses a PSBT that is not finalized; finalize it and \
-                     keep the PSBT form, which carries the input values: bitcoin-cli \
-                     finalizepsbt <psbt> false",
+                     keep the PSBT form, which carries the input values. With the PSBT in \
+                     tx.psbt, as base64 on one line, this answers with it in the `psbt` \
+                     field:\n\nawk '1;END{print \"false\"}' tx.psbt | bitcoin-cli -stdin \
+                     finalizepsbt",
                 );
                 (w.to_string(), w.headline)
             } else {
@@ -2054,7 +2076,9 @@ fn finding_texts(f: &validate::PsbtFinding) -> (String, String) {
                          no explorer or node knows the one shown. The outputs, fee, locktime and \
                          inputs above do not change when it is signed. mt encode refuses a PSBT \
                          that is not finalized; finalize it and keep the PSBT form, which \
-                         carries the input values: bitcoin-cli finalizepsbt <psbt> false",
+                         carries the input values. With the PSBT in tx.psbt, as base64 on one \
+                         line, this answers with it in the `psbt` field:\n\nawk \
+                         '1;END{{print \"false\"}}' tx.psbt | bitcoin-cli -stdin finalizepsbt",
                         index_list(provisional)
                     ),
                 );
@@ -2177,18 +2201,23 @@ pub fn read_input_bytes_from(
     stdin: &mut dyn Read,
     _stderr: &mut dyn Write,
 ) -> Result<Vec<u8>, Refusal> {
+    let plain = |b: Vec<u8>| {
+        input::utf16_guard(&b, verb, &format!("mt {verb}")).map(|()| input::without_mark(b))
+    };
     let read_file = |p: &std::path::PathBuf| -> Result<Vec<u8>, Refusal> {
-        std::fs::read(p).map_err(|e| {
-            Refusal::new(
-                Exit::IO,
-                verb,
-                "§1.1e",
-                // §6j J9 (FIX_stdio_contract D16): named by its flag, never by its path.
-                "cannot read the --in file",
-                format!("The file could not be opened: {e}."),
-            )
-            .with_purge_if(validate::dense_value(&p.to_string_lossy()))
-        })
+        std::fs::read(p)
+            .map_err(|e| {
+                Refusal::new(
+                    Exit::IO,
+                    verb,
+                    "§1.1e",
+                    // §6j J9 (FIX_stdio_contract D16): named by its flag, never by its path.
+                    "cannot read the --in file",
+                    format!("The file could not be opened: {e}."),
+                )
+                .with_purge_if(validate::dense_value(&p.to_string_lossy()))
+            })
+            .and_then(plain)
     };
     let bytes = match (path, argv_material) {
         // `--in` with argv material: ONE set (§3 item 3), the file's lines
@@ -2215,7 +2244,7 @@ pub fn read_input_bytes_from(
             if !material.is_empty() && !material.ends_with(b"\n") && !buf.is_empty() {
                 material.push(b'\n');
             }
-            material.extend_from_slice(&buf);
+            material.extend_from_slice(&plain(buf)?);
             material
         }
         (None, Some(material)) => material,
@@ -2224,7 +2253,7 @@ pub fn read_input_bytes_from(
             stdin.read_to_end(&mut buf).map_err(|e| {
                 Refusal::new(Exit::IO, verb, "§1.1e", "cannot read stdin", format!("{e}"))
             })?;
-            buf
+            plain(buf)?
         }
     };
     // A pasted TXID reaches the reading verbs as easily as `encode` -- more
@@ -2277,6 +2306,15 @@ fn duplicate_warning(d: &mt_codec::string_layer::pipeline::Duplicate) -> String 
         );
     }
     w
+}
+
+/// §8.2g for the reading verbs: the transaction they read is as bearer as `encode`'s.
+/// Nothing is said of a stdin that is not read.
+fn read_mode_warning(args: &ReadArgs, has_material: bool) -> Option<refusal::Warning> {
+    if args.r#in.is_none() && has_material && args.stdin_dash.is_empty() {
+        return None;
+    }
+    validate::file_mode_warning(args.r#in.as_deref(), "--in")
 }
 
 /// The UTF-8 step of `read_input`.
@@ -2438,7 +2476,14 @@ pub fn margin_report(
                 let _ = writeln!(
                     out,
                     "\n  Chunk {} is at its correction limit. One more damaged symbol in\n  \
-                 that string and this transaction is unrecoverable. Re-cut it.",
+                 that string and this transaction is unrecoverable.\n  \
+                 FIRST read every string marked NO MARGIN LEFT from the steel again,\n  \
+                 every character, and run this once more. When 5 or more characters are\n  \
+                 wrong, the correction can end at a WRONG string (about 1 time in 7,500).\n  \
+                 In the signatures only the plate's SIGNED COPY line shows that: mt verify\n  \
+                 prints the number to compare. If the steel itself is wrong there:\n  \
+                 Re-cut it.\n  \
+                 KEEP the old plate until this transaction has confirmed.",
                     worst.header.index + 1
                 );
             }
@@ -2602,7 +2647,7 @@ pub fn set_notices(
             let _ = writeln!(
                 out,
                 "  Both carry the same payload, so nothing is ambiguous. mt kept the\n  \
-                 healthier copy — but the discarded plate has {left} correction{}\n  \
+                 healthier copy — but the plate mt left out has {left} correction{}\n  \
                  left before it is unrecoverable, and it is the one to re-cut.",
                 if left == 1 { "" } else { "s" }
             );
@@ -2667,6 +2712,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
+    let mode_warning = read_mode_warning(&args, argv_material.is_some());
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
         "decode",
@@ -2698,6 +2744,71 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let stdout_mode = mnemonic_io_lib::fd::stdout_mode();
 
     let mut stderr = std::io::stderr();
+    let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
+    let txid = tx.compute_txid().to_string();
+    if !args.json {
+        node::say_when_waiting();
+    }
+    let node = node::Node::find(&args.bitcoin_cli);
+    let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
+    r.set = Some((set.chunks.len(), set.chunks.len()));
+    r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    // LIVE says that the coins are there, not that this transaction can spend
+    // them. Under `--quiet` too: a warning is never suppressed.
+    let mut money = validate::money_warnings(&tx);
+    money.extend(report::status_warning(r.status, &tx));
+    let signatures = reported_signature_findings(&tx, &r, &[], &BTreeSet::new());
+    let mut hex = String::with_capacity(set.bytes.len() * 2);
+    {
+        use core::fmt::Write as _;
+        for b in &set.bytes {
+            let _ = write!(hex, "{b:02x}");
+        }
+    }
+    hex.push('\n');
+
+    // `--json` is honoured HERE too, and is decided BEFORE anything is
+    // written. It was wired into `inspect` alone, so on this verb it parsed
+    // and did nothing -- the precise defect render_json's own doc comment
+    // condemns. The first fix then wrote the PROSE report and the JSON to
+    // the same stream, which does not parse: a machine-readable flag whose
+    // output has to be sliced before it parses is not machine-readable.
+    //
+    // With --json the prose becomes DATA, inside the one document.
+    if args.json {
+        let mut warnings: Vec<String> = money.iter().map(|w| w.headline.clone()).collect();
+        warnings.extend(finding_heads(&signatures));
+        warnings.extend(mode_warning.map(|w| w.headline));
+        if node.is_none() {
+            warnings.push(node::no_node_json_warning());
+        }
+        for (pos, from, to) in printed_notes(&read) {
+            warnings.push(format!("pos {pos}: you typed {from}, mt read it as {to}"));
+        }
+        for u in &set.unreadable {
+            warnings.push(format!(
+                "string {} could not be read: {}",
+                u.input_position,
+                unreadable_reason(&read, u)
+            ));
+        }
+        for d in &set.duplicates {
+            warnings.push(duplicate_warning(d));
+        }
+        warnings.extend(correction_warnings(&set.chunks));
+        // F-275 UNDER `--json`: the warning becomes DATA, inside the one
+        // document. Printing it beside the JSON would mean a caller who
+        // asked for machine-readable output has to slice prose off stderr
+        // before anything parses -- which is the defect `render_json`'s own
+        // doc comment condemns.
+        if let Some(w) = validate::stdout_mode_warning(stdout_mode) {
+            warnings.push(w.headline);
+        }
+        let _ = write!(stderr, "{}", report::render_json(&r, &warnings));
+        out::stdout_write(&hex);
+        return Ok(());
+    }
+
     if !args.quiet {
         // decode PRINTS §1.1's REPORT — the same one, not a summary of its own.
         // It is the verb a recoverer reaches for first (`inspect` is the one
@@ -2712,116 +2823,38 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         // none of the rows that decide whether to broadcast. That is also a
         // second implementation of the `mt1 SET` row, in a different format —
         // the drift the single-owner rule exists to prevent.
-        let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
-        let txid = tx.compute_txid().to_string();
-        let node = node::Node::find(&args.bitcoin_cli);
-        let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
-        r.set = Some((set.chunks.len(), set.chunks.len()));
-        r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
-        // `--json` is honoured HERE too, and is decided BEFORE anything is
-        // written. It was wired into `inspect` alone, so on this verb it parsed
-        // and did nothing -- the precise defect render_json's own doc comment
-        // condemns. The first fix then wrote the PROSE report and the JSON to
-        // the same stream, which does not parse: a machine-readable flag whose
-        // output has to be sliced before it parses is not machine-readable.
-        //
-        // With --json the prose becomes DATA, inside the one document.
-        if args.json {
-            let mut warnings: Vec<String> = Vec::new();
-            if node.is_none() {
-                warnings.push(node::no_node_json_warning());
-            }
-            for (pos, from, to) in printed_notes(&read) {
-                warnings.push(format!("pos {pos}: you typed {from}, mt read it as {to}"));
-            }
-            for u in &set.unreadable {
-                warnings.push(format!(
-                    "string {} could not be read: {}",
-                    u.input_position,
-                    unreadable_reason(&read, u)
-                ));
-            }
-            for d in &set.duplicates {
-                warnings.push(duplicate_warning(d));
-            }
-            warnings.extend(correction_warnings(&set.chunks));
-            // F-275 UNDER `--json`: the warning becomes DATA, inside the one
-            // document. Printing it beside the JSON would mean a caller who
-            // asked for machine-readable output has to slice prose off stderr
-            // before anything parses -- which is the defect `render_json`'s own
-            // doc comment condemns.
-            if let Some(w) = validate::stdout_mode_warning(stdout_mode) {
-                warnings.push(w.headline);
-            }
-            let _ = write!(stderr, "{}", report::render_json(&r, &warnings));
-            let mut hex = String::with_capacity(set.bytes.len() * 2);
-            {
-                use core::fmt::Write as _;
-                for b in &set.bytes {
-                    let _ = write!(hex, "{b:02x}");
-                }
-            }
-            hex.push('\n');
-            out::stdout_write(&hex);
-            return Ok(());
-        }
-
         let _ = write!(stderr, "{}", r.render());
-
-        // §6a's no-node warning belongs here for the same reason the report
-        // does: this reader is a recoverer, and four rows just said UNKNOWN.
-        if node.is_none() {
-            let _ = writeln!(stderr);
-            let _ = write!(
-                stderr,
-                "{}",
-                report::no_node_warning(
-                    &locktime::read(&tx),
-                    &txid,
-                    tx.input.iter().any(|i| i.witness.is_empty()),
-                    false,
-                    report::ReadFrom::Strings,
-                )
-            );
-        }
-        transliteration_notices(&read, &mut stderr);
-        set_notices(
-            &read,
-            &set.duplicates,
-            &set.unreadable,
-            "decode",
-            &mut stderr,
-        );
-        margin_report(&set.chunks, &read, &mut stderr);
-    } else {
-        let tx = decode_tx(&set.bytes, "decode", Subject::Set)?;
-        let txid = tx.compute_txid().to_string();
-        let node = node::Node::find(&args.bitcoin_cli);
-        if node.is_none() {
-            let _ = writeln!(stderr);
-            let _ = write!(
-                stderr,
-                "{}",
-                report::no_node_warning(
-                    &locktime::read(&tx),
-                    &txid,
-                    tx.input.iter().any(|i| i.witness.is_empty()),
-                    false,
-                    report::ReadFrom::Strings,
-                )
-            );
-        }
-        transliteration_notices(&read, &mut stderr);
-        set_notices(
-            &read,
-            &set.duplicates,
-            &set.unreadable,
-            "decode",
-            &mut stderr,
-        );
-        margin_report(&set.chunks, &read, &mut stderr);
     }
-    let bytes = set.bytes;
+    // §6a's no-node warning belongs here for the same reason the report
+    // does: this reader is a recoverer, and four rows just said UNKNOWN.
+    if node.is_none() {
+        let _ = writeln!(stderr);
+        let _ = write!(
+            stderr,
+            "{}",
+            report::no_node_warning(
+                &locktime::read(&tx),
+                &txid,
+                tx.input.iter().any(|i| i.witness.is_empty()),
+                false,
+                &r.inputs,
+                report::ReadFrom::Strings,
+            )
+        );
+    }
+    transliteration_notices(&read, &mut stderr);
+    set_notices(
+        &read,
+        &set.duplicates,
+        &set.unreadable,
+        "decode",
+        &mut stderr,
+    );
+    margin_report(&set.chunks, &read, &mut stderr);
+    for w in money.iter().chain(&mode_warning) {
+        let _ = writeln!(stderr, "{w}");
+    }
+    say_findings(&signatures, |_| false, &mut stderr);
 
     // F-275, on every path that did not already carry it as JSON data. The
     // `--json` arm above RETURNS, so reaching here means no document was
@@ -2834,14 +2867,6 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     // stdout ONLY on success: every check above passed, so these bytes are
     // vouched for. A failure path that still printed hex would let the
     // documented pipeline broadcast a transaction that failed mt's own checks.
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    {
-        use core::fmt::Write as _;
-        for b in &bytes {
-            let _ = write!(hex, "{b:02x}");
-        }
-    }
-    hex.push('\n');
     out::stdout_write(&hex);
     Ok(())
 }
@@ -2863,6 +2888,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
+    let mut mode_warnings = Vec::new();
+    mode_warnings.extend(read_mode_warning(&args, argv_material.is_some()));
     let text = read_input(
         &args.r#in,
         argv_material,
@@ -2881,6 +2908,12 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut stderr = std::io::stderr();
     let set_id = set.chunks[0].header.chunk_set_id;
     let bytes = &set.bytes;
+    // The spent scripts, where a PSBT with the strings' own transaction names them.
+    let mut known_spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    // Those of them that are only the PSBT's word.
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
+    // The inputs the comparison below warns of as unsigned.
+    let mut said_unsigned: Vec<usize> = Vec::new();
 
     // §1.1: verify NEVER asks a node. A predicate whose answer changes between
     // runs is not a predicate, and keeping it offline is what lets it run on an
@@ -2925,10 +2958,20 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // refusal it builds, so `mt verify --transaction <a truncated hex file>`
             // told the operator about `mt encode`. Fixed here rather than left as
             // the surviving half of one defect.
+            let source = Some(path.as_path()).filter(|p| p.as_os_str() != "-");
+            mode_warnings.extend(validate::file_mode_warning(source, "--transaction"));
+            input::utf16_guard(
+                &supplied,
+                "verify",
+                "mt verify --in typed-from-steel.txt --transaction -",
+            )?;
+            let supplied = input::without_mark(supplied);
             // The comparison channel (file or stdin) needs the same §8.9
             // check as the primary input before a format error names any bytes.
             validate::secret_guard(&supplied, "verify")?;
+            input::transaction_flag_guard(&supplied)?;
             let mut supplied_spent = Vec::new();
+            let mut supplied_claims = BTreeSet::new();
             let supplied = match input::sniff(&supplied).map_err(|mut r| {
                 r.verb = "verify".into();
                 // sniff's remedies name `--in`, which here is the flag of the
@@ -2971,6 +3014,7 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                     supplied_spent = (0..psbt.inputs.len())
                         .map(|n| validate::psbt_spent_script(&psbt, n))
                         .collect();
+                    supplied_claims = validate::claimed_scripts(&psbt);
                     bitcoin::consensus::serialize(&psbt.extract_tx_unchecked_fee_rate())
                 }
             };
@@ -2981,26 +3025,40 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let got = txid_display(&supplied, "verify", Subject::Input)?;
             if bytes.as_slice() == supplied.as_slice() {
                 let tx = decode_tx(&supplied, "verify", Subject::Input)?;
+                known_spent.clone_from(&supplied_spent);
+                claimed_scripts = supplied_claims;
                 // Equal bytes are not a signed transaction: a half-signed
                 // multisig is refused here as `encode` refuses it.
-                validate::multisig_complete_guard(&tx, &supplied_spent).map_err(|mut r| {
-                    r.verb = "verify".into();
-                    r
-                })?;
+                validate::multisig_complete_guard(&tx, &supplied_spent)
+                    .and_then(|()| validate::bare_signatures_complete_guard(&tx, &supplied_spent))
+                    .map_err(|mut r| {
+                        r.verb = "verify".into();
+                        r
+                    })?;
                 let bare = validate::inputs_without_signature(&tx, &supplied_spent);
                 if !bare.is_empty() {
+                    let anchor = bare.iter().any(|&n| {
+                        validate::may_spend_an_anchor(
+                            &tx.input[n],
+                            validate::spent_at(&supplied_spent, n),
+                        )
+                    });
                     let _ = writeln!(
                         std::io::stderr(),
                         "{}",
                         refusal::Warning::new(
                             format!("no signature for {}.", inputs_named(&bare)),
-                            "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel."
+                            format!(
+                                "The strings and the file hold the same transaction, and it is not signed there. Check it in the signing wallet before relying on the steel.{}",
+                                if anchor { validate::ANCHOR_NOTE } else { "" }
+                            )
                         )
                     );
+                    said_unsigned = bare;
                 }
                 return Ok(true);
             }
-            supplied_signed_guard(&supplied, &supplied_spent)?;
+            supplied_signed_guard(bytes, &supplied, &supplied_spent)?;
             if want != got {
                 return Err(Refusal::new(
                     Exit::NO,
@@ -3018,6 +3076,13 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         }
         Ok(false)
     })();
+    // Said last, and they change no exit code.
+    let findings = signature_findings(bytes, &known_spent);
+    mode_warnings.extend(
+        bitcoin::consensus::deserialize(bytes)
+            .map(|tx| validate::money_warnings(&tx))
+            .unwrap_or_default(),
+    );
     match compared {
         Err(e) => {
             transliteration_notices(&read, &mut stderr);
@@ -3029,6 +3094,21 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 &mut stderr,
             );
             margin_report(&set.chunks, &read, &mut stderr);
+            for w in &mode_warnings {
+                let _ = writeln!(stderr, "{w}");
+            }
+            // A §8.1 or §8.6 refusal has already said that its input is not
+            // signed. It says nothing of a hash type, or of another input.
+            let not_signed = matches!(e.section.as_str(), "§8.1" | "§8.6");
+            say_findings(
+                &findings,
+                |n| {
+                    not_signed
+                        && (e.verdict.starts_with(&format!("input {n} "))
+                            || e.verdict.starts_with(&format!("input {n}'s ")))
+                },
+                &mut stderr,
+            );
             return Err(e);
         }
         Ok(matched) => {
@@ -3037,6 +3117,23 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 "mt verify: OK — {} chunks, set {set_id:#07x}, transaction re-derives.",
                 set.chunks.len()
             );
+            if let Ok(tx) = decode_tx(&set.bytes, "verify", Subject::Set) {
+                let _ = writeln!(stderr, "  SIGNED COPY {}", report::signed_copy(&tx));
+            }
+            // The txid does not cover the witness: a string of another signing of
+            // the same transaction, or a wrong correction there, passes this check.
+            // The number above shows either, to one who has the plate's.
+            if !matched && has_witness(&set.bytes) {
+                let _ = writeln!(
+                    stderr,
+                    "\n  NOT CHECKED: the signatures. The transaction id does not cover them.\n  \
+                     Compare the SIGNED COPY number above with that line on the plate. If it\n  \
+                     differs, a string is wrong, or it is of another signing of the same\n  \
+                     transaction. If the plate has no such line, run this with the PSBT or hex\n  \
+                     file you engraved from in place of tx.psbt:\n\n    \
+                     mt verify --transaction tx.psbt < typed-from-steel.txt\n"
+                );
+            }
             transliteration_notices(&read, &mut stderr);
             set_notices(
                 &read,
@@ -3046,12 +3143,88 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 &mut stderr,
             );
             margin_report(&set.chunks, &read, &mut stderr);
+            for w in &mode_warnings {
+                let _ = writeln!(stderr, "{w}");
+            }
+            say_findings(&findings, |n| said_unsigned.contains(&n), &mut stderr);
+            for n in claimed_scripts {
+                let _ = writeln!(stderr, "{}", validate::claimed_script_warning(n));
+            }
+            // The last line: `encode`'s advice for a QR plate names it as such.
             if matched {
                 let _ = writeln!(stderr, "  --transaction matches, on the full txid.");
             }
         }
     }
     Ok(())
+}
+
+/// Has any input a witness, which the txid (and so the set id) does not cover?
+fn has_witness(bytes: &[u8]) -> bool {
+    bitcoin::consensus::deserialize::<bitcoin::Transaction>(bytes)
+        .is_ok_and(|tx| tx.input.iter().any(|i| !i.witness.is_empty()))
+}
+
+/// [`validate::signature_findings`] of the transaction the strings hold, for
+/// `verify` and `repair`, which ask no node.
+pub(crate) fn signature_findings(
+    bytes: &[u8],
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<validate::SignatureFinding> {
+    bitcoin::consensus::deserialize(bytes)
+        .map(|tx| validate::signature_findings(&tx, spent))
+        .unwrap_or_default()
+}
+
+/// The same for `decode` and `inspect`: `named` is what a PSBT says of the spent
+/// scripts. The node's word, where it has the coin, goes before those that are only
+/// `claimed`, and not before those that the coin's txid proves. A confirmed
+/// transaction is signed.
+fn reported_signature_findings(
+    tx: &bitcoin::Transaction,
+    r: &report::Report,
+    named: &[Option<bitcoin::ScriptBuf>],
+    claimed: &BTreeSet<usize>,
+) -> Vec<validate::SignatureFinding> {
+    if r.status == report::Status::AlreadyConfirmed {
+        return Vec::new();
+    }
+    let spent: Vec<Option<bitcoin::ScriptBuf>> = (0..tx.input.len())
+        .map(|n| {
+            let (named, node) = (
+                validate::spent_at(named, n),
+                validate::spent_at(&r.spent_scripts, n),
+            );
+            if claimed.contains(&n) {
+                node.or(named)
+            } else {
+                named.or(node)
+            }
+            .map(bitcoin::Script::to_owned)
+        })
+        .collect();
+    validate::signature_findings(tx, &spent)
+}
+
+/// Each finding as an entry of the `warnings` of `--json`.
+fn finding_heads(findings: &[validate::SignatureFinding]) -> impl Iterator<Item = String> + '_ {
+    findings.iter().map(|f| f.warning.headline.clone())
+}
+
+/// Each finding as a warning in `encode`'s own words, without its refusal line.
+/// `said` names an input already reported as not signed; its hash type findings
+/// are printed all the same.
+pub(crate) fn say_findings(
+    findings: &[validate::SignatureFinding],
+    said: impl Fn(usize) -> bool,
+    out: &mut impl Write,
+) {
+    for f in findings
+        .iter()
+        .filter(|f| f.kind == validate::FindingKind::HashType || !said(f.input))
+    {
+        let _ = writeln!(out, "{}", f.warning);
+    }
 }
 
 /// "input 0", or "inputs 0, 2".
@@ -3066,26 +3239,51 @@ fn inputs_named(n: &[usize]) -> String {
 
 /// §1.1: the file given to `verify --transaction` must be a signed transaction, as a
 /// PSBT given there must be finalized. An unsigned or half-signed one is a fault of
-/// the file (2), and says nothing about the strings.
+/// the file (2), and says nothing about the strings. An input that is empty in the
+/// strings' own copy of the transaction too (`ours`) may spend a pay-to-anchor output,
+/// and is no difference between the two.
 fn supplied_signed_guard(
+    ours: &[u8],
     supplied: &[u8],
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Result<(), Refusal> {
     let tx = decode_tx(supplied, "verify", Subject::Input)?;
-    let bare = validate::inputs_without_signature(&tx, spent);
-    if bare.is_empty() {
-        return Ok(());
-    }
+    let same: Option<bitcoin::Transaction> = bitcoin::consensus::deserialize(ours)
+        .ok()
+        .filter(|o: &bitcoin::Transaction| o.compute_txid() == tx.compute_txid());
+    let empty_in_both = |n: usize| {
+        validate::input_is_empty(&tx.input[n])
+            && same
+                .as_ref()
+                .is_some_and(|o| validate::input_is_empty(&o.input[n]))
+    };
+    let mut bare = validate::inputs_without_signature(&tx, spent);
+    bare.retain(|&n| !empty_in_both(n));
+    let verdict = if bare.is_empty() {
+        let findings = validate::signature_findings(&tx, spent);
+        let Some(f) = findings
+            .iter()
+            .find(|f| f.kind == validate::FindingKind::NotSigned && !empty_in_both(f.input))
+        else {
+            return Ok(());
+        };
+        format!(
+            "the supplied transaction is not signed: {}",
+            f.warning.headline.trim_end_matches('.')
+        )
+    } else {
+        format!(
+            "the supplied transaction has no signature for {}",
+            inputs_named(&bare)
+        )
+    };
     Err(Refusal::new(
         Exit::INVALID,
         "verify",
         "§1.1",
-        format!(
-            "the supplied transaction has no signature for {}",
-            inputs_named(&bare)
-        ),
-        "An unsigned or half-signed transaction looks like this, and the strings \
-         cannot be checked against one. This says nothing against the strings.",
+        verdict,
+        "The strings cannot be checked against an unsigned or half-signed transaction. \
+         This says nothing against the strings.",
     )
     .with_remedy(
         "Give the signed transaction that was engraved, as raw hex or as a finalized \
@@ -3144,7 +3342,14 @@ fn strings_subject(text: &str) -> bool {
             .to_ascii_lowercase();
         t.starts_with("mt1") || t.starts_with("mtl") || t.starts_with("mti")
     };
-    opens(text) || text.lines().any(opens)
+    // The number or dash of a list, which the strings reader passes over.
+    let item = |s: &str| {
+        let t = s.trim_start_matches(|c: char| c.is_whitespace() || "(#".contains(c));
+        let n = t.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = n.trim_start_matches(|c: char| c.is_whitespace() || ".):-*\u{2022}".contains(c));
+        rest.len() < n.len() && opens(rest)
+    };
+    opens(text) || text.lines().any(|l| opens(l) || item(l))
 }
 
 /// `mt inspect` over a RAW TRANSACTION (or a PSBT) rather than `mt1` strings.
@@ -3163,14 +3368,22 @@ fn strings_subject(text: &str) -> bool {
 ///
 /// **The SET rows are absent, and that is correct**: there are no chunks here.
 /// A row reading "1 of 1" would claim a set that does not exist.
-fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Refusal> {
+fn inspect_transaction(
+    sniffed: input::Input,
+    args: &ReadArgs,
+    mode_warning: Option<refusal::Warning>,
+) -> Result<(), Refusal> {
     // `findings` and `psbt_state` stay empty for a raw transaction: it carries
     // no UTXO record, so there is nothing to report (and no values).
     let mut findings: Vec<validate::PsbtFinding> = Vec::new();
     let mut values: Vec<Option<(u64, report::Provenance)>> = Vec::new();
     let mut provisional = false;
+    let mut spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
+    let mut claimed_scripts: BTreeSet<usize> = BTreeSet::new();
     // True where the report's txid has a legacy-malleable input (R4).
     let mut has_legacy_psbt: Option<bool> = None;
+    // The inputs a PSBT finding already calls not finalized.
+    let mut unfinalized: Vec<usize> = Vec::new();
     let tx = match sniffed {
         input::Input::Psbt(bytes) => {
             let (psbt, used) = psbt_exact(&bytes).map_err(|e| {
@@ -3190,9 +3403,15 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
             // template's for that input, and `inspect` demands no finalization
             // of someone asking what a file contains (Q1, Q2, Q3: it reports).
             findings = validate::psbt_findings(&psbt);
+            unfinalized = validate::unfinalized_inputs(&psbt);
             values = (0..psbt.inputs.len())
                 .map(|n| psbt_record_value(&psbt, n))
                 .collect();
+            spent = (0..psbt.inputs.len())
+                .map(|n| validate::psbt_spent_script(&psbt, n))
+                .collect();
+            claimed_scripts = validate::claimed_scripts(&psbt);
+            claimed_scripts.retain(|n| !unfinalized.contains(n));
             let prov = validate::provisional_inputs(&psbt);
             provisional = !prov.is_empty();
             let tx = psbt.clone().extract_tx_unchecked_fee_rate();
@@ -3209,6 +3428,9 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
         input::Input::RawHex(bytes) => decode_tx(&bytes, "inspect", Subject::Input)?,
     };
     let txid = tx.compute_txid().to_string();
+    if !args.json {
+        node::say_when_waiting();
+    }
     let node = node::Node::find(&args.bitcoin_cli);
     let claimed: Vec<(u32, u64, report::Provenance)> = values
         .iter()
@@ -3217,18 +3439,36 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
         .collect();
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &claimed);
     r.txid_provisional = provisional;
+    if !unfinalized.is_empty() {
+        r.signed_copy = None;
+    }
 
     let mut warnings: Vec<String> = Vec::new();
     // E4: the output-range warning is element 0 (JSON) and first on stderr (text).
-    let range_warning = validate::output_range_warning(&tx);
-    if let Some(w) = &range_warning {
-        warnings.push(w.headline.clone());
-    }
+    let mut money = validate::money_warnings(&tx);
+    money.extend(report::status_warning(r.status, &tx));
+    money.extend(mode_warning);
+    warnings.extend(money.iter().map(|w| w.headline.clone()));
     // Q1/Q2/Q3, in `encode`'s guard order, before the no-node warning.
     let finding_texts: Vec<(String, String)> = findings.iter().map(finding_texts).collect();
     for (_, j) in &finding_texts {
         warnings.push(j.clone());
     }
+    let mut signatures = reported_signature_findings(&tx, &r, &spent, &claimed_scripts);
+    signatures.retain(|f| !unfinalized.contains(&f.input));
+    if r.status != report::Status::AlreadyConfirmed {
+        signatures.extend(
+            claimed_scripts
+                .into_iter()
+                .filter(|&n| validate::spent_at(&r.spent_scripts, n).is_none())
+                .map(|input| validate::SignatureFinding {
+                    input,
+                    kind: validate::FindingKind::Doubt,
+                    warning: validate::claimed_script_warning(input),
+                }),
+        );
+    }
+    warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3254,13 +3494,17 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
         return Ok(());
     }
     let mut stderr = std::io::stderr();
-    if let Some(w) = &range_warning {
+    for w in &money {
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{w}");
     }
     for (t, _) in &finding_texts {
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{t}");
+    }
+    for f in &signatures {
+        let _ = writeln!(stderr);
+        let _ = write!(stderr, "{}", f.warning);
     }
     if node.is_none() {
         let _ = writeln!(stderr);
@@ -3272,6 +3516,7 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
                 &txid,
                 has_legacy_psbt.unwrap_or_else(|| tx.input.iter().any(|i| i.witness.is_empty())),
                 r.fee.is_some(),
+                &r.inputs,
                 // NOT Strings: this operator supplied bytes. Telling them mt
                 // "read this transaction from the strings" describes a step
                 // they did not take, on the one screen a recoverer reads in a
@@ -3312,6 +3557,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     if in_dash_to_stdin(&mut args.r#in) {
         args.stdin_dash = vec!["-".into()];
     }
+    let mode_warning = read_mode_warning(&args, argv_material.is_some());
     // §8.2i, after every command-line check: it stats files (R2).
     validate::same_file_guard(
         "inspect",
@@ -3339,7 +3585,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         input_text(bytes, "inspect")?
     } else {
         match input::sniff(&bytes) {
-            Ok(sniffed) => return inspect_transaction(sniffed, &args),
+            Ok(sniffed) => return inspect_transaction(sniffed, &args, mode_warning),
             Err(refusal) => match String::from_utf8(bytes) {
                 Ok(text) if strings_subject(&text) => text,
                 // The sniffing helpers hard-code `encode` in every refusal
@@ -3365,6 +3611,9 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     // §6a: the node is consulted AUTOMATICALLY when one is reachable. The
     // operator is asked for nothing, because bitcoin-cli already holds
     // everything needed to reach it.
+    if !args.json {
+        node::say_when_waiting();
+    }
     let node = node::Node::find(&args.bitcoin_cli);
 
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
@@ -3373,10 +3622,12 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
 
     let mut warnings: Vec<String> = Vec::new();
     // E4: the output-range warning is element 0 (JSON) and first on stderr (text).
-    let range_warning = validate::output_range_warning(&tx);
-    if let Some(w) = &range_warning {
-        warnings.push(w.headline.clone());
-    }
+    let mut money = validate::money_warnings(&tx);
+    money.extend(report::status_warning(r.status, &tx));
+    money.extend(mode_warning);
+    warnings.extend(money.iter().map(|w| w.headline.clone()));
+    let signatures = reported_signature_findings(&tx, &r, &[], &BTreeSet::new());
+    warnings.extend(finding_heads(&signatures));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3406,10 +3657,15 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
         return Ok(());
     }
 
-    if let Some(w) = &range_warning {
+    for w in &money {
         let mut stderr = std::io::stderr();
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{w}");
+    }
+    for f in &signatures {
+        let mut stderr = std::io::stderr();
+        let _ = writeln!(stderr);
+        let _ = write!(stderr, "{}", f.warning);
     }
     // The no-node warning goes to STDERR, in its recovery-time wording.
     if node.is_none() {
@@ -3423,6 +3679,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
                 &txid,
                 tx.input.iter().any(|i| i.witness.is_empty()),
                 false,
+                &r.inputs,
                 report::ReadFrom::Strings,
             )
         );
@@ -3481,7 +3738,14 @@ pub fn explain_failure(
     ) {
         return beside_set_failure(read, &unreadable, verb, e);
     }
-    if let Some(r) = read_strings::length_report(read, &unreadable, verb) {
+    // A string that holds `?` for a character nobody can read has its own
+    // answer below; counting its characters does not help.
+    let countable: Vec<usize> = unreadable
+        .iter()
+        .copied()
+        .filter(|&n| !holds_outside_alphabet(read, n))
+        .collect();
+    if let Some(r) = read_strings::length_report(read, &countable, verb) {
         return r;
     }
 
@@ -3568,10 +3832,14 @@ pub fn explain_failure(
         let accounted = match count {
             Some(n) if distinct.len() + distinct_unreadable.len() >= n => format!(
                 "This set has {n} chunks. {} read cleanly and {} did not, so every \
-                 chunk COULD be here — nothing is necessarily lost, and one plate \
-                 is damaged past what BCH can repair.",
+                 chunk COULD be here — nothing is necessarily lost{}.",
                 distinct.len(),
-                distinct_unreadable.len()
+                distinct_unreadable.len(),
+                if others.is_empty() {
+                    ""
+                } else {
+                    ", and one plate is damaged past what BCH can repair"
+                }
             ),
             Some(n) => format!(
                 "This set has {n} chunks and only {} distinct ones are present, \
@@ -3600,10 +3868,17 @@ pub fn explain_failure(
                  {accounted}{stack_hint}"
             ),
         )
-        .with_remedy(
+        .with_remedy(format!(
             "Re-read that plate from the steel, character by character. Confusable \
-             pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.",
-        );
+             pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.{}",
+            if outside.is_empty() {
+                ""
+            } else {
+                "\n\nFor a character you cannot read, type any letter of the strings in \
+                 its place, for example q. mt puts up to 4 wrong characters in one \
+                 string right, these places among them."
+            }
+        ));
     }
     set_failure(verb, e, &stack_hint)
 }
@@ -3614,14 +3889,19 @@ fn split_outside_alphabet<'a>(
     read: &read_strings::ReadStrings,
     unreadable: impl Iterator<Item = &'a usize>,
 ) -> (Vec<String>, Vec<String>) {
-    let (outside, rest): (Vec<usize>, Vec<usize>) = unreadable.copied().partition(|&n| {
-        matches!(
-            pipeline::decode_chunk(&read.strings[n - 1], None),
-            Err(mt_codec::Error::InvalidChar { .. })
-        )
-    });
+    let (outside, rest): (Vec<usize>, Vec<usize>) = unreadable
+        .copied()
+        .partition(|&n| holds_outside_alphabet(read, n));
     let text = |v: Vec<usize>| v.iter().map(usize::to_string).collect();
     (text(outside), text(rest))
+}
+
+/// Does string `n` (1-based) hold a character that is not in the alphabet?
+fn holds_outside_alphabet(read: &read_strings::ReadStrings, n: usize) -> bool {
+    matches!(
+        pipeline::decode_chunk(&read.strings[n - 1], None),
+        Err(mt_codec::Error::InvalidChar { .. })
+    )
 }
 
 fn outside_alphabet_verdict(list: &[String]) -> String {
@@ -3844,6 +4124,15 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
+    // The `0x` that `sniff` allows in front of hex names the same txid, and Bitcoin
+    // Core refuses it there.
+    let bare = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+    let leave_out = if bare.is_some() {
+        "Leave out the 0x in front: bitcoin-cli does not take it.\n\n"
+    } else {
+        ""
+    };
+    let text = bare.unwrap_or(&text);
     if text.len() != 64 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return Ok(());
     }
@@ -3861,18 +4150,20 @@ fn txid_paste_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
     )
     .with_remedy(if verb == "decode" || verb == "verify" {
         format!(
-            "`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
+            "{leave_out}`mt {verb}` reads the mt1 strings from the plates, not a transaction. \
              To look at the transaction this txid names, fetch it with \
              `bitcoin-cli getrawtransaction <txid>` (a confirmed one needs a node with \
              -txindex, or the block hash after `false`) and pass that to `mt inspect`."
         )
     } else {
-        "Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a confirmed \
-         one needs a node with -txindex, or the block hash after `false`), then pass \
-         that. If you have not broadcast yet, run `bitcoin-cli finalizepsbt <psbt>` \
-         instead and pass the value of its `hex` field (present once it shows \
-         `\"complete\": true`)."
-            .to_string()
+        format!(
+            "{leave_out}Fetch the transaction: `bitcoin-cli getrawtransaction <txid>` (a \
+             confirmed one needs a node with -txindex, or the block hash after `false`), \
+             then pass that. If you have not broadcast yet, put the PSBT in tx.psbt, as \
+             base64 on one line, run this instead and pass the value of its `hex` field \
+             (present once it shows `\"complete\": true`):\n\n\
+             bitcoin-cli -stdin finalizepsbt < tx.psbt"
+        )
     }))
 }
 

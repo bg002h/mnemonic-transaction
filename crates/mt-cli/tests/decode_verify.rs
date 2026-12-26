@@ -796,8 +796,6 @@ fn verify_transaction_names_the_input_whose_witness_differs() {
     ]
     .concat();
     let branch = |b: Vec<u8>| (vec![], vec![der(0x21), b, script.clone()]);
-    let multi = [&[0x52][..], &push(&public), &push(&public), &[0x52, 0xae]].concat();
-    let two_of_two = |b: Vec<u8>| (vec![], vec![vec![], der(0x21), b, multi.clone()]);
     let leaf = [push(&[0x44; 32]), vec![0xac]].concat();
     let tap = |first: u8| {
         let control = [&[first][..], &[0x55; 32]].concat();
@@ -833,12 +831,6 @@ fn verify_transaction_names_the_input_whose_witness_differs() {
             "another branch",
             vec![branch(vec![1])],
             vec![branch(vec![])],
-            "input 0",
-        ),
-        (
-            "one signature of two",
-            vec![two_of_two(der(0x31))],
-            vec![two_of_two(vec![])],
             "input 0",
         ),
         (
@@ -909,6 +901,128 @@ fn damage(s: &str, positions: &[usize]) -> String {
 /// and whether it says so: the point of cutting a second plate is that the
 /// better one gets used, and "first one wins" would report the margin of
 /// whichever the operator happened to type first.
+/// mt-verify-transaction-given-strings: `--transaction` given mt's own output
+/// says which flag takes what, and each way out it prints works.
+#[test]
+fn mt_verify_transaction_given_strings() {
+    let strings = strings_of("even").join("\n") + "\n";
+    let set = tmp_with(&strings);
+    let signed = tmp_with(&raw_of("even"));
+    let record = {
+        let out = mt()
+            .args(["encode", "--qr", "--offline"])
+            .write_stdin(raw_of("even"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(record.starts_with("tx:"), "{record}");
+
+    for (given, first, last) in [
+        (
+            strings.as_str(),
+            "These are mt1 strings, not a transaction.",
+            "Give the strings with --in, and the signed transaction with --transaction.",
+        ),
+        (
+            record.as_str(),
+            "This is a tx: record, not a transaction.",
+            "Give the signed transaction with --transaction.",
+        ),
+    ] {
+        let file = tmp_with(given);
+        let by_path = mt()
+            .args(["verify", "--in"])
+            .arg(set.path())
+            .arg("--transaction")
+            .arg(file.path())
+            .output()
+            .unwrap();
+        let by_stdin = mt()
+            .args(["verify", "--transaction", "-", "--in"])
+            .arg(set.path())
+            .write_stdin(given.to_string())
+            .output()
+            .unwrap();
+        for out in [by_path, by_stdin] {
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(INVALID), "{err}");
+            assert!(out.stdout.is_empty());
+            let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                flat,
+                format!("mt verify: REFUSED — §8.2e, {first} {last}"),
+                "{err}"
+            );
+        }
+    }
+
+    // The way out: the strings with --in, the signed transaction with
+    // --transaction.
+    let out = mt()
+        .args(["verify", "--in"])
+        .arg(set.path())
+        .arg("--transaction")
+        .arg(signed.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(OK), "{err}");
+    assert!(err.contains("--transaction matches"), "{err}");
+}
+
+/// mt-txid-0x-prefix: a txid behind `0x` gets the answer the bare one gets, and is
+/// to be given to Bitcoin Core without it.
+#[test]
+fn mt_txid_0x_prefix() {
+    let txid = "4f".repeat(32);
+    for verb in ["encode", "inspect", "decode", "verify"] {
+        let answer = |given: String| {
+            let out = mt().arg(verb).write_stdin(given).output().unwrap();
+            (
+                out.status.code(),
+                out.stdout,
+                String::from_utf8(out.stderr).unwrap(),
+            )
+        };
+        let bare = answer(format!("{txid}\n"));
+        assert!(
+            bare.2.contains("this is a transaction ID"),
+            "{verb}: {}",
+            bare.2
+        );
+        for prefix in ["0x", "0X"] {
+            let mut with = answer(format!("{prefix}{txid}\n"));
+            let sentence = "  Leave out the 0x in front: bitcoin-cli does not take it.\n  \n";
+            assert_eq!(with.2.matches(sentence).count(), 1, "{verb}: {}", with.2);
+            with.2 = with.2.replace(sentence, "");
+            assert_eq!(with, bare, "{verb} {prefix}");
+        }
+    }
+}
+
+#[test]
+fn mt_duplicate_block_discarded_plate() {
+    let s = strings_of("even");
+    let mut lines = s.clone();
+    lines.push(damage(&s[2], &[45]));
+
+    let f = tmp_with(&lines.join("\n"));
+    for verb in ["verify", "repair"] {
+        let out = mt().args([verb, "--in"]).arg(f.path()).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains(
+                "  Both carry the same payload, so nothing is ambiguous. mt kept the\n  \
+                 healthier copy — but the plate mt left out has 3 corrections\n  \
+                 left before it is unrecoverable, and it is the one to re-cut.\n"
+            ),
+            "{verb}: {err}"
+        );
+        assert!(!err.contains("discarded plate"), "{verb}: {err}");
+    }
+}
+
 #[test]
 fn a_duplicate_keeps_the_healthier_copy_and_says_which_it_dropped() {
     let s = strings_of("even");

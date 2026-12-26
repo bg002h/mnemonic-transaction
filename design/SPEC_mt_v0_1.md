@@ -488,6 +488,19 @@ overturned an earlier assumption and are marked.
    >
    > **What the operator is owed instead is the limit, stated plainly** — which
    > is what the report below does.
+   >
+   > **AMENDED 2026-12-25: and a number that covers the witness.** Two signings
+   > of one payment have one txid, so one set id and one prefix; a string of the
+   > one passes in a set of the other, and so does a wrong correction in a
+   > signature. The line **`SIGNED COPY <8 hex>`** is the first 8 characters of
+   > the **wtxid** (BIP-141), which covers the whole transaction; without a
+   > witness they are those of the txid. `encode` prints it in its report and as
+   > a line of the legend (§5), `verify`, `decode` and `inspect` print it, and
+   > `--json` has it as `signed_copy`. A PSBT that is not finalized has none
+   > (`UNKNOWN`, `null`). `verify` without `--transaction` says to compare it
+   > with the line on the plate, and so does `repair`, which prints it of a
+   > corrected set with no string missing. The set id and the strings do not
+   > change.
 
        mt verify: FAILED — 14 chunks, set 0x0e17e, every checksum holds,
                   but the transaction does not re-derive its id.
@@ -555,6 +568,17 @@ overturned an earlier assumption and are marked.
    `mt` refuses before it compares the txids, exit 2 (18 after a
    correction), as for a PSBT that is not finalized: "the supplied
    transaction has no signature for input N".
+   **Amended 2026-12-25:** the same holds of a file that is half-signed, or whose
+   script fails with the signatures it holds (§8.6 c): "the supplied transaction
+   is not signed: ...". An input that is empty in the file and in the set is no
+   fault of the file: it may spend a pay-to-anchor output (§8.3).
+
+   **All five verbs say what an input's signatures lack (2026-12-25).** `encode`
+   refuses or warns by §8.1, §8.3 and §8.6; `verify`, `decode`, `inspect` and
+   `repair` warn of the same in the same words and keep their exit code, with
+   `--quiet` and in `--json` too. The strings name no spent script; `decode` and
+   `inspect` take it from a node, `inspect` and `verify --transaction` from a
+   PSBT, by the order of §8.6 c. A transaction that a node has in a block gets no such warning.
    The `OK` line is printed only after that comparison passes. A failed
    comparison prints the notices and then the refusal, never the `OK` line.
 
@@ -731,7 +755,7 @@ overturned an earlier assumption and are marked.
    | `TX` | **always** | the **txid** — double-SHA-256 of the decoded transaction **with marker, flag and witnesses stripped**. Needs no node and no network. **Not** a hash of the engraved bytes; see the note below |
    | `OUT` | **always** | the transaction itself |
    | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when no input's value is chain-fetched or txid-bound, `(CLAIMED — at least one input value unverified)` when some are and some are not |
-   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` line per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
+   | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` row per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
    | `INPUTS` | **always**; the value and provenance columns need a node | outpoints from the transaction, values from `gettxout` |
    | `STATUS` | **always** — `UNKNOWN` with no node | the liveness table above: `SPENT — ALREADY CONFIRMED` first, then LIVE / DEAD / PENDING / UNKNOWN |
 
@@ -794,8 +818,9 @@ overturned an earlier assumption and are marked.
       `STATUS`, so the operator's view is the recoverer's view plus a suffix:
 
           CUT       14 strings, 1,242 characters
-          PREFIX    all 14 strings begin mt1qzrf8xk2 — strings sharing that
-                    prefix belong together
+          PREFIX    all 14 strings begin mt1qzrf8xk2
+                    Two signings of one transaction share it too: never mix
+                    their plates.
 
       Anything `encode` needs to *change* about a row is a defect in the row,
       fixable in one place.
@@ -2008,7 +2033,7 @@ fields, **152 characters**, 6 lines — measured,
 >
 >     BEARER: anyone holding this engraving can broadcast this transaction.
 >
->       mt checked that every input carries something shaped like a signature
+>       mt checked that every input that needs one carries something shaped like a signature
 >       committing to the outputs, so a holder should not be able to send the money anywhere
 >       else. That check reads WITNESS SHAPE, not script — mt has no script
 >       engine (§8.2). An exotic or hostile input CAN defeat it. Treat the
@@ -2025,7 +2050,8 @@ fields, **152 characters**, 6 lines — measured,
 > (`RESULTS_legend_budget_2026-08-22.txt`), so §4's reservation does not move.
 
 | `FROM WALLET <8 hex>` | 20 | wallet id or seed fingerprint. The transaction does **not** say what it spends *from* (§6). **Optional — loudly warned when absent** (§10.4) |
-| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime` **and no input carries a BIP-68 relative lock**; each relative-locked input adds a `RELATIVE LOCK <n> BLOCKS ON INPUT <i>` / `RELATIVE LOCK <s> SECONDS ON INPUT <i>` line, and `NO TIMELOCK` is then not printed (§8.4, amended 2026-11-25). **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
+| `LOCKED TO BLOCK <n> ~<SEASON> <year>` / `LOCKED UNTIL <t>` | 35 | the single most actionable fact. Reads **`NO TIMELOCK`** when there is no enforced `nLockTime` **and no input carries a BIP-68 relative lock**; each different relative lock adds `RELATIVE LOCK <n> BLOCKS` / `RELATIVE LOCK <s> SECONDS`, its inputs, and what it counts from (`ON INPUT <i> AFTER ITS COIN CONFIRMS`), on two lines where one is too short, and `NO TIMELOCK` is then not printed (§8.4, amended 2026-11-25 and 2026-12-25). **A statement about the transaction's fields, never about spendability** — `mt` does not evaluate scripts, so it reports the lock it read and lets the reader conclude (§8.4) |
+| `SIGNED COPY <8 hex>` | 20 | the first 8 characters of the wtxid (§1.1): tells this signing's plates from another's, without the file (2026-12-25) |
 | `TO <wallet id, fp or label>  <amount>` | 34 | names the destination **wallet**, not one truncated address — operator ruling, §10.4. **Optional — loudly warned when blank.** A free-text label is allowed **only behind an explicit flag**, since nothing can check it against the transaction |
 
 > **`PLATE n OF m` WAS A FIELD HERE AND IS DELETED — R8 coverage C-3.** §0a had
@@ -3041,7 +3067,7 @@ exactly as permanent, as a machine-engraved one.
          the engraving, in a form that copies itself.
 
            --out <FILE>              mt creates it owner-only (0600)
-           umask 077                 then re-run; the shell creates it 0600
+           umask 077                 then re-run into a NEW file; it is made 0600
            chmod 600 <file>          then re-run — `>` keeps the mode
            --allow-world-readable    proceed anyway
 
@@ -3178,6 +3204,17 @@ exactly as permanent, as a machine-engraved one.
 
 3. **An unsigned or unfinalized transaction offered for engraving** → refuse. It
    cannot be broadcast, so it is not a backup.
+
+   **The spend of a pay-to-anchor output is finished without a signature
+   (2026-12-25).** The output's script is `OP_1 <4e73>`, and Bitcoin Core's
+   `CScript::IsPayToAnchor` names it; its input is empty, and nothing is missing.
+   So §8.1, this rule and §8.6 b pass an empty input whose spent script is known,
+   from a PSBT or a node, to be that one. Raw hex names no spent script: without
+   a node such an input is refused, and the refusal says that this kind of output
+   is the exception and that `mt` cannot see here whether the input spends one.
+   The reading verbs say the same in their warning. For this reason a node is
+   asked before §8.3 and §8.6 are decided for raw hex, and before §8.6 for a PSBT.
+   It is asked for the txid and the coins, never given the transaction.
 4. **Read the locktime FIELDS, compare against the chain if a node is there,
    and warn. Never refuse, never on a flag, and never by reading scripts.**
    Operator rulings 2026-08-23: *"Timelocking happens by user at their wallet
@@ -3325,12 +3362,16 @@ exactly as permanent, as a machine-engraved one.
 
    - **Legend:** `LOCKED TO BLOCK <n> ~<SEASON> <year>` for a height,
      **`LOCKED UNTIL <time>`** for a timestamp, or **`NO TIMELOCK`** — that exact
-     spelling, 11 characters, normative everywhere. Then one line per
-     relative-locked input, **`RELATIVE LOCK <n> BLOCKS ON INPUT <i>`** or
-     **`RELATIVE LOCK <s> SECONDS ON INPUT <i>`** (`<s>` = the 16-bit value
-     × 512, `<i>` counting from 0); `NO TIMELOCK` is never engraved beside one,
-     so with `nLockTime = 0` those lines are the whole lock legend (amended
-     2026-11-25, below).
+     spelling, 11 characters, normative everywhere. Then each different
+     relative lock once, in input order: **`RELATIVE LOCK <n> BLOCKS`** or
+     **`RELATIVE LOCK <s> SECONDS`** (`<s>` = the 16-bit value × 512), then
+     **`ON INPUT <i>`** (`<i>` counting from 0) and **`AFTER ITS COIN
+     CONFIRMS`**; for several inputs with one lock **`ON INPUTS 0, 2-4`** and
+     **`AFTER EACH COIN CONFIRMS`**, and where every input of two or more has it,
+     **`EACH INPUT: AFTER ITS COIN CONFIRMS`**. The parts stand on as few lines
+     as the field's 35 characters allow. `NO TIMELOCK` is never engraved beside
+     one, so with `nLockTime = 0` those lines are the whole lock legend (amended
+     2026-11-25, below, and 2026-12-25).
 
      > **This string existed in TWO spellings across four sites — `NO TIMELOCK`
      > and `NO BLOCK TIMELOCK`, 11 versus 17 characters — and §8.4 contradicted
@@ -3527,7 +3568,7 @@ exactly as permanent, as a machine-engraved one.
    | surface | spelling |
    | --- | --- |
    | the `stderr` REPORT | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>  after its coin confirms`, or `… <s> SECONDS …` |
-   | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS ON INPUT <i>`, or `RELATIVE LOCK <s> SECONDS ON INPUT <i>` |
+   | the engraved LEGEND | `RELATIVE LOCK <n> BLOCKS`, or `RELATIVE LOCK <s> SECONDS`, then `ON INPUT <i>` and `AFTER ITS COIN CONFIRMS` (the Legend rule above) |
 
    `<n>` is the 16-bit value; `<s>` is the value × 512, so the plate states
    seconds rather than a unit a stranger must look up; `<i>` counts from 0, as
@@ -3557,9 +3598,9 @@ exactly as permanent, as a machine-engraved one.
    disposable; a legend line is forever. The lock lines state what the fields
    say and nothing else.
 
-   **Cost.** A `RELATIVE LOCK` line is 37 characters for the RCW leaf
-   (`RELATIVE LOCK 32768 BLOCKS ON INPUT 0`), against `NO TIMELOCK`'s 11, and a
-   transaction with several relative-locked inputs gets one line each. The
+   **Cost.** The RCW leaf takes two lines (`RELATIVE LOCK 32768 BLOCKS`, 26
+   characters, and `ON INPUT 0 AFTER ITS COIN CONFIRMS`, 34), against
+   `NO TIMELOCK`'s 11, and equal locks of several inputs are said once. The
    legend budget figures (`RESULTS_legend_budget_2026-08-22.txt`) measure a
    legend with one lock line and were not re-measured for this amendment; the
    legend is a suggestion and the device chooses the plate layout. The mt1
@@ -3669,6 +3710,38 @@ exactly as permanent, as a machine-engraved one.
       > signature-shaped element that the script never checks would pass. This
       > is a structural heuristic, not a proof, and the spec should not claim
       > more than that.
+
+   c. **Too few signatures, or signatures that do not fit (2026-12-25).** Three
+      answers, by what `mt` knows of the script:
+
+      - **An exact multisig template, with fewer signatures than it needs** →
+        refuse (§8.1): "input N is half-signed: K of M required signatures
+        present". A bare multisig's script is the spent output's own; where
+        nothing names it and an empty item stands where a signature belongs, the
+        refusal is "input N carries only some of its signatures".
+      - **A `scriptSig` of signatures alone, whose script is not known** → warn:
+        "mt cannot see how many signatures input N needs."
+      - **Every other script that is known** (from the witness, the `scriptSig`,
+        a PSBT or a node) → `mt` runs it once, opcode by opcode, by the rules and
+        limits of Bitcoin Core's `EvalScript`, and takes each item that is shaped
+        like a signature as a good one. If the script fails even so → warn:
+        "input N is not fully signed, or its signatures do not fit: its script
+        fails with the K signature(s) it holds." It is a warning and not a
+        refusal, because Core and not `mt` is the judge of a script.
+
+      The walk checks no signature against a key, and neither the transaction's
+      `nLockTime` nor its `nSequence` against `OP_CHECKLOCKTIMEVERIFY` or
+      `OP_CHECKSEQUENCEVERIFY`. So its silence is no proof, and §8.2 stands: `mt`
+      says what is missing where it can see it, never that a transaction is valid.
+      An unknown leaf version, witness version or `OP_SUCCESS` gets no answer
+      from it. All scripts of one transaction share a limit on the work; beyond
+      it `mt` says "mt cannot judge the script of input N." and goes on.
+
+      **Which script is believed.** First the one that the coin's txid proves (a
+      PSBT's `non_witness_utxo`, §8.2d). Then the node's. Then a PSBT's
+      `witness_utxo`, which nothing proves; where an input was judged by it, `mt`
+      says "input N: the script this was checked against is the PSBT's claim; mt
+      did not see the coin."
 
    > **Legacy inputs are ACCEPTED. Operator ruling 2026-08-23:** *"Do not
    > exclude legacy inputs. It is user responsibility to know their inputs for
@@ -4198,6 +4271,22 @@ signed PSBT.
     `d17e43bfca946be09034ac97e7950cdd50d3b5a3e3cf4bad5cb65516897978f6`, the top
     65 bits are `0x1a2fc877f9528d7c1`, the value occupies exactly 65 bits, and it
     differs from both constants already in use.
+
+    **The checksum register starts at `0x23181b3`, not at 1.** That is the start
+    value of BIP-93's `ms32_polymod`. The five values of the prefix are fed after
+    it, then the rest:
+
+        start     : 0x23181b3
+        prefix    : hrp_expand("mt") = 3 3 0 13 20
+        to read   : polymod(prefix, data, checksum) = MT_REGULAR_CONST
+        to write  : checksum = polymod(prefix, data, 0 0 0 0 0 0 0 0 0 0 0 0 0)
+                               XOR MT_REGULAR_CONST
+
+    `data` is every character after `mt1` up to the checksum, as numbers from 0 to
+    31. To write, 13 zeros stand in the place of the 13 characters of the checksum.
+    The result has 65 bits: 13 characters of 5 bits, highest bits first. A reader
+    that starts at 1 refuses every `mt1` string. `FORMAT_mt1_v1.md` section 4 has
+    the whole calculation.
 
     `MD_REGULAR_CONST` is hardcoded into checksum create and verify
     (`crates/md-codec/src/bch.rs`), so every constellation format needs its own.

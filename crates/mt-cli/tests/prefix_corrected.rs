@@ -350,7 +350,7 @@ fn bh1119_mt_f_prefix_row_unchanged_under_elision() {
     assert!(o.status.success(), "{}", s(&o.stderr));
     let err = s(&o.stderr);
     assert!(
-        err.contains("PREFIX    all 9 strings begin mt1pgej7qqg — strings sharing that\n"),
+        err.contains("PREFIX    all 9 strings begin mt1pgej7qqg\n"),
         "{err}"
     );
 }

@@ -133,8 +133,8 @@ anything.
   release workflow signs `SHA256SUMS.portable` with the constellation minisign
   key). Linux gets both glibc archives and static musl ones
   (`*-linux-musl.tar.gz`, for Alpine and minimal or air-gapped boxes). **`mt-codec` is not on crates.io**: it has no tag scheme, and
-  `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public in
-  `SPEC_mt_v0_1.md` and its vectors.
+  `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public: `design/FORMAT_mt1_v1.md` holds all of
+  it on one page, `SPEC_mt_v0_1.md` its reasons, and the vectors its proof.
 
 ## Licence
 

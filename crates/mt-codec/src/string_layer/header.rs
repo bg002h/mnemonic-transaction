@@ -120,7 +120,8 @@ impl ChunkHeader {
     ///
     /// This is what `--elide-prefix` drops from every string after the first,
     /// and what `mt encode` prints as the `PREFIX` row so an operator can tell
-    /// which engravings belong together **by eye, without decoding**.
+    /// plates of two transactions apart **by eye, without decoding**. It comes
+    /// from the txid: two signings of one transaction share it.
     pub fn invariant_prefix(self) -> [u8; crate::consts::INVARIANT_PREFIX_SYMBOLS] {
         let all = self.to_symbols();
         let mut out = [0u8; crate::consts::INVARIANT_PREFIX_SYMBOLS];

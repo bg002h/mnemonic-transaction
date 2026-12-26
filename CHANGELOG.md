@@ -12,6 +12,48 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
+## mt-cli [Unreleased]
+
+`mt-codec` is unchanged.
+
+### Added
+
+- **`SIGNED COPY <8 hex>`, a check number of the whole signed transaction**: the first 8 characters of its wtxid. The set number comes from the txid, which does not cover the signatures, so two signings of one payment have the same one. `encode` prints the number in its report and as a line of the suggested legend; `verify`, `decode` and `inspect` print it, `repair` prints it of a set with no string missing, and `--json` has it as `signed_copy`. A plate can be compared without the file. `verify` without `--transaction` and `repair` say to do so.
+- `design/FORMAT_mt1_v1.md`: the whole mt1 format on one page, enough to read a plate without any program of this project.
+- `decode` (also with `--quiet` and `--json`) and `inspect` warn of an input without a signature, half signed, or signed with a hash type other than ALL, as `verify` and `repair` do. A confirmed transaction gets no such warning.
+- Every verb warns of a script that fails with the signatures the input holds: a tapscript `multi_a` or an `and` of two keys with one missing, and any other known script ("input 0 is not fully signed, or its signatures do not fit: its script fails with the 1 signature it holds."). A warning, never a refusal. Where the count of a multisig is known, it is named and refused as before.
+- Warnings, with `--quiet` and in `--json` too: a transaction that is already in a block, can never be sent, or waits for its parent; coins in an OP_RETURN; in the reading verbs and `repair` more than 21 million BTC, and an input that stands twice.
+- `decode`, `verify` and `inspect` warn of an `--in` or `--transaction` file that others can read, as `encode` does.
+- The scripts of a transaction are read under Bitcoin Core's limits, and under one of `mt`'s own: a transaction whose scripts take too many steps is not refused, and `mt` says `mt cannot judge the script of input <n>.`
+- `input <n>: the script this was checked against is the PSBT's claim; mt did not see the coin.`
+- The warning of a coin that is in no block yet says to check that the node is on the transaction's network.
+- The refusal of a txid with `0x` in front says to leave the `0x` out for `bitcoin-cli`.
+- After 3 seconds without an answer, `mt` says that it waits for `bitcoin-cli`.
+
+### Changed
+
+- **The legend says what a relative lock counts from**, with each lock: `RELATIVE LOCK 144 BLOCKS ON INPUT 0`, `AFTER ITS COIN CONFIRMS`. Equal locks of several inputs are said once, and no line of a relative lock is wider than 35 characters. `locktime.legend` of `--json` changes with it.
+- `verify` says which inputs' signatures it did not check, and where BCH had no margin left it asks to read the string again before cutting anything.
+- The `PREFIX` row says that two signings of one transaction share the prefix.
+- `verify --transaction` with a half-signed file says that the file is not signed (exit 2), and that this is nothing against the strings. Its last line on success is `--transaction matches`.
+- Without a node, the advice to use a block explorer says what "not found" means and lists the coins to look up.
+- `DEAD` says that another transaction spent the input; with a legacy input, that it may be this payment under another txid.
+- The advice to destroy a file says what `shred` does not reach, and names no command for macOS and Windows, which have none.
+- `mt --help` says which of the reasons for exit code 8 `mt` has.
+
+### Fixed
+
+- **A bare multisig with a part of its signatures is refused** (exit 2) where an empty item or the script the input spends shows it; where nothing shows it, `mt` says that it cannot see how many signatures are needed.
+- **A pay-to-anchor input is not taken as unsigned.** It needs no signature. A PSBT or a node names it; a raw transaction without either is refused with that way on.
+- With a node, a signature is judged by the script the node names, not first by what the PSBT claims: a false `witness_utxo` no longer refuses a finished spend. A script that the coin's txid proves (`non_witness_utxo`) goes before the node's.
+- `inspect` and `decode` of a transaction with very many unsigned inputs answer in seconds: 100,000 inputs took more than a minute and a half.
+- A witness of one ECDSA signature without its public key is named as that.
+- Printed commands that did not run as printed: every `finalizepsbt` now reads the PSBT from standard input, so it does not enter the shell history and a long one is taken; an unsigned raw transaction is signed with `signrawtransactionwithwallet`; `umask 077` goes with a NEW file and comes before the scanned bytes are written.
+- `encode` at a terminal says how long a line a terminal hands over.
+- `encode > file` that is refused no longer says that the strings left.
+- `inspect` reads a numbered list of strings. A UTF-8 byte order mark is read; UTF-16 is refused by name, with the command that converts it.
+- `--out` claims mode 0600 only where `mt` sets it.
+
 ## mt-cli [0.6.0] — 2026-12-24
 
 `mt-codec` is unchanged and stays at 0.5.0.

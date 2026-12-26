@@ -145,7 +145,7 @@ fn bh1119_mt_c1_null_gettxout_confirmed_parent_still_dead() {
     let (rc, o, e) = run("inspect", &s, &[]);
     assert_eq!(rc, Some(0), "{e}");
     assert!(
-        o.contains("STATUS    DEAD — an input was spent by someone else"),
+        o.contains("STATUS    DEAD — an input was spent by another transaction"),
         "{o}"
     );
 }
@@ -620,7 +620,7 @@ fn bh1119_mt_c1_dead_input_outranks_unanswered_input() {
     let (rc, o, e) = run("inspect", &s, &[]);
     assert_eq!(rc, Some(IO), "{e}");
     assert!(
-        o.contains("STATUS    DEAD — an input was spent by someone else"),
+        o.contains("STATUS    DEAD — an input was spent by another transaction"),
         "{o}"
     );
 }
