@@ -4,13 +4,17 @@ as a throwaway regtest node (Bitcoin Core) judges them, and compare `mt encode`
 with it.
 
 Keys are hardened children of BIP-32 test vector 1's master key (published).
-Every coin is an output of one hand-built funding transaction. Bitcoin Core
+Every coin is an output of a hand-built funding transaction. Bitcoin Core
 signs the bare multisig, P2PK and P2PKH spends (signrawtransactionwithkey, with
 a part of the keys for a part of the signatures). Core's signer does not know
 the hand-written scripts (OP_NOT OP_VERIFY, OP_IF branches), so this script signs
 those and Core only judges them. Each row records `testmempoolaccept` and whether
 a block holding the transaction is valid (`generateblock`). "Core takes it" means
 the block is valid.
+
+`script_sig_alone` is what the transaction says without the script it spends:
+`signed`, `not_signed`, or `cannot_tell` (an empty item and then signatures only:
+finished where the script needs that many, half-signed where it needs more).
 
 The fixed rows are all written. Of the random bare k-of-n rows (n up to 3, a
 random part of the signatures) every Nth is written; all of them are compared
@@ -253,6 +257,22 @@ def first_script_sig(hex_tx):
     return d[pos : pos + length]
 
 
+def is_der(item):
+    return 9 <= len(item) <= 73 and item[0] == 0x30 and item[1] == len(item) - 3
+
+
+def script_sig_alone(script_sig, has_witness):
+    """What a reader that does not know the spent script can say of an input."""
+    items = [] if has_witness else pushes(script_sig)
+    if has_witness:
+        return "signed"  # every witness row here is a finished one
+    if not any(is_der(i) for i in items):
+        return "not_signed"
+    if items[0] or not all(is_der(i) or not i for i in items):
+        return "signed"
+    return "cannot_tell" if all(items[1:]) else "not_signed"
+
+
 def main(datadir, mt, out):
     base = ["-regtest", f"-datadir={datadir}", f"-rpcport={RPCPORT}"]
 
@@ -363,25 +383,78 @@ def main(datadir, mt, out):
         signers = rng.sample(keys, count)
         multi_row(f"random_{i:03}_{k}_of_{n}_signatures_{count}", k, keys, signers)
 
-    subprocess.run(["bitcoind", *base, "-daemon", "-listen=0", "-connect=0"], check=True)
+    # Rows with a coin list of their own, after the random ones and out of a second
+    # funding transaction, so that the rows above keep their bytes:
+    # (name, scriptPubKeys, scriptSig items of each input, taken by Core, the input
+    # the row is about).
+    def spent_with(*items_of):
+        def make(spend, spks):
+            for i, items in enumerate(items_of):
+                sign = lambda key, i=i: key.sign(spend.legacy_digest(i, spks[i]))
+                spend.script_sigs[i] = b"".join(push(item) for item in items(sign))
+            return spend.hex()
+
+        return make
+
+    def uncompressed(key):
+        x, y = mul(key.d)
+        return b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+    two, three = multisig(2, [a, b]), multisig(3, [a, b, c])
+    two_uncompressed = op_n(2) + push(uncompressed(a)) + push(uncompressed(b)) + op_n(2) + b"\xae"
+    half_two = lambda s: [b"", s(a), b""]
+    extra = [
+        ("bare_2_of_2_one_signature_no_padding", [two], spent_with(lambda s: [b"", s(a)]), False, 0),
+        ("bare_3_of_3_one_signature_no_padding", [three], spent_with(lambda s: [b"", s(a)]), False, 0),
+        ("bare_3_of_3_two_signatures_no_padding", [three], spent_with(lambda s: [b"", s(a), s(b)]), False, 0),
+        ("bare_2_of_2_uncompressed_keys", [two_uncompressed], spent_with(lambda s: [b"", s(a), s(b)]), True, 0),
+        ("bare_2_of_2_uncompressed_keys_first_signature_only", [two_uncompressed], spent_with(half_two), False, 0),
+        # Enough signatures, and an empty item among the two the script reads.
+        (
+            "bare_2_of_3_two_signatures_and_an_empty_place",
+            [multisig(2, [a, b, c])],
+            spent_with(lambda s: [b"", s(a), b"", s(c)]),
+            False,
+            0,
+        ),
+        # Finished, and the scriptSig alone reads as half-signed: the last empty
+        # item takes the OP_ELSE branch of a bare script no wallet makes.
+        ("bare_if_multisig_dummy_signature_op_0", [branch], spent_with(lambda s: [b"", s(b), b""]), True, 0),
+        (
+            "two_inputs_p2pkh_and_bare_2_of_2_first_signature_only",
+            [p2pkh(c), two],
+            spent_with(lambda s: [s(c), c.pub], half_two),
+            False,
+            1,
+        ),
+        (
+            "two_inputs_p2pkh_and_bare_2_of_2",
+            [p2pkh(c), two],
+            spent_with(lambda s: [s(c), c.pub], lambda s: [b"", s(a), s(b)]),
+            True,
+            1,
+        ),
+    ]
+
+    subprocess.run(["bitcoind", *base, "-daemonwait", "-listen=0", "-connect=0"], check=True)
     try:
         mine_to = cli("getdescriptorinfo", f"wpkh({miner.pub.hex()})")["descriptor"]
-        first = cli("generatetodescriptor", 101, mine_to)[0]
-        coinbase = cli("getblock", first)["tx"][0]
-        value = 50 * 100_000_000
-        funding = Spend(
-            [(coinbase, 0)],
-            [(COIN, row[1]) for row in rows] + [(value - COIN * len(rows) - 100_000, pay)],
-        )
-        script_code = p2pkh(miner)
-        sig = miner.sign(funding.v0_digest(0, script_code, value))
-        funding.witnesses[0] = [sig, miner.pub]
-        cli("generateblock", mine_to, json.dumps([funding.hex()]))
-        fund_txid = cli("decoderawtransaction", funding.hex())["txid"]
+        mined = cli("generatetodescriptor", 101, mine_to)
 
-        judged, differ, kept = [], [], []
-        for index, (name, _, make, built_signed) in enumerate(rows):
-            hex_tx = make(Spend([(fund_txid, index)], [(PAID, pay)]))
+        def fund(block, spks):
+            """Pays COIN to each script out of the coinbase of `block`."""
+            coinbase = cli("getblock", block)["tx"][0]
+            value = 50 * 100_000_000
+            funding = Spend(
+                [(coinbase, 0)],
+                [(COIN, spk) for spk in spks] + [(value - COIN * len(spks) - 100_000, pay)],
+            )
+            sig = miner.sign(funding.v0_digest(0, p2pkh(miner), value))
+            funding.witnesses[0] = [sig, miner.pub]
+            cli("generateblock", mine_to, json.dumps([funding.hex()]))
+            return cli("decoderawtransaction", funding.hex())["txid"]
+
+        def judge(name, hex_tx, built_signed):
             verdict = cli("testmempoolaccept", json.dumps([hex_tx]))[0]
             try:
                 cli("generateblock", mine_to, json.dumps([hex_tx]), "false")
@@ -389,6 +462,14 @@ def main(datadir, mt, out):
             except RuntimeError:
                 consensus = False
             assert consensus == built_signed, (name, verdict, consensus)
+            return verdict, consensus
+
+        fund_txid = fund(mined[0], [row[1] for row in rows])
+
+        judged, differ, kept = [], [], []
+        for index, (name, _, make, built_signed) in enumerate(rows):
+            hex_tx = make(Spend([(fund_txid, index)], [(PAID, pay)]))
+            verdict, consensus = judge(name, hex_tx, built_signed)
             run = subprocess.run(
                 [mt, "encode", "--qr", "--offline"], input=hex_tx, capture_output=True, text=True
             )
@@ -404,6 +485,8 @@ def main(datadir, mt, out):
                 "testmempoolaccept": verdict["allowed"],
                 "hex": hex_tx,
             }
+            segwit = bytes.fromhex(hex_tx)[4] == 0
+            entry["script_sig_alone"] = script_sig_alone(b"" if segwit else first_script_sig(hex_tx), segwit)
             if not verdict["allowed"]:
                 entry["reject_reason"] = verdict["reject-reason"]
             if index < fixed and name.startswith("bare_") and "op_not" not in name:
@@ -412,12 +495,36 @@ def main(datadir, mt, out):
             if index < fixed or (index - fixed) % KEPT_EVERY == 0:
                 kept.append(entry)
 
+        extra_txid = fund(mined[1], [spk for row in extra for spk in row[1]])
+        vout = 0
+        for name, spks, make, built_signed, about in extra:
+            coins = [(extra_txid, vout + i) for i in range(len(spks))]
+            vout += len(spks)
+            spend = Spend(coins, [(PAID, pay)])
+            hex_tx = make(spend, spks)
+            verdict, consensus = judge(name, hex_tx, built_signed)
+            entry = {
+                "name": name,
+                "signed": consensus,
+                "script_pubkey": spks[about].hex(),
+                "testmempoolaccept": verdict["allowed"],
+                "hex": hex_tx,
+                "script_sig_alone": script_sig_alone(spend.script_sigs[about], False),
+            }
+            if about:
+                entry["input"] = about
+            if not verdict["allowed"]:
+                entry["reject_reason"] = verdict["reject-reason"]
+            kept.append(entry)
+
         doc = {
             "source": "mnemonic-transaction scripts/gen-bare-multisig-signed.py",
             "node": cli("getnetworkinfo")["subversion"],
             "keys": "hardened children of the BIP-32 test vector 1 master key, regtest",
             "rule": "crates/mt-cli/src/validate.rs, bare_script_sig_not_fully_signed",
             "signed": "a block holding the transaction is valid to the node",
+            "script_sig_alone": "what the input says without the script it spends: signed, not_signed, or cannot_tell",
+            "input": "the input the row and its script_pubkey are about, 0 where absent",
             "random": {
                 "seed": RANDOM_SEED,
                 "compared": RANDOM_ROWS,

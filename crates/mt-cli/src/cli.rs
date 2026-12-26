@@ -1347,15 +1347,19 @@ fn encode(
     }
 
     // §8.6 again, with the coin's own script where a node answered for the
-    // coin: a PSBT's `witness_utxo` script is only the wallet's word, and an
-    // input whose signature rests on its length alone names none. Without a
-    // script for the latter, say so. A confirmed transaction is signed.
+    // coin: a PSBT's `witness_utxo` script is only the wallet's word, and raw
+    // hex names none, which matters for a signature that rests on its length
+    // alone and for a bare multisig. Without a script for one of these, say so.
+    // A confirmed transaction is signed.
     if !already_confirmed {
         spent_scripts.resize(tx.input.len(), None);
         for (n, inp) in tx.input.iter().enumerate() {
             let length_alone =
                 validate::signature_by_length_alone(inp, validate::spent_at(&spent_scripts, n));
-            let ask = bound_by_chain[n] && (length_alone || spent_scripts[n].is_some());
+            let ask = bound_by_chain[n]
+                && (length_alone
+                    || validate::bare_multisig_form(inp).is_some()
+                    || spent_scripts[n].is_some());
             if let (Some(nd), true) = (node.as_ref(), ask) {
                 let op = inp.previous_output;
                 if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
@@ -1365,10 +1369,15 @@ fn encode(
             if length_alone && spent_scripts[n].is_none() {
                 let _ = writeln!(stderr, "{}", validate::length_alone_warning(n));
             }
+            if let Some(held) =
+                validate::signature_count_unknown(inp, validate::spent_at(&spent_scripts, n))
+            {
+                let _ = writeln!(stderr, "{}", validate::signature_count_warning(n, held));
+            }
         }
         validate::satisfaction_guard(&tx, &spent_scripts)?;
         validate::multisig_complete_guard(&tx, &spent_scripts)?;
-        validate::bare_signatures_complete_guard(&tx)?;
+        validate::bare_signatures_complete_guard(&tx, &spent_scripts)?;
     }
 
     for (n, input) in tx.input.iter().enumerate() {
@@ -2882,8 +2891,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut stderr = std::io::stderr();
     let set_id = set.chunks[0].header.chunk_set_id;
     let bytes = &set.bytes;
-    // Said last, and they change no exit code.
-    let findings = signature_findings(bytes);
+    // The spent scripts, where a PSBT with the strings' own transaction names them.
+    let mut known_spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
     // The inputs the comparison below warns of as unsigned.
     let mut said_unsigned: Vec<usize> = Vec::new();
 
@@ -2987,10 +2996,11 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             let got = txid_display(&supplied, "verify", Subject::Input)?;
             if bytes.as_slice() == supplied.as_slice() {
                 let tx = decode_tx(&supplied, "verify", Subject::Input)?;
+                known_spent.clone_from(&supplied_spent);
                 // Equal bytes are not a signed transaction: a half-signed
                 // multisig is refused here as `encode` refuses it.
                 validate::multisig_complete_guard(&tx, &supplied_spent)
-                    .and_then(|()| validate::bare_signatures_complete_guard(&tx))
+                    .and_then(|()| validate::bare_signatures_complete_guard(&tx, &supplied_spent))
                     .map_err(|mut r| {
                         r.verb = "verify".into();
                         r
@@ -3027,6 +3037,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         }
         Ok(false)
     })();
+    // Said last, and they change no exit code.
+    let findings = signature_findings(bytes, &known_spent);
     match compared {
         Err(e) => {
             transliteration_notices(&read, &mut stderr);
@@ -3078,9 +3090,12 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
 
 /// [`validate::signature_findings`] of the transaction the strings hold, for
 /// `verify` and `repair`.
-pub(crate) fn signature_findings(bytes: &[u8]) -> Vec<validate::SignatureFinding> {
+pub(crate) fn signature_findings(
+    bytes: &[u8],
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<validate::SignatureFinding> {
     bitcoin::consensus::deserialize(bytes)
-        .map(|tx| validate::signature_findings(&tx))
+        .map(|tx| validate::signature_findings(&tx, spent))
         .unwrap_or_default()
 }
 
@@ -3093,8 +3108,7 @@ pub(crate) fn say_findings(
     out: &mut impl Write,
 ) {
     for f in findings.iter().filter(|f| f.sighash || !said(f.input)) {
-        let w = refusal::Warning::new(f.refusal.verdict.clone(), f.refusal.mechanism.clone());
-        let _ = writeln!(out, "{w}");
+        let _ = writeln!(out, "{}", f.warning);
     }
 }
 
@@ -3191,6 +3205,30 @@ fn strings_subject(text: &str) -> bool {
     opens(text) || text.lines().any(opens)
 }
 
+/// What `inspect` says of half-signed inputs. `spent` is what a PSBT says of the
+/// spent scripts; a node that has the coin is asked first, for the inputs whose
+/// form leaves it open. A confirmed transaction is signed.
+fn inspect_half_signed(
+    tx: &bitcoin::Transaction,
+    status: report::Status,
+    node: Option<&node::Node>,
+    mut spent: Vec<Option<bitcoin::ScriptBuf>>,
+) -> Vec<refusal::Warning> {
+    if status == report::Status::AlreadyConfirmed {
+        return Vec::new();
+    }
+    spent.resize(tx.input.len(), None);
+    for (n, inp) in tx.input.iter().enumerate() {
+        if let (Some(nd), Some(_)) = (node, validate::bare_multisig_form(inp)) {
+            let op = inp.previous_output;
+            if let Some(script) = nd.txout_script(&op.txid.to_string(), op.vout) {
+                spent[n] = Some(script);
+            }
+        }
+    }
+    validate::half_signed_warnings(tx, &spent)
+}
+
 /// `mt inspect` over a RAW TRANSACTION (or a PSBT) rather than `mt1` strings.
 ///
 /// **This is what the post-cut verify step actually needs.** The device tells
@@ -3213,6 +3251,7 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     let mut findings: Vec<validate::PsbtFinding> = Vec::new();
     let mut values: Vec<Option<(u64, report::Provenance)>> = Vec::new();
     let mut provisional = false;
+    let mut spent: Vec<Option<bitcoin::ScriptBuf>> = Vec::new();
     // True where the report's txid has a legacy-malleable input (R4).
     let mut has_legacy_psbt: Option<bool> = None;
     let tx = match sniffed {
@@ -3236,6 +3275,9 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
             findings = validate::psbt_findings(&psbt);
             values = (0..psbt.inputs.len())
                 .map(|n| psbt_record_value(&psbt, n))
+                .collect();
+            spent = (0..psbt.inputs.len())
+                .map(|n| validate::psbt_spent_script(&psbt, n))
                 .collect();
             let prov = validate::provisional_inputs(&psbt);
             provisional = !prov.is_empty();
@@ -3273,6 +3315,8 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     for (_, j) in &finding_texts {
         warnings.push(j.clone());
     }
+    let half_signed = inspect_half_signed(&tx, r.status, node.as_ref(), spent);
+    warnings.extend(half_signed.iter().map(|w| w.headline.clone()));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3305,6 +3349,10 @@ fn inspect_transaction(sniffed: input::Input, args: &ReadArgs) -> Result<(), Ref
     for (t, _) in &finding_texts {
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{t}");
+    }
+    for w in &half_signed {
+        let _ = writeln!(stderr);
+        let _ = write!(stderr, "{w}");
     }
     if node.is_none() {
         let _ = writeln!(stderr);
@@ -3421,6 +3469,8 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     if let Some(w) = &range_warning {
         warnings.push(w.headline.clone());
     }
+    let half_signed = inspect_half_signed(&tx, r.status, node.as_ref(), Vec::new());
+    warnings.extend(half_signed.iter().map(|w| w.headline.clone()));
     if node.is_none() {
         warnings.push(node::no_node_json_warning());
     }
@@ -3451,6 +3501,11 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     }
 
     if let Some(w) = &range_warning {
+        let mut stderr = std::io::stderr();
+        let _ = writeln!(stderr);
+        let _ = write!(stderr, "{w}");
+    }
+    for w in &half_signed {
         let mut stderr = std::io::stderr();
         let _ = writeln!(stderr);
         let _ = write!(stderr, "{w}");

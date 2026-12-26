@@ -2202,7 +2202,8 @@ fn half_signed_inputs<'a>(
     spent: &'a [Option<bitcoin::ScriptBuf>],
 ) -> impl Iterator<Item = (usize, Refusal)> + 'a {
     tx.input.iter().enumerate().filter_map(|(n, input)| {
-        let (filled, required) = multisig_shortfall(input, spent_at(spent, n))?;
+        let (filled, required) =
+            multisig_shortfall(input, spent_at(spent, n)).filter(|(f, r)| f < r)?;
         let r = Refusal::new(
             Exit::INVALID,
             "encode",
@@ -2216,8 +2217,10 @@ fn half_signed_inputs<'a>(
     })
 }
 
-/// Count signature slots only for the exact CHECKMULTISIG template.
-/// This counts signature shapes; it never verifies a signature.
+/// The signatures an exact CHECKMULTISIG template finds and those it needs, where
+/// it does not find enough. It reads the last `required` items and no others, so
+/// an empty item among them is a signature it does not find, however many the
+/// input holds. This counts signature shapes; it never verifies a signature.
 fn multisig_shortfall(
     input: &bitcoin::TxIn,
     spent: Option<&bitcoin::Script>,
@@ -2237,18 +2240,20 @@ fn multisig_shortfall(
         Some(s) => s.to_bytes(),
         None => items.pop()?,
     };
-    if !items.first()?.is_empty() {
+    // Without the script's own word for it, the items may be another script's.
+    if bare.is_none() && !items.first()?.is_empty() {
         return None;
     }
     let required = multisig_template_required(&script)?;
-    let filled = items
-        .iter()
-        .skip(1)
-        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
-        .count();
-    (1..required)
-        .contains(&filled)
-        .then_some((filled, required))
+    let signatures = |items: &[Vec<u8>]| {
+        items
+            .iter()
+            .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+            .count()
+    };
+    let filled = signatures(&items);
+    let read = signatures(&items[items.len().saturating_sub(required)..]);
+    (filled > 0 && read < required).then_some((filled, required))
 }
 
 /// The signatures `<m> <key>... <n> OP_CHECKMULTISIG` needs, for that exact
@@ -2428,6 +2433,19 @@ fn no_signature_refusal(n: usize) -> Refusal {
     )
 }
 
+/// §8.6 (b)'s refusal of input `n` where it holds some signatures and not all.
+fn some_signatures_refusal(n: usize) -> Refusal {
+    Refusal::new(
+        Exit::INVALID,
+        "encode",
+        "§8.6",
+        format!("input {n} carries only some of its signatures"),
+        "An empty item stands where a multisig script reads a signature, so no node \
+         will accept this transaction.",
+    )
+    .with_remedy("Finish signing in the wallet, then encode the finalized PSBT.")
+}
+
 /// Is this a bare output's scriptSig that is NOT fully signed? me and the device
 /// are to take this same rule. It is, when all three hold:
 ///
@@ -2441,7 +2459,20 @@ fn no_signature_refusal(n: usize) -> Refusal {
 /// [`sig_shape`] reads it: 9 to 73 bytes, `0x30`, then the length of what
 /// follows, less the hash type byte.
 ///
-/// The rows are `tests/fixtures/bare_multisig_signed_v1.json`.
+/// The rule is for a reader that does not know the spent script. Two things it
+/// cannot tell:
+///
+/// - without an empty item (1 and 3 hold, 2 does not) the input is finished where
+///   the script needs that many signatures and half-signed where it needs more:
+///   [`signature_count_unknown`];
+/// - a bare script of another kind, which no wallet makes, may read the last empty
+///   item as a branch and be finished.
+///
+/// Where the spent script is known (a PSBT, a node), it decides, and this rule
+/// does not: see [`inputs_signed_in_part`].
+///
+/// The rows are `tests/fixtures/bare_multisig_signed_v1.json`: `script_sig_alone`
+/// is this rule's answer, `signed` is Bitcoin Core's.
 pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
     if !input.witness.is_empty() {
         return false;
@@ -2457,68 +2488,173 @@ pub fn bare_script_sig_not_fully_signed(input: &bitcoin::TxIn) -> bool {
             .all(|e| e.is_empty() || sig_shape(e, SigCtx::Ecdsa).is_some())
 }
 
-/// One thing `encode`'s signature guards refuse in a transaction.
+/// The signatures in a scriptSig that is an empty item, then signatures and
+/// perhaps more empty items, and nothing else: the form of a bare multisig's.
+/// `None` for any other input, and for one without a signature.
+pub fn bare_multisig_form(input: &bitcoin::TxIn) -> Option<usize> {
+    if !input.witness.is_empty() {
+        return None;
+    }
+    let items = script_sig_pushes(input.script_sig.as_bytes());
+    let (dummy, later) = items.split_first()?;
+    let signatures = later
+        .iter()
+        .filter(|e| sig_shape(e, SigCtx::Ecdsa).is_some())
+        .count();
+    let empty = later.iter().filter(|e| e.is_empty()).count();
+    (dummy.is_empty() && signatures > 0 && signatures + empty == later.len()).then_some(signatures)
+}
+
+/// The signatures this input holds, where nothing says how many it needs: a bare
+/// multisig's form without an empty item among the signatures, and no spent
+/// script. `0 <signature>` is a finished 1-of-2 and a half-signed 2-of-2.
+pub fn signature_count_unknown(
+    input: &bitcoin::TxIn,
+    spent: Option<&bitcoin::Script>,
+) -> Option<usize> {
+    if spent.is_some() || bare_script_sig_not_fully_signed(input) {
+        return None;
+    }
+    bare_multisig_form(input)
+}
+
+/// Said for each input [`signature_count_unknown`] names. The command it names
+/// takes strings, raw hex and a PSBT alike, so every verb can say it.
+pub fn signature_count_warning(n: usize, signatures: usize) -> Warning {
+    let s = if signatures == 1 { "" } else { "s" };
+    Warning::new(
+        format!("mt cannot see how many signatures input {n} needs."),
+        format!(
+            "Its scriptSig holds {signatures} signature{s}, and the script that says how \
+             many are needed is in the coin it spends. If that script needs more, the \
+             input is half-signed and no node will accept this transaction. To find \
+             out, run mt inspect on this transaction with a node that has the coin, or \
+             on its finalized PSBT: it warns if the input is half-signed."
+        ),
+    )
+}
+
+/// One thing `encode` says of the signatures in a transaction.
 pub struct SignatureFinding {
     /// The input it is about.
     pub input: usize,
     /// A hash type other than ALL, and not a missing signature.
     pub sighash: bool,
     /// What `encode` says of it.
-    pub refusal: Refusal,
+    pub warning: Warning,
+}
+
+/// A refusal's verdict and mechanism, for a verb that warns and does not refuse.
+fn as_warning(r: Refusal) -> Warning {
+    Warning::new(r.verdict, r.mechanism)
 }
 
 /// Everything `encode`'s signature guards find in `tx`, each different finding
-/// once, in the order `encode` runs the guards: for `verify` and `repair`, which
-/// warn of it and do not refuse it. The strings say nothing of the spent scripts.
-pub fn signature_findings(tx: &Transaction) -> Vec<SignatureFinding> {
+/// once, in the order `encode` runs the guards, then what it cannot tell: for
+/// `verify` and `repair`, which warn of it and do not refuse it. The strings say
+/// nothing of the spent scripts; a PSBT given beside them does.
+pub fn signature_findings(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<SignatureFinding> {
     let finding = |sighash: bool| {
-        move |(input, refusal): (usize, Refusal)| SignatureFinding {
+        move |(input, warning): (usize, Warning)| SignatureFinding {
             input,
             sighash,
-            refusal,
+            warning,
         }
     };
-    let unsigned = inputs_without_signature(tx, &[])
-        .into_iter()
-        .chain(bare_inputs_signed_in_part(tx))
-        .map(|n| (n, no_signature_refusal(n)));
+    let refused = |(n, r): (usize, Refusal)| (n, as_warning(r));
     let mut all: Vec<SignatureFinding> = Vec::new();
-    for f in unsigned
+    for f in inputs_without_signature(tx, spent)
+        .into_iter()
+        .map(|n| (n, no_signature_refusal(n)))
+        .map(refused)
+        .chain(
+            inputs_signed_in_part(tx, spent)
+                .map(|n| (n, some_signatures_refusal(n)))
+                .map(refused),
+        )
         .map(finding(false))
-        .chain(sighash_not_all_inputs(tx, &[]).map(finding(true)))
-        .chain(half_signed_inputs(tx, &[]).map(finding(false)))
+        .chain(
+            sighash_not_all_inputs(tx, spent)
+                .map(refused)
+                .map(finding(true)),
+        )
+        .chain(
+            half_signed_inputs(tx, spent)
+                .map(refused)
+                .chain(unknown_counts(tx, spent))
+                .map(finding(false)),
+        )
     {
-        if all.iter().all(|a| a.refusal.verdict != f.refusal.verdict) {
+        if all.iter().all(|a| a.warning.headline != f.warning.headline) {
             all.push(f);
         }
     }
     all
 }
 
-/// §8.6 (b) for a bare multisig with only a part of its signatures: it holds a
-/// signature, so [`has_signature_guard`] passes it. An input with none at all is
-/// not this guard's: each verb says that in its own way. Run after
-/// [`multisig_complete_guard`], which names the counts where the spent script is
-/// known.
-pub fn bare_signatures_complete_guard(tx: &Transaction) -> Result<(), Refusal> {
-    match bare_inputs_signed_in_part(tx).next() {
-        Some(n) => Err(no_signature_refusal(n)),
+/// The findings on half-signed inputs alone, for `inspect`, which says nothing
+/// else of signatures.
+pub fn half_signed_warnings(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Vec<Warning> {
+    inputs_signed_in_part(tx, spent)
+        .map(|n| (n, some_signatures_refusal(n)))
+        .chain(half_signed_inputs(tx, spent))
+        .map(|(_, r)| as_warning(r))
+        .chain(unknown_counts(tx, spent).map(|(_, w)| w))
+        .collect()
+}
+
+fn unknown_counts<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = (usize, Warning)> + 'a {
+    tx.input.iter().enumerate().filter_map(|(n, i)| {
+        let held = signature_count_unknown(i, spent_at(spent, n))?;
+        Some((n, signature_count_warning(n, held)))
+    })
+}
+
+/// §8.6 (b) for a multisig with only a part of its signatures where
+/// [`multisig_complete_guard`] has no counts to name: it holds a signature, so
+/// [`has_signature_guard`] passes it. An input with none at all is not this
+/// guard's: each verb says that in its own way.
+pub fn bare_signatures_complete_guard(
+    tx: &Transaction,
+    spent: &[Option<bitcoin::ScriptBuf>],
+) -> Result<(), Refusal> {
+    match inputs_signed_in_part(tx, spent).next() {
+        Some(n) => Err(some_signatures_refusal(n)),
         None => Ok(()),
     }
 }
 
-/// Every input [`bare_signatures_complete_guard`] refuses.
-fn bare_inputs_signed_in_part(tx: &Transaction) -> impl Iterator<Item = usize> + '_ {
-    let in_part = |i: &bitcoin::TxIn| {
-        bare_script_sig_not_fully_signed(i)
-            && script_sig_pushes(i.script_sig.as_bytes())
-                .iter()
-                .any(|e| !e.is_empty())
+/// Every input [`bare_signatures_complete_guard`] refuses. A known multisig
+/// script decides for itself: refused here where the input holds enough
+/// signatures and an empty item stands among those the script reads. A known bare
+/// script of another kind may read an empty item as a branch, so nothing is said
+/// of it. For the rest it is [`bare_script_sig_not_fully_signed`].
+fn inputs_signed_in_part<'a>(
+    tx: &'a Transaction,
+    spent: &'a [Option<bitcoin::ScriptBuf>],
+) -> impl Iterator<Item = usize> + 'a {
+    let in_part = |n: usize, i: &bitcoin::TxIn| {
+        let script = spent_at(spent, n);
+        if let Some((filled, required)) = multisig_shortfall(i, script) {
+            return filled >= required;
+        }
+        let rule_decides = script
+            .is_none_or(|s| s.is_p2sh() || s.is_p2pkh() || s.is_p2pk() || s.is_witness_program());
+        rule_decides && bare_multisig_form(i).is_some() && bare_script_sig_not_fully_signed(i)
     };
     tx.input
         .iter()
         .enumerate()
-        .filter(move |(_, i)| in_part(i))
+        .filter(move |(n, i)| in_part(*n, i))
         .map(|(n, _)| n)
 }
 

@@ -254,6 +254,8 @@ fn decode_returns_a_new_kind_transaction_byte_for_byte_wanted() {
     }
 }
 
+/// Nothing about these: of signatures, `inspect` speaks only of a half-signed
+/// multisig (`tests/bare_multisig_signed.rs`), and `decode` of none.
 #[test]
 fn decode_and_inspect_say_nothing_about_signatures_today() {
     for (_, strings) in foreign_sets() {

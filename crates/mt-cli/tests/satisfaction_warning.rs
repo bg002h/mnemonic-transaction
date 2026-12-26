@@ -90,6 +90,7 @@ fn flat(s: &str) -> String {
 }
 
 const NO_SIGNATURE: &str = "WARNING: input 0's satisfaction carries no signature";
+const SOME_SIGNATURES: &str = "WARNING: input 0 carries only some of its signatures";
 const NO_SIGNATURE_BODY: &str = "Nothing in this input's witness or scriptSig is shaped like a \
      signature. If this path requires a key, finish signing in the wallet. If it requires only a \
      timelock and a hash preimage, no signature binds the outputs and another holder can rewrite \
@@ -113,7 +114,7 @@ fn mt_verify_warns_of_what_the_satisfaction_guard_finds() {
     for (tx, head) in [
         (unsigned(), NO_SIGNATURE),
         (sighash_none(), SIGHASH_NONE),
-        (half_signed_bare(), NO_SIGNATURE),
+        (half_signed_bare(), SOME_SIGNATURES),
     ] {
         let (out, err, rc) = run(&["verify"], &strings(&tx));
         assert_eq!(rc, Some(OK), "{err}");
@@ -131,7 +132,7 @@ fn mt_repair_warns_of_what_the_satisfaction_guard_finds() {
     for (tx, head) in [
         (unsigned(), NO_SIGNATURE),
         (sighash_none(), SIGHASH_NONE),
-        (half_signed_bare(), NO_SIGNATURE),
+        (half_signed_bare(), SOME_SIGNATURES),
     ] {
         let given = strings(&tx);
         let (out, err, rc) = run(&["repair"], &given);
@@ -326,11 +327,11 @@ fn mt_verify_bare_refusal_keeps_the_sighash_finding() {
     let (err, rc) = verify_same(&tx, &hex_of(&tx));
     assert_eq!(rc, Some(INVALID), "{err}");
     assert!(
-        err.contains("mt verify: REFUSED — §8.6, input 0's satisfaction carries no signature"),
+        err.contains("mt verify: REFUSED — §8.6, input 0 carries only some of its signatures"),
         "{err}"
     );
     assert_eq!(err.matches(&sighash(0)).count(), 1, "{err}");
-    assert!(!err.contains(&no_signature(0)), "said twice:\n{err}");
+    assert!(!err.contains(SOME_SIGNATURES), "said twice:\n{err}");
 
     // A PSBT says what is spent, so the refusal counts the signatures (§8.1),
     // and the warning that says the input is not signed is still left out.
@@ -350,6 +351,59 @@ fn mt_verify_bare_refusal_keeps_the_sighash_finding() {
     );
     assert_eq!(err.matches(&sighash(0)).count(), 1, "{err}");
     assert!(!err.contains(&no_signature(0)), "said twice:\n{err}");
+    assert!(!err.contains(SOME_SIGNATURES), "said twice:\n{err}");
+}
+
+/// A multisig script reads as many items as it needs signatures, from the last
+/// one, so an empty item among them leaves the input half-signed however many
+/// signatures stand before it. Bitcoin Core refuses such a spend.
+#[test]
+fn mt_multisig_with_an_empty_place_is_not_signed() {
+    let items = [vec![], der(0x01), vec![], der(0x01), two_of_two()];
+    for input in [(pushes(&items), vec![]), (vec![], items.to_vec())] {
+        let tx = spends(&[input]);
+        for verb in ["verify", "repair"] {
+            let (_, err, rc) = run(&[verb], &strings(&tx));
+            assert_eq!(rc, Some(OK), "{err}");
+            assert_eq!(err.matches(SOME_SIGNATURES).count(), 1, "{verb}:\n{err}");
+        }
+        let (out, err, rc) = run(&["encode", "--qr", "--offline"], &tx.to_lower_hex_string());
+        assert_eq!(rc, Some(INVALID), "{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            err.contains("input 0 carries only some of its signatures"),
+            "{err}"
+        );
+    }
+}
+
+/// `verify` and `repair` say once for each input that they cannot see how many
+/// signatures it needs, beside every other finding.
+#[test]
+fn mt_verify_repair_say_each_unknown_count_once() {
+    let one = || (pushes(&[vec![], der(0x02)]), vec![]);
+    let two = (pushes(&[vec![], der(0x01), der(0x01)]), vec![]);
+    let tx = spends(&[one(), p2sh_half(0x01), two]);
+    for verb in ["verify", "repair"] {
+        let (_, err, rc) = run(&[verb], &strings(&tx));
+        assert_eq!(rc, Some(OK), "{err}");
+        for head in [
+            "WARNING: mt cannot see how many signatures input 0 needs.".to_string(),
+            "WARNING: mt cannot see how many signatures input 2 needs.".to_string(),
+            sighash(0),
+            half_signed(1),
+        ] {
+            assert_eq!(err.matches(&head).count(), 1, "{verb}, {head}:\n{err}");
+        }
+        assert!(
+            flat(&err).contains("Its scriptSig holds 1 signature, and"),
+            "{err}"
+        );
+        assert!(
+            flat(&err).contains("Its scriptSig holds 2 signatures, and"),
+            "{err}"
+        );
+    }
 }
 
 /// Equal bytes with an unsigned input: `verify` has its own warning of it, and

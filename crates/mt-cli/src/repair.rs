@@ -351,7 +351,7 @@ fn repair(
     let mut findings = Vec::new();
     if let Some(bytes) = set.bytes() {
         content_id_guard(&bytes, &set.chunks, VERB)?;
-        findings = crate::cli::signature_findings(&bytes);
+        findings = crate::cli::signature_findings(&bytes, &[]);
     }
 
     // Every check passed: only now is the bit noted.
