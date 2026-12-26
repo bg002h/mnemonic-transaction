@@ -8,6 +8,8 @@
 # script or CI step reads it.
 + ^design/
 + ^[^/]+\.md$
+# crates/mt-codec/tests/format_page.rs reads its numbers out of the page.
+- ^design/FORMAT_mt1_v1\.md$
 # crates/mt-cli/tests/stdio_runner.rs runs the one and reads the other.
 - ^design/FIX_stdio_contract\.run-rows\.sh$
 - ^design/FIX_stdio_contract\.rows\.tsv$

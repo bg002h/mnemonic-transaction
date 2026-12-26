@@ -286,7 +286,12 @@ fn verify_warns_where_encode_of_the_raw_hex_refuses_the_signatures() {
                 warned += 1;
                 assert!(err.contains(&format!("WARNING: {what}")), "{what}:\n{err}");
             }
-            None => assert!(!err.to_lowercase().contains("signature"), "{err}"),
+            // "NOT CHECKED: the signatures" stands on every set with a witness.
+            None => assert!(
+                !err.lines()
+                    .any(|l| l.contains("WARNING:") && l.to_lowercase().contains("signature")),
+                "{err}"
+            ),
         }
     }
     assert!(warned > 0);

@@ -1628,10 +1628,15 @@ fn encode(
             );
             let _ = writeln!(
                 stderr,
-                "PREFIX    all {} strings begin mt1{prefix} — strings sharing that",
+                "PREFIX    all {} strings begin mt1{prefix}",
                 strings.len()
             );
-            let _ = writeln!(stderr, "          prefix belong together");
+            if has_witness(&tx_bytes) {
+                let _ = writeln!(
+                    stderr,
+                    "          Two signings of one transaction share it too: never mix\n          their plates."
+                );
+            }
         } else {
             // What was produced, in the same column as CUT. Its LENGTH and
             // nothing more: whether a record fits an NFC tag is a separate
@@ -2448,7 +2453,13 @@ pub fn margin_report(
                 let _ = writeln!(
                     out,
                     "\n  Chunk {} is at its correction limit. One more damaged symbol in\n  \
-                 that string and this transaction is unrecoverable. Re-cut it.",
+                 that string and this transaction is unrecoverable.\n  \
+                 FIRST read every string marked NO MARGIN LEFT from the steel again,\n  \
+                 every character, and run this once more. When 5 or more characters are\n  \
+                 wrong, the correction can end at a WRONG string (about 1 time in 7,500),\n  \
+                 and nothing shows that in the signatures. If the steel itself is wrong\n  \
+                 there: Re-cut it.\n  \
+                 KEEP the old plate until this transaction has confirmed.",
                     worst.header.index + 1
                 );
             }
@@ -3070,6 +3081,18 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                 "mt verify: OK — {} chunks, set {set_id:#07x}, transaction re-derives.",
                 set.chunks.len()
             );
+            // The txid does not cover the witness: a string of another signing of
+            // the same transaction, or a wrong correction there, passes this check.
+            if !matched && has_witness(&set.bytes) {
+                let _ = writeln!(
+                    stderr,
+                    "\n  NOT CHECKED: the signatures. The transaction id does not cover them. A\n  \
+                     string of another signing of the same transaction passes, and so does a\n  \
+                     wrong correction in a signature. To check every byte, run this with the\n  \
+                     PSBT or hex file you engraved from in place of tx.psbt:\n\n    \
+                     mt verify --transaction tx.psbt < typed-from-steel.txt\n"
+                );
+            }
             transliteration_notices(&read, &mut stderr);
             set_notices(
                 &read,
@@ -3086,6 +3109,12 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         }
     }
     Ok(())
+}
+
+/// Has any input a witness, which the txid (and so the set id) does not cover?
+fn has_witness(bytes: &[u8]) -> bool {
+    bitcoin::consensus::deserialize::<bitcoin::Transaction>(bytes)
+        .is_ok_and(|tx| tx.input.iter().any(|i| !i.witness.is_empty()))
 }
 
 /// [`validate::signature_findings`] of the transaction the strings hold, for
@@ -3580,7 +3609,14 @@ pub fn explain_failure(
     ) {
         return beside_set_failure(read, &unreadable, verb, e);
     }
-    if let Some(r) = read_strings::length_report(read, &unreadable, verb) {
+    // A string that holds `?` for a character nobody can read has its own
+    // answer below; counting its characters does not help.
+    let countable: Vec<usize> = unreadable
+        .iter()
+        .copied()
+        .filter(|&n| !holds_outside_alphabet(read, n))
+        .collect();
+    if let Some(r) = read_strings::length_report(read, &countable, verb) {
         return r;
     }
 
@@ -3667,10 +3703,14 @@ pub fn explain_failure(
         let accounted = match count {
             Some(n) if distinct.len() + distinct_unreadable.len() >= n => format!(
                 "This set has {n} chunks. {} read cleanly and {} did not, so every \
-                 chunk COULD be here — nothing is necessarily lost, and one plate \
-                 is damaged past what BCH can repair.",
+                 chunk COULD be here — nothing is necessarily lost{}.",
                 distinct.len(),
-                distinct_unreadable.len()
+                distinct_unreadable.len(),
+                if others.is_empty() {
+                    ""
+                } else {
+                    ", and one plate is damaged past what BCH can repair"
+                }
             ),
             Some(n) => format!(
                 "This set has {n} chunks and only {} distinct ones are present, \
@@ -3699,10 +3739,17 @@ pub fn explain_failure(
                  {accounted}{stack_hint}"
             ),
         )
-        .with_remedy(
+        .with_remedy(format!(
             "Re-read that plate from the steel, character by character. Confusable \
-             pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.",
-        );
+             pairs to check first: 0/o, 1/l/i, b/6, 2/z, 5/s, 8/b.{}",
+            if outside.is_empty() {
+                ""
+            } else {
+                "\n\nFor a character you cannot read, type any letter of the strings in \
+                 its place, for example q. mt puts up to 4 wrong characters in one \
+                 string right, these places among them."
+            }
+        ));
     }
     set_failure(verb, e, &stack_hint)
 }
@@ -3713,14 +3760,19 @@ fn split_outside_alphabet<'a>(
     read: &read_strings::ReadStrings,
     unreadable: impl Iterator<Item = &'a usize>,
 ) -> (Vec<String>, Vec<String>) {
-    let (outside, rest): (Vec<usize>, Vec<usize>) = unreadable.copied().partition(|&n| {
-        matches!(
-            pipeline::decode_chunk(&read.strings[n - 1], None),
-            Err(mt_codec::Error::InvalidChar { .. })
-        )
-    });
+    let (outside, rest): (Vec<usize>, Vec<usize>) = unreadable
+        .copied()
+        .partition(|&n| holds_outside_alphabet(read, n));
     let text = |v: Vec<usize>| v.iter().map(usize::to_string).collect();
     (text(outside), text(rest))
+}
+
+/// Does string `n` (1-based) hold a character that is not in the alphabet?
+fn holds_outside_alphabet(read: &read_strings::ReadStrings, n: usize) -> bool {
+    matches!(
+        pipeline::decode_chunk(&read.strings[n - 1], None),
+        Err(mt_codec::Error::InvalidChar { .. })
+    )
 }
 
 fn outside_alphabet_verdict(list: &[String]) -> String {

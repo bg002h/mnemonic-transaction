@@ -132,6 +132,10 @@ pub fn verify_the_steel(form: Form) -> Warning {
         Form::Strings => Warning::new(
             "when you are done, verify the ENGRAVING — not this output.",
             "Type the strings back from the steel and run:\n\n    mt verify < typed-from-steel.txt\n\n\
+             A txid does not cover the signatures. To check every byte, run this \
+             with the PSBT or hex file you engraved from in place of tx.psbt, \
+             while you still have it:\n\n    \
+             mt verify --transaction tx.psbt < typed-from-steel.txt\n\n\
              Verifying the file mt just produced tests nothing that can fail.",
         ),
         Form::RawRecord => Warning::new(
