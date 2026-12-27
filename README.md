@@ -138,4 +138,4 @@ anything.
 
 ## Licence
 
-MIT OR Unlicense.
+At your option, the [MIT License](LICENSE) or the [Unlicense](UNLICENSE): SPDX `MIT OR Unlicense`.
