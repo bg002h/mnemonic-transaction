@@ -10,6 +10,7 @@ use assert_cmd::Command;
 use std::io::Write;
 
 mod common;
+mod history_text;
 use common::exit::{INVALID, IO, OK, REFUSED, REPAIRED, USAGE};
 
 use mt_codec::string_layer::bch::{ALPHABET, bch_create_checksum_regular, bytes_to_5bit};
@@ -159,9 +160,12 @@ fn repair_r0_argv_material_is_warned_naming_mt_repair() {
         err.contains("mt repair --in FILE   (or mt repair < FILE)"),
         "the channel line must name `mt repair`: {err}"
     );
+    let steps = history_text::text("mt repair", std::env::consts::OS)
+        .iter()
+        .fold(String::new(), |all, l| all + "  " + l + "\n");
     assert!(
-        err.contains(&mnemonic_io_lib::remedy::history_purge_block("mt repair")),
-        "the purge recipe must match `mt repair`: {err}"
+        err.contains(&steps),
+        "the history steps must name `mt repair`: {err}"
     );
     assert!(!err.contains(&s[0]), "the material was echoed");
 }

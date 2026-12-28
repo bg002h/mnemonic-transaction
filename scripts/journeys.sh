@@ -121,6 +121,7 @@ step "assertions:"
 # THE THREE MANDATORY BLOCKS. Each answers a question the operator cannot ask
 # again once the plate is cut.
 have "$WORK/a.err" "anyone holding this engraving can broadcast" "bearer warning present"
+have "$WORK/a.err" "stays unspent"                                 "coins warning present"
 have "$WORK/a.err" "corrects up to 4 wrong CHARACTERS per string"  "correction-coverage block present"
 have "$WORK/a.err" "verify the ENGRAVING"                          "verify-the-steel block present"
 # §1.1's report rows.

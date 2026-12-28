@@ -567,8 +567,8 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
 fn append_purge_advice(text: &mut String, argv: &[String]) {
     text.push_str(
         "\n  mt does not print the argument back. If it held a transaction or an\n  \
-             mt1 string, it is now in your shell history: purge it as below, and\n  \
-             re-run with the material in a file or on stdin.\n\n",
+             mt1 string, it may now be in your shell history: take it out as below,\n  \
+             and re-run with the material in a file or on stdin.\n\n",
     );
     for l in refusal::purge_block(&validate::purge_surface(argv)).lines() {
         text.push_str("  ");
@@ -1583,6 +1583,10 @@ fn encode(
 
     // stderr: everything the operator must see, before the artifact.
     let _ = writeln!(stderr, "{}", blocks::bearer_warning());
+    // A transaction that is in a block has spent its coins itself.
+    if !already_confirmed {
+        let _ = writeln!(stderr, "{}", blocks::coins_warning(&tx));
+    }
     // What is PRINTED, plate by plate: `--elide-prefix` drops `ELIDED_DROP`
     // characters from strings 2..n (the same constant `render` uses).
     let lengths: Vec<usize> = strings
@@ -3123,7 +3127,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // The txid does not cover the witness: a string of another signing of
             // the same transaction, or a wrong correction there, passes this check.
             // The number above shows either, to one who has the plate's.
-            if !matched && has_witness(&set.bytes) {
+            let signatures_block = !matched && has_witness(&set.bytes);
+            if signatures_block {
                 let _ = writeln!(
                     stderr,
                     "\n  NOT CHECKED: the signatures. The transaction id does not cover them.\n  \
@@ -3134,6 +3139,15 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                      mt verify --transaction tx.psbt < typed-from-steel.txt\n"
                 );
             }
+            // The block above ends with an empty line of its own.
+            let _ = writeln!(
+                stderr,
+                "{}  NOT CHECKED: whether the coins are still unspent.\n  \
+                 A plate is worthless once one of its coins is spent in another transaction.\n  \
+                 Run mt inspect on the same strings: it asks your node, or lists the coins to\n  \
+                 look up.\n",
+                if signatures_block { "" } else { "\n" }
+            );
             transliteration_notices(&read, &mut stderr);
             set_notices(
                 &read,

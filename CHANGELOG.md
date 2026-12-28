@@ -29,6 +29,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The warning of a coin that is in no block yet says to check that the node is on the transaction's network.
 - The refusal of a txid with `0x` in front says to leave the `0x` out for `bitcoin-cli`.
 - After 3 seconds without an answer, `mt` says that it waits for `bitcoin-cli`.
+- `encode` says that a plate is good only while its coins stay unspent, names them, and says how to keep them and how to look later. `verify` says that this was not checked.
 
 ### Changed
 
@@ -40,6 +41,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `DEAD` says that another transaction spent the input; with a legacy input, that it may be this payment under another txid.
 - The advice to destroy a file says what `shred` does not reach, and names no command for macOS and Windows, which have none.
 - `mt --help` says which of the reasons for exit code 8 `mt` has.
+- What `mt` prints about a transaction typed on the command line: how to take the command out of the shell's history by hand. The old steps left a copy behind on some systems.
 
 ### Fixed
 
