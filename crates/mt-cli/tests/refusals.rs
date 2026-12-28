@@ -1132,6 +1132,11 @@ fn a1mt1_new_separator_refusals_keep_the_purge_advice() {
             err.contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND"),
             "{args:?}: {err}"
         );
+        let folded = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            folded.contains("it may now be in your shell history: take it out as below"),
+            "{args:?}: {err}"
+        );
         assert!(!err.contains(&MS1[3..11]), "{err}");
     }
 }
@@ -2866,6 +2871,15 @@ fn clap_never_prints_an_argv_value() {
             && !err.contains("xyzzo")
             && err.contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND")
             && err.contains("mt verify"),
+        "{err}"
+    );
+    // The lines that lead to the history steps, in full.
+    assert!(
+        err.contains(
+            "\n  mt does not print the argument back. If it held a transaction or an\n  \
+             mt1 string, it may now be in your shell history: take it out as below,\n  \
+             and re-run with the material in a file or on stdin.\n\n"
+        ),
         "{err}"
     );
     // A subcommand that is not one: by position, unless it is a short word.
