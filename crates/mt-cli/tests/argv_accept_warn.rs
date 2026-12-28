@@ -25,7 +25,7 @@ const E_MT1_NOT: &str = "It was not taken as mt1 input; the channel below names 
 const E_TX_NOT: &str =
     "It was not taken as a transaction or PSBT; the channel below names what reads it.";
 const PURGE: &str = "YOUR SHELL MAY HAVE KEPT THIS COMMAND";
-const NEW_TRANSACTION: &str = "A new transaction alone does not help: whoever has a copy can send \
+const NEW_TRANSACTION: &str = "For a transaction or an mt1 string, a new one alone does not help: whoever has a copy can send \
                                the old one until one of its coins is spent in another transaction.";
 
 /// The history steps for `surface`, then `mt`'s own last line, two blanks in from the margin.

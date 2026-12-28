@@ -11,7 +11,7 @@ const TOOL: &str = "mt";
 const BIN: &str = env!("CARGO_BIN_EXE_mt");
 
 /// The line `mt` adds: a new transaction does not undo the old one.
-const NEW_TRANSACTION: &str = "A new transaction alone does not help: whoever has a copy can send \
+const NEW_TRANSACTION: &str = "For a transaction or an mt1 string, a new one alone does not help: whoever has a copy can send \
                                the old one until one of its coins is spent in another transaction.";
 
 /// The first string of the published vector `even`.
@@ -74,4 +74,18 @@ fn the_history_steps_are_the_printed_text_for_a_verb() {
 #[test]
 fn the_history_steps_name_the_tool_alone_without_a_verb() {
     holds(&stderr(&[&mt1()]), TOOL);
+}
+
+/// The published all-abandon `ms1` card is no transaction: the whole block is printed, and its
+/// last line speaks only of a transaction or an `mt1` string.
+#[test]
+fn the_history_steps_after_a_value_that_is_no_transaction() {
+    let card = "ms10entrsqqqqqqqqqqqqqqqqqqqqqqqqqqqqcj9sxraq34v7f";
+    let e = stderr(&["decode", card]);
+    let want = format!(
+        "\n\n{}  {NEW_TRANSACTION}\n\n",
+        printed(&format!("{TOOL} decode"))
+    );
+    assert!(e.contains(&want), "expected:\n{want}\nin:\n{e}");
+    assert!(!e.contains(card), "{e}");
 }

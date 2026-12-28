@@ -149,7 +149,7 @@ fn history_block(words: &str, system: &str) -> Vec<String> {
 }
 
 /// `mt`'s own last line: a new transaction does not undo the old one.
-const NEW_TRANSACTION: &str = "A new transaction alone does not help: whoever has a copy can send \
+const NEW_TRANSACTION: &str = "For a transaction or an mt1 string, a new one alone does not help: whoever has a copy can send \
      the old one until one of its coins is spent in another transaction.";
 
 /// [`history_block`] for this system, `mt`'s own last line, and on Windows the
