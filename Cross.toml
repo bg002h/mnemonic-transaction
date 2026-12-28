@@ -1,0 +1,10 @@
+# Cross.toml: the container images `cross` builds in, by digest instead of by
+# tag. Each digest is the image index of tag 0.2.5, the version of `cross` that
+# release.yml installs. When that version moves, resolve the
+# new digests from ghcr.io and change them here in the same commit.
+
+[target.aarch64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu@sha256:7f8308a8734d9fcd2ebbe9a3e4bdea74af293f0799d80c3cc341e340cda49a4c"
+
+[target.aarch64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl@sha256:702154f52b2d8091671aa2c84d5582d849f949977228c735ff8462f93cc0e1e4"
