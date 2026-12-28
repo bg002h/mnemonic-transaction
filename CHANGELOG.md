@@ -30,6 +30,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The refusal of a txid with `0x` in front says to leave the `0x` out for `bitcoin-cli`.
 - After 3 seconds without an answer, `mt` says that it waits for `bitcoin-cli`.
 - `encode` says that a plate is good only while its coins stay unspent, names them, and says how to keep them and how to look later. `verify` says that this was not checked.
+- Library: `mt_cli::repair::set_argv_warned()`, with which a program that has printed the history steps itself has a later refusal from `repair::run` leave them out.
 
 ### Changed
 

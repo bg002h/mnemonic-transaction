@@ -26,6 +26,8 @@ use crate::refusal::Refusal;
 use crate::{blocks, read_strings, validate};
 use mt_codec::string_layer::pipeline;
 
+pub use crate::refusal::set_argv_warned;
+
 /// The self-name `mt` itself passes.
 pub const MT_REPAIR: &str = "mt repair";
 

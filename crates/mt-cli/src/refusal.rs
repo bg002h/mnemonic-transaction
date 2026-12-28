@@ -105,7 +105,8 @@ impl Refusal {
 /// (FIX_mt_argv_1130 §3 item 6): the warning's channel lines and purge block
 /// have run, so a later message that names a value (a refusal's own purge
 /// block, clap's purge paragraph) prints without its own. One purge block per
-/// call. A library caller (`repair::run`) never sets it.
+/// call. `repair::run` never sets it; a library caller that has printed the
+/// history steps itself may set it through `repair::set_argv_warned`.
 static ARGV_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Record that this call printed the argv warning block.
