@@ -202,12 +202,13 @@ pub fn recognised_guard(matched: bool, bytes: &[u8]) -> Result<(), Refusal> {
 /// §8.2e step 4: name what was seen. Never a bare "invalid input" — an operator
 /// who cannot tell *what* mt thought it received cannot fix it.
 fn unrecognised(bytes: &[u8]) -> Refusal {
-    let head: String = bytes
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let seen = if bytes.iter().all(u8::is_ascii_whitespace) {
+        "This input is empty."
+    } else if std::str::from_utf8(bytes).is_ok_and(|t| !t.contains('\0')) {
+        "This input is text and none of these. mt does not show it, since it could be a secret."
+    } else {
+        "This input is binary data and none of these. mt does not show it, since it could be a secret."
+    };
     Refusal::new(
         Exit::INVALID,
         "encode",
@@ -218,8 +219,7 @@ fn unrecognised(bytes: &[u8]) -> Refusal {
         ),
         format!(
             "mt accepts a binary PSBT (magic `psbt\\xff`), a base64 PSBT (beginning \
-             `cHNidP`), or a raw signed transaction as hex. This input begins {head} \
-             and matches none of them."
+             `cHNidP`), or a raw signed transaction as hex. {seen}"
         ),
     )
     .with_remedy("Check the file is the one you meant, and pass it with --in.")
@@ -476,11 +476,15 @@ mod tests {
 
     #[test]
     fn unrecognised_input_names_what_was_seen() {
-        let r = sniff(b"\x01\x02\x03not-anything").unwrap_err();
-        assert!(
-            r.mechanism.contains("01 02 03"),
-            "refusal does not show the bytes"
-        );
+        for (bytes, seen) in [
+            (&b"\x01\x02\x00not-anything"[..], "binary data"),
+            (b"not-anything", "text"),
+            (b" \n", "This input is empty."),
+        ] {
+            let r = sniff(bytes).unwrap_err();
+            assert!(r.mechanism.contains(seen), "{}", r.mechanism);
+            assert!(!r.mechanism.contains("01 02"), "{}", r.mechanism);
+        }
     }
 
     fn base64_encode(bytes: &[u8]) -> String {

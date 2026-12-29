@@ -293,23 +293,33 @@ fn refuses_a_hex_encoded_psbt_by_name() {
     );
 }
 
-/// Unrecognised input names what was seen — never a bare "invalid input", which
-/// tells an operator nothing they can act on.
+/// Unrecognised input is named as text or binary data, never a bare "invalid
+/// input", and none of it is shown: it could be a seed phrase or a private key.
 #[test]
-fn unrecognised_input_shows_the_bytes() {
-    let f = tmp_with(b"this is not a transaction at all");
-    let out = mt()
-        .args(["encode", "--in"])
-        .arg(f.path())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(INVALID));
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("REFUSED — §8.2e"), "got: {err}");
-    assert!(
-        err.contains("74 68 69 73"),
-        "refusal does not show the bytes: {err}"
-    );
+fn unrecognised_input_shows_no_byte_of_it() {
+    let phrase = format!("{}about", "abandon ".repeat(11));
+    let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+    for (input, kind) in [
+        (phrase.as_bytes(), "text"),
+        (xprv.as_bytes(), "text"),
+        (&[0x00, 0x01, 0x02, 0x61, 0x62, 0x63][..], "binary data"),
+    ] {
+        for verb in ["encode", "inspect"] {
+            let out = mt().arg(verb).write_stdin(input.to_vec()).output().unwrap();
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(INVALID), "{verb}: {err}");
+            assert!(err.contains("REFUSED — §8.2e"), "{verb}: {err}");
+            assert!(err.contains(kind), "{verb}: {err}");
+            let head: Vec<String> = input[..4].iter().map(|b| format!("{b:02x}")).collect();
+            for shown in [head.join(" "), head.concat()] {
+                assert!(!err.contains(&shown), "{verb}: {shown}: {err}");
+            }
+            if kind == "text" {
+                let shown = std::str::from_utf8(&input[..4]).unwrap();
+                assert!(!err.contains(shown), "{verb}: {shown}: {err}");
+            }
+        }
+    }
 }
 
 /// No `bitcoin-cli` at all (none named, none on `PATH`) is the offline path

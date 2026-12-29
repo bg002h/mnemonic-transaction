@@ -1475,6 +1475,16 @@ fn encode(
     if let Some(w) = validate::low_fee_warning(&tx, &sats) {
         let _ = writeln!(stderr, "{w}");
     }
+    // A fee that is most often a mistake, and a size that no node passes on: of no
+    // use to someone whose transaction is in a block.
+    if !already_confirmed {
+        for w in validate::high_fee_warning(&tx, &sats)
+            .into_iter()
+            .chain(validate::size_warning(&tx))
+        {
+            let _ = writeln!(stderr, "{w}");
+        }
+    }
 
     // §8.4's negative subtraction: the lock height passed before this build's
     // reference, so there is no future date to estimate and saying "spendable
@@ -1484,6 +1494,9 @@ fn encode(
     // the warning here and the season in the legend below.
     if matches!(lock.absolute, locktime::Lock::Height(_)) {
         lock.reference = locktime::Reference::of(readings.as_mut().map(node::Readings::chain));
+    }
+    if let Some(w) = lock.not_enforced_warning().filter(|_| !already_confirmed) {
+        let _ = writeln!(stderr, "{w}");
     }
     if let Some(w) = lock.below_reference_warning() {
         let _ = writeln!(stderr, "{w}");
@@ -3455,6 +3468,7 @@ fn inspect_transaction(
     r.txid_provisional = provisional;
     if !unfinalized.is_empty() {
         r.signed_copy = None;
+        r.vsize = None;
     }
 
     let mut warnings: Vec<String> = Vec::new();
