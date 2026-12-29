@@ -76,16 +76,16 @@ enum Command {
 const HELP_BITS_ENCODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
 an input spent or contradicts a value; 2 the input is invalid; 8 refused; 32 a file, device or \
 helper failed.";
-const HELP_BITS_DECODE: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
-invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-device or helper failed.";
+const HELP_BITS_DECODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
+an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
+needs re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_VERIFY: &str = "Exit status: 0, 64 or 101, or the sum of: 1 --transaction \
 names another transaction, or the same one with other signing data; 2 the input is invalid, or the \
 transaction given is not signed; 8 refused; 16 a correction was applied or a damaged copy needs \
 re-cutting; 32 a file or device failed.";
-const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
-invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-device or helper failed.";
+const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
+an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
+needs re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_REPAIR: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
 invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file or \
 device failed.";
@@ -2306,6 +2306,14 @@ fn note_corrections(set: &mt_codec::string_layer::pipeline::DecodedSet) {
     }
 }
 
+/// A plate whose coin another transaction spent is a check that said no (1), as it is
+/// for `encode`. The report is printed all the same.
+fn note_dead(status: report::Status) {
+    if status == report::Status::Dead {
+        out::note(Exit::NO);
+    }
+}
+
 /// A duplicate's `--json` warning (§10.10b). A damaged discarded copy is the
 /// one plate mt says to re-cut, so its entry says so: it is why the run is 16.
 fn duplicate_warning(d: &mt_codec::string_layer::pipeline::Duplicate) -> String {
@@ -2770,6 +2778,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
     r.set = Some((set.chunks.len(), set.chunks.len()));
     r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    note_dead(r.status);
     // LIVE says that the coins are there, not that this transaction can spend
     // them. Under `--quiet` too: a warning is never suppressed.
     let mut money = validate::money_warnings(&tx);
@@ -3466,6 +3475,7 @@ fn inspect_transaction(
         .collect();
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &claimed);
     r.txid_provisional = provisional;
+    note_dead(r.status);
     if !unfinalized.is_empty() {
         r.signed_copy = None;
         r.vsize = None;
@@ -3647,6 +3657,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
     r.set = Some((set.chunks.len(), set.chunks.len()));
     r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    note_dead(r.status);
 
     let mut warnings: Vec<String> = Vec::new();
     // E4: the output-range warning is element 0 (JSON) and first on stderr (text).

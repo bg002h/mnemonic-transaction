@@ -44,6 +44,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - Without a node, the advice to use a block explorer says what "not found" means and lists the coins to look up.
 - The `FEE` row of the report gives the rate and the size too: `FEE       0.00100000 BTC   (565.0 sat/vB over 177 vB)`. A PSBT that is not finalized, or a transaction with an empty input, gets no rate, since it grows when it is signed.
 - The refusal of an input that is no transaction says whether it is text or binary data, and how long it is. It shows none of it, since it could be a secret.
+- **`decode` and `inspect` exit with 1 when the node proves an input spent** (`STATUS DEAD`), as `encode` does. The report and the hex are printed as before.
 - `DEAD` says that another transaction spent the input; with a legacy input, that it may be this payment under another txid.
 - The advice to destroy a file says what `shred` does not reach, and names no command for macOS and Windows, which have none.
 - `mt --help` says which of the reasons for exit code 8 `mt` has.

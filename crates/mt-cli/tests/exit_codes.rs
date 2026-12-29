@@ -443,9 +443,9 @@ fn each_verb_help_states_its_bits() {
         ),
         (
             "decode",
-            "Exit status: 0, 64 or 101, or the sum of: 2 the input is invalid; 8 refused; \
-             16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-             device or helper failed.",
+            "Exit status: 0, 64 or 101, or the sum of: 1 the node proves an input spent; \
+             2 the input is invalid; 8 refused; 16 a correction was applied or a damaged \
+             copy needs re-cutting; 32 a file, device or helper failed.",
         ),
         (
             "verify",
@@ -456,9 +456,9 @@ fn each_verb_help_states_its_bits() {
         ),
         (
             "inspect",
-            "Exit status: 0, 64 or 101, or the sum of: 2 the input is invalid; 8 refused; \
-             16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-             device or helper failed.",
+            "Exit status: 0, 64 or 101, or the sum of: 1 the node proves an input spent; \
+             2 the input is invalid; 8 refused; 16 a correction was applied or a damaged \
+             copy needs re-cutting; 32 a file, device or helper failed.",
         ),
         (
             "repair",
@@ -784,5 +784,26 @@ fn a_clean_duplicate_stays_ok() {
     for verb in ["decode", "verify", "inspect", "repair"] {
         let (code, _, err) = run(&[verb], &set);
         assert_eq!(code, Some(OK), "{verb}: {err}");
+    }
+}
+
+/// A plate whose coin another transaction spent is 1, and a correction is 16: the
+/// report and the hex are printed all the same.
+#[test]
+fn a_dead_plate_that_was_corrected_is_17() {
+    let v = serde_json::json!({ "raw_hex": vector("even", "raw_hex") });
+    let (own, parents) = common::fixture_txids(&v);
+    let conf: Vec<(&str, u32)> = parents.iter().map(|p| (&p[..16], 6u32)).collect();
+    assert!(!conf.iter().any(|(t, _)| own.starts_with(t)));
+    let stub = common::node_stub("", &conf);
+    let cli = stub.path().to_str().unwrap();
+    for verb in ["decode", "inspect"] {
+        let (code, out, err) = run(&[verb, "--bitcoin-cli", cli], &one_error_set());
+        assert_eq!(code, Some(NO + REPAIRED), "{verb}: {err}");
+        if verb == "decode" {
+            assert_eq!(out.trim(), v["raw_hex"].as_str().unwrap(), "{err}");
+        } else {
+            assert!(out.contains("STATUS    DEAD"), "{out}");
+        }
     }
 }
