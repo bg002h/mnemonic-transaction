@@ -837,6 +837,46 @@ mod tests {
         assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
+    /// Up to three false `mt1` in one string are seen, alone and in one long line, and
+    /// with the separator typed as `l` or `i` too.
+    #[test]
+    fn three_false_starts_in_one_string_are_joined() {
+        // `mtl` again and again: 27, 11 and 31, five bits each.
+        let bits = "110110101111111".repeat(64);
+        let bytes: Vec<u8> = (0..120)
+            .map(|i| u8::from_str_radix(&bits[i * 8..i * 8 + 8], 2).unwrap())
+            .collect();
+        let want = pipeline::encode(&bytes, &"f".repeat(64)).unwrap();
+        let (n, whole) = want
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s[11..].matches("mtl").count() >= 3)
+            .unwrap();
+        let at: Vec<usize> = whole[11..]
+            .match_indices("mtl")
+            .map(|(i, _)| i + 13)
+            .collect();
+        for sep in ["1", "l", "i"] {
+            for k in 1..=3 {
+                let mut typed = whole.clone();
+                for &i in &at[..k] {
+                    typed.replace_range(i..=i, "1");
+                }
+                typed.replace_range(2..3, sep);
+                let mut set = want.clone();
+                set[n] = typed;
+                assert_eq!(
+                    read(&set.join("\n"), "decode").unwrap().strings,
+                    want,
+                    "{sep} {k}"
+                );
+                if sep == "1" {
+                    assert_eq!(read(&set.concat(), "decode").unwrap().strings, want, "{k}");
+                }
+            }
+        }
+    }
+
     /// The strings of a set over `txid`, 120 bytes long.
     fn set(txid: char) -> Vec<String> {
         pipeline::encode(&[0x5a; 120], &txid.to_string().repeat(64)).unwrap()

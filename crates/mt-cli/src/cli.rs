@@ -1995,12 +1995,10 @@ fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, u
                     verb,
                     "§1.1",
                     "the supplied transaction does not parse",
-                    format!(
-                        "The --transaction input is valid hex but is not a whole \
-                         transaction: {e}. It may be cut short, or be a transaction \
+                    "The --transaction input is valid hex but is not a whole \
+                         transaction. It may be cut short, or be a transaction \
                          ID (64 hex characters) instead of the transaction. This says \
-                         nothing against the strings."
-                    ),
+                         nothing against the strings.",
                 )
                 .with_remedy(
                     "Give the signed transaction that was engraved, as raw hex or as a \
@@ -4589,10 +4587,7 @@ fn decode_tx(bytes: &[u8], verb: &str, subject: Subject) -> Result<bitcoin::Tran
                     verb,
                     "§1.1",
                     "the supplied transaction does not parse",
-                    format!(
-                        "The input is valid hex but is not a whole transaction: {e}. \
-                         It may be cut short."
-                    ),
+                    "The input is valid hex but is not a whole transaction. It may be cut short.",
                 )
                 .with_remedy("Give the signed transaction, as raw hex or as a finalized PSBT.");
             }

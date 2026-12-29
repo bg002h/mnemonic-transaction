@@ -938,3 +938,16 @@ fn a_confirmed_transaction_gets_no_coins_warning() {
     assert!(err.contains("anyone holding this engraving"), "{err}");
     assert!(!err.contains("every coin it spends"), "{err}");
 }
+
+/// Hex that is no transaction can be a seed: the refusal shows no byte of it.
+#[test]
+fn hex_that_is_no_transaction_shows_no_byte_of_it() {
+    // The marker 00 and the flag ab (171) where a transaction has its inputs.
+    let seed = format!("a4abd44400ab{}", "56".repeat(58));
+    for verb in ["encode", "inspect"] {
+        let out = mt().arg(verb).write_stdin(seed.clone()).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(INVALID), "{verb}: {err}");
+        assert!(!err.contains("171"), "{verb}: {err}");
+    }
+}
