@@ -4,12 +4,12 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `edac25d6252f6c1e9af629483d6043822e4b01ab` (the silent-invalidation row).
+master `9692594a189315bda8e2dd296c9de1b644617437` (the high-fee, size and lock warnings, DEAD in the exit code).
 The vector files are identical to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `edac25d6252f6c1e9af629483d6043822e4b01ab` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `9692594a189315bda8e2dd296c9de1b644617437` |
 | `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 | `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 
