@@ -76,16 +76,16 @@ enum Command {
 const HELP_BITS_ENCODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
 an input spent or contradicts a value; 2 the input is invalid; 8 refused; 32 a file, device or \
 helper failed.";
-const HELP_BITS_DECODE: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
-invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-device or helper failed.";
+const HELP_BITS_DECODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
+an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
+needs re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_VERIFY: &str = "Exit status: 0, 64 or 101, or the sum of: 1 --transaction \
 names another transaction, or the same one with other signing data; 2 the input is invalid, or the \
 transaction given is not signed; 8 refused; 16 a correction was applied or a damaged copy needs \
 re-cutting; 32 a file or device failed.";
-const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
-invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file, \
-device or helper failed.";
+const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
+an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
+needs re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_REPAIR: &str = "Exit status: 0, 64 or 101, or the sum of: 2 the input is \
 invalid; 8 refused; 16 a correction was applied or a damaged copy needs re-cutting; 32 a file or \
 device failed.";
@@ -567,8 +567,8 @@ pub fn clap_error_text(e: &clap::Error, argv: &[String]) -> Option<String> {
 fn append_purge_advice(text: &mut String, argv: &[String]) {
     text.push_str(
         "\n  mt does not print the argument back. If it held a transaction or an\n  \
-             mt1 string, it is now in your shell history: purge it as below, and\n  \
-             re-run with the material in a file or on stdin.\n\n",
+             mt1 string, it may now be in your shell history: take it out as below,\n  \
+             and re-run with the material in a file or on stdin.\n\n",
     );
     for l in refusal::purge_block(&validate::purge_surface(argv)).lines() {
         text.push_str("  ");
@@ -1475,6 +1475,16 @@ fn encode(
     if let Some(w) = validate::low_fee_warning(&tx, &sats) {
         let _ = writeln!(stderr, "{w}");
     }
+    // A fee that is most often a mistake, and a size that no node passes on: of no
+    // use to someone whose transaction is in a block.
+    if !already_confirmed {
+        for w in validate::high_fee_warning(&tx, &sats)
+            .into_iter()
+            .chain(validate::size_warning(&tx))
+        {
+            let _ = writeln!(stderr, "{w}");
+        }
+    }
 
     // §8.4's negative subtraction: the lock height passed before this build's
     // reference, so there is no future date to estimate and saying "spendable
@@ -1484,6 +1494,9 @@ fn encode(
     // the warning here and the season in the legend below.
     if matches!(lock.absolute, locktime::Lock::Height(_)) {
         lock.reference = locktime::Reference::of(readings.as_mut().map(node::Readings::chain));
+    }
+    if let Some(w) = lock.not_enforced_warning().filter(|_| !already_confirmed) {
+        let _ = writeln!(stderr, "{w}");
     }
     if let Some(w) = lock.below_reference_warning() {
         let _ = writeln!(stderr, "{w}");
@@ -1583,6 +1596,10 @@ fn encode(
 
     // stderr: everything the operator must see, before the artifact.
     let _ = writeln!(stderr, "{}", blocks::bearer_warning());
+    // A transaction that is in a block has spent its coins itself.
+    if !already_confirmed {
+        let _ = writeln!(stderr, "{}", blocks::coins_warning(&tx));
+    }
     // What is PRINTED, plate by plate: `--elide-prefix` drops `ELIDED_DROP`
     // characters from strings 2..n (the same constant `render` uses).
     let lengths: Vec<usize> = strings
@@ -1978,12 +1995,10 @@ fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, u
                     verb,
                     "§1.1",
                     "the supplied transaction does not parse",
-                    format!(
-                        "The --transaction input is valid hex but is not a whole \
-                         transaction: {e}. It may be cut short, or be a transaction \
+                    "The --transaction input is valid hex but is not a whole \
+                         transaction. It may be cut short, or be a transaction \
                          ID (64 hex characters) instead of the transaction. This says \
-                         nothing against the strings."
-                    ),
+                         nothing against the strings.",
                 )
                 .with_remedy(
                     "Give the signed transaction that was engraved, as raw hex or as a \
@@ -2286,6 +2301,14 @@ fn note_corrections(set: &mt_codec::string_layer::pipeline::DecodedSet) {
         || set.duplicates.iter().any(|d| d.discarded_corrections > 0)
     {
         out::note(Exit::REPAIRED);
+    }
+}
+
+/// A plate whose coin another transaction spent is a check that said no (1), as it is
+/// for `encode`. The report is printed all the same.
+fn note_dead(status: report::Status) {
+    if status == report::Status::Dead {
+        out::note(Exit::NO);
     }
 }
 
@@ -2753,6 +2776,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
     r.set = Some((set.chunks.len(), set.chunks.len()));
     r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    note_dead(r.status);
     // LIVE says that the coins are there, not that this transaction can spend
     // them. Under `--quiet` too: a warning is never suppressed.
     let mut money = validate::money_warnings(&tx);
@@ -3123,7 +3147,8 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             // The txid does not cover the witness: a string of another signing of
             // the same transaction, or a wrong correction there, passes this check.
             // The number above shows either, to one who has the plate's.
-            if !matched && has_witness(&set.bytes) {
+            let signatures_block = !matched && has_witness(&set.bytes);
+            if signatures_block {
                 let _ = writeln!(
                     stderr,
                     "\n  NOT CHECKED: the signatures. The transaction id does not cover them.\n  \
@@ -3134,6 +3159,15 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
                      mt verify --transaction tx.psbt < typed-from-steel.txt\n"
                 );
             }
+            // The block above ends with an empty line of its own.
+            let _ = writeln!(
+                stderr,
+                "{}  NOT CHECKED: whether the coins are still unspent.\n  \
+                 A plate is worthless once one of its coins is spent in another transaction.\n  \
+                 Run mt inspect on the same strings: it asks your node, or lists the coins to\n  \
+                 look up.\n",
+                if signatures_block { "" } else { "\n" }
+            );
             transliteration_notices(&read, &mut stderr);
             set_notices(
                 &read,
@@ -3439,8 +3473,10 @@ fn inspect_transaction(
         .collect();
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &claimed);
     r.txid_provisional = provisional;
+    note_dead(r.status);
     if !unfinalized.is_empty() {
         r.signed_copy = None;
+        r.vsize = None;
     }
 
     let mut warnings: Vec<String> = Vec::new();
@@ -3619,6 +3655,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
     let mut r = report::Report::build(&tx, &txid, node.as_ref(), &[]);
     r.set = Some((set.chunks.len(), set.chunks.len()));
     r.set_prefix = Some(set.chunks[0].invariant_prefix.clone());
+    note_dead(r.status);
 
     let mut warnings: Vec<String> = Vec::new();
     // E4: the output-range warning is element 0 (JSON) and first on stderr (text).
@@ -4550,10 +4587,7 @@ fn decode_tx(bytes: &[u8], verb: &str, subject: Subject) -> Result<bitcoin::Tran
                     verb,
                     "§1.1",
                     "the supplied transaction does not parse",
-                    format!(
-                        "The input is valid hex but is not a whole transaction: {e}. \
-                         It may be cut short."
-                    ),
+                    "The input is valid hex but is not a whole transaction. It may be cut short.",
                 )
                 .with_remedy("Give the signed transaction, as raw hex or as a finalized PSBT.");
             }

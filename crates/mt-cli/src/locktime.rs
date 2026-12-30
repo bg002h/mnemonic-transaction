@@ -458,6 +458,31 @@ impl Locks {
         lines
     }
 
+    /// An `nLockTime` that locks nothing, because every input is final. The report's
+    /// row says it too, but `--quiet` drops the row, and the plate says `NO TIMELOCK`.
+    pub fn not_enforced_warning(&self) -> Option<crate::refusal::Warning> {
+        let Lock::NotEnforced(n) = self.absolute else {
+            return None;
+        };
+        let until = if n < LOCK_TIME_THRESHOLD {
+            format!("block {n}")
+        } else {
+            iso_minutes(u64::from(n))
+        };
+        Some(crate::refusal::Warning::new(
+            format!("the time lock does NOT work: nLockTime {n} is ignored."),
+            format!(
+                "Every input has the sequence number 0xffffffff, and then Bitcoin does not \
+                 look at nLockTime. Whoever holds the plate does not have to wait (or can never \
+                 send it, where the script of a coin asks for a time lock itself). If the \
+                 payment is meant to wait until {until}, do not cut the plate: build the \
+                 transaction again with the sequence number 0xfffffffe in at least one input, \
+                 and sign it. Then destroy every copy of this one, for it may still be sent at \
+                 once."
+            ),
+        ))
+    }
+
     /// §8.4's negative-subtraction warning. When an input also carries a
     /// relative lock, the warning does not say "spendable now": that lock
     /// still binds.

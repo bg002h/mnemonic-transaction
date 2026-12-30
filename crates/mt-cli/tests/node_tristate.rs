@@ -18,7 +18,7 @@ use assert_cmd::Command;
 use std::io::Write;
 
 mod common;
-use common::exit::IO;
+use common::exit::{IO, NO};
 use common::fixture_txids;
 
 /// `mt`, offline by default: no `bitcoin-cli` on the child's `PATH`, so a
@@ -143,7 +143,7 @@ fn bh1119_mt_c1_null_gettxout_confirmed_parent_still_dead() {
         parents_answer(CONFIRMED)
     ));
     let (rc, o, e) = run("inspect", &s, &[]);
-    assert_eq!(rc, Some(0), "{e}");
+    assert_eq!(rc, Some(NO), "{e}");
     assert!(
         o.contains("STATUS    DEAD — an input was spent by another transaction"),
         "{o}"
@@ -336,7 +336,7 @@ fn bh1119_mt_i13_compact_confirmed_is_dead() {
         parents_answer(r#"{"txid":"00","confirmations":6}"#)
     ));
     let (rc, o, e) = run("inspect", &s, &[]);
-    assert_eq!(rc, Some(0), "{e}");
+    assert_eq!(rc, Some(NO), "{e}");
     assert!(o.contains("STATUS    DEAD"), "got:\n{o}");
 }
 
@@ -587,7 +587,7 @@ fn bh1119_mt_i15_json_null_reply_is_null() {
         parents_answer(CONFIRMED)
     ));
     let (rc, o, e) = run("inspect", &s, &[]);
-    assert_eq!(rc, Some(0), "{e}");
+    assert_eq!(rc, Some(NO), "{e}");
     assert!(o.contains("STATUS    DEAD"), "{o}");
 }
 
@@ -618,7 +618,7 @@ fn bh1119_mt_c1_dead_input_outranks_unanswered_input() {
         parents_answer(CONFIRMED)
     ));
     let (rc, o, e) = run("inspect", &s, &[]);
-    assert_eq!(rc, Some(IO), "{e}");
+    assert_eq!(rc, Some(NO + IO), "{e}");
     assert!(
         o.contains("STATUS    DEAD — an input was spent by another transaction"),
         "{o}"

@@ -16,6 +16,12 @@ nothing, signs nothing, and broadcasts nothing.
 > refuses, where it will and will not print things, and why it warns when you
 > give it a transaction as a command-line argument.
 
+> **The plate dies with its coins.** It is good only while every coin that the
+> transaction spends stays unspent. One other payment that takes one of them
+> makes the plate worthless, and nothing on the steel shows it. Freeze the coins
+> in your wallet, look now and then with `mt inspect`, and cut new plates when
+> one is spent.
+
 ## The four verbs
 
 ```
@@ -39,7 +45,8 @@ check passed; 64 = bad command line, nothing ran; 101 = internal error.
 130 = stopped by the operator; other codes from 128 up = killed by a signal.
 Otherwise the sum (1 to 63) of: 1 a check said no (`verify --transaction` names
 another transaction, or the same one with other signing data; a node proves an
-input spent or disagrees with a value); 2 an input is invalid (or the file given
+input spent, in `encode`, `decode` and `inspect`, or disagrees with a
+value); 2 an input is invalid (or the file given
 to `verify --transaction` is not signed); 4 verify the result before trusting it; 8 refused (a
 world-readable stdout, an output that is one of the inputs); 16 a correction was
 applied, or mt left out a damaged copy of a chunk and tells you to re-cut it
@@ -54,8 +61,8 @@ Input should come from a **file or stdin, not an argument**: an argument lands
 in shell history and in `ps` for every user on the machine, and this material
 is bearer. mt still uses a transaction, PSBT or mt1 string you give it as an
 argument, but it warns, never prints the value back, and names the private
-channel and the history-purge recipe. `--allow-argv-secret` is accepted and
-changes nothing.
+channel and how to take the command out of the shell's history.
+`--allow-argv-secret` is accepted and changes nothing.
 
 `mt` keeps `encode` and `decode`. `mt repair` (Brian's ruling 2026-11-28) is hidden from `mt --help` and deprecated: use `mnemonic repair --mt1`, which takes the same mt1 strings. It still runs with the same flags, stdout and exit status, prints the corrected strings of a set, or of a partial set, so damaged plates can be re-cut (they are CORRECTED, not verified, and the damaged plates are kept until the transaction has confirmed), exits 16 when it applied a correction or set aside a damaged copy, and prints a one-line deprecation note on stderr; it will be removed in a later release. `decode`, `verify` and `inspect` still correct substituted characters themselves. `verify` and `inspect` are candidates to move to the toolkit later, only where their code is largely the same as other formats'; a part specific to `mt1`, such as `inspect`'s node query, stays here. Full table: [Which tool owns which verb](https://github.com/bg002h/mnemonic-toolkit/blob/master/docs/manual/src/50-comparing/51-format-decision.md#which-tool-owns-which-verb).
 

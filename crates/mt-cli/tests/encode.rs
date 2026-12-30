@@ -293,23 +293,33 @@ fn refuses_a_hex_encoded_psbt_by_name() {
     );
 }
 
-/// Unrecognised input names what was seen — never a bare "invalid input", which
-/// tells an operator nothing they can act on.
+/// Unrecognised input is named as text or binary data, never a bare "invalid
+/// input", and none of it is shown: it could be a seed phrase or a private key.
 #[test]
-fn unrecognised_input_shows_the_bytes() {
-    let f = tmp_with(b"this is not a transaction at all");
-    let out = mt()
-        .args(["encode", "--in"])
-        .arg(f.path())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(INVALID));
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("REFUSED — §8.2e"), "got: {err}");
-    assert!(
-        err.contains("74 68 69 73"),
-        "refusal does not show the bytes: {err}"
-    );
+fn unrecognised_input_shows_no_byte_of_it() {
+    let phrase = format!("{}about", "abandon ".repeat(11));
+    let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+    for (input, kind) in [
+        (phrase.as_bytes(), "text"),
+        (xprv.as_bytes(), "text"),
+        (&[0x00, 0x01, 0x02, 0x61, 0x62, 0x63][..], "binary data"),
+    ] {
+        for verb in ["encode", "inspect"] {
+            let out = mt().arg(verb).write_stdin(input.to_vec()).output().unwrap();
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(INVALID), "{verb}: {err}");
+            assert!(err.contains("REFUSED — §8.2e"), "{verb}: {err}");
+            assert!(err.contains(kind), "{verb}: {err}");
+            let head: Vec<String> = input[..4].iter().map(|b| format!("{b:02x}")).collect();
+            for shown in [head.join(" "), head.concat()] {
+                assert!(!err.contains(&shown), "{verb}: {shown}: {err}");
+            }
+            if kind == "text" {
+                let shown = std::str::from_utf8(&input[..4]).unwrap();
+                assert!(!err.contains(shown), "{verb}: {shown}: {err}");
+            }
+        }
+    }
 }
 
 /// No `bitcoin-cli` at all (none named, none on `PATH`) is the offline path
@@ -830,4 +840,114 @@ fn the_world_readable_remedy_offers_out_before_the_shells_workarounds() {
     // still needs them.
     assert!(err.contains("umask 077"), "{err}");
     assert!(err.contains("--allow-world-readable"), "{err}");
+}
+
+// ── the coins a plate depends on ────────────────────────────────────────────
+
+/// The two coins `p5_base.json` spends, in the order of the inputs.
+const COINS: [&str; 2] = [
+    "d13d7cbbd0b32d3d61d607cf5bf5b897dc7059b4a933497ed20d3e74de6b5093:1",
+    "b6c8e4075b8481b7feb04a2eee1241c6e2a13db760bebf4d78f0413ec88d72fd:1",
+];
+const COINS_HEADLINE: &str =
+    "WARNING: the plate is good only while every coin it spends stays unspent.";
+
+fn p5(key: &str) -> String {
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/p5_base.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    v[key].as_str().unwrap().to_string()
+}
+
+fn folded(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_coins_are_named_and_their_loss_is_said() {
+    let body = format!(
+        "If one of them is spent in another transaction, the plate is worthless, and nothing on \
+         it shows that. A wallet picks its coins by itself, so an ordinary payment can do it. \
+         The coins:\n\n{}\n{}\n\n\
+         Freeze them in every wallet program that can spend them. A freeze is kept in that \
+         program only: it is gone when the wallet is restored, or opened in another one. If one \
+         of them is spent all the same, sign a new transaction and cut new plates. Money that \
+         arrives later is not on this plate either.\n\n\
+         Look now and then whether they are still there. With a node of your own, ask for each \
+         coin, with its txid and the number after the colon:\n\n\
+         bitcoin-cli gettxout <txid> <number>\n\n\
+         It prints the coin while it is unspent. If it prints nothing, the coin is spent \
+         (perhaps by this very payment), or the transaction that makes the coin has not been \
+         sent yet, or the node has not caught up, or it is on another network. Find out which \
+         before you cut new plates.",
+        COINS[0], COINS[1]
+    );
+    let f = tmp_with(p5("finalized_psbt_b64").as_bytes());
+    for flags in [&[][..], &["--qr"][..], &["--quiet"][..]] {
+        let out = mt()
+            .args(["encode", "--offline", "--in"])
+            .arg(f.path())
+            .args(flags)
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{flags:?}: {err}");
+        let alone = |want: &str| err.lines().filter(|l| l.trim() == want).count();
+        assert_eq!(alone(COINS_HEADLINE), 1, "{flags:?}: {err}");
+        for coin in COINS {
+            assert_eq!(alone(coin), 1, "{flags:?}: {coin}: {err}");
+        }
+        assert_eq!(
+            alone("bitcoin-cli gettxout <txid> <number>"),
+            1,
+            "{flags:?}: {err}"
+        );
+        assert!(folded(&err).contains(&folded(&body)), "{flags:?}: {err}");
+        // Between the BEARER block and the next warning.
+        let heads: Vec<&str> = err.lines().filter(|l| l.starts_with("WARNING:")).collect();
+        let bearer = heads
+            .iter()
+            .position(|h| h.contains("anyone holding this engraving"))
+            .unwrap();
+        assert_eq!(heads[bearer + 1], COINS_HEADLINE, "{flags:?}: {err}");
+        assert!(heads.len() > bearer + 2, "{flags:?}: {err}");
+    }
+}
+
+/// A transaction the node has in a block spends nothing that is still there. The stub is that of
+/// the `AlreadyConfirmed` row in `refusals.rs`.
+#[test]
+fn a_confirmed_transaction_gets_no_coins_warning() {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/p5_base.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures).unwrap()).unwrap();
+    let (own, parents) = common::fixture_txids(&v);
+    let mut conf: Vec<(&str, u32)> = vec![(&own[..16], 3)];
+    conf.extend(parents.iter().map(|p| (&p[..16], 9u32)));
+    let stub = common::node_stub("", &conf);
+    let f = tmp_with(p5("finalized_psbt_b64").as_bytes());
+    let out = mt()
+        .args(["encode", "--bitcoin-cli"])
+        .arg(stub.path())
+        .arg("--in")
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("ALREADY CONFIRMED"), "{err}");
+    assert!(err.contains("anyone holding this engraving"), "{err}");
+    assert!(!err.contains("every coin it spends"), "{err}");
+}
+
+/// Hex that is no transaction can be a seed: the refusal shows no byte of it.
+#[test]
+fn hex_that_is_no_transaction_shows_no_byte_of_it() {
+    // The marker 00 and the flag ab (171) where a transaction has its inputs.
+    let seed = format!("a4abd44400ab{}", "56".repeat(58));
+    for verb in ["encode", "inspect"] {
+        let out = mt().arg(verb).write_stdin(seed.clone()).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(INVALID), "{verb}: {err}");
+        assert!(!err.contains("171"), "{verb}: {err}");
+    }
 }

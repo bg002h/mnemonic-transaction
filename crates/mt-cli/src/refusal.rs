@@ -105,7 +105,8 @@ impl Refusal {
 /// (FIX_mt_argv_1130 §3 item 6): the warning's channel lines and purge block
 /// have run, so a later message that names a value (a refusal's own purge
 /// block, clap's purge paragraph) prints without its own. One purge block per
-/// call. A library caller (`repair::run`) never sets it.
+/// call. `repair::run` never sets it; a library caller that has printed the
+/// history steps itself may set it through `repair::set_argv_warned`.
 static ARGV_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Record that this call printed the argv warning block.
@@ -120,13 +121,50 @@ pub fn argv_warned() -> bool {
 
 /// What a refusal that named a typed value by position adds before the recipe.
 pub const PURGE_LEAD: &str = "mt does not print that value back. If it held a transaction or an \
-     mt1 string, it is now in your shell history: purge it as below, and re-run with the \
+     mt1 string, it may now be in your shell history: take it out as below, and re-run with the \
      material in a file or on stdin.";
 
-/// The shared library's recipes to take a call out of a shell's history, and on
-/// Windows the one place they do not know.
+/// What a person is told about a secret in the shell history, as it is printed on `system` (a
+/// value of `std::env::consts::OS`). It does not promise that the secret is gone. The text is that
+/// of the history block of the library mnemonic-io-lib, word for word; `tests/history_text` holds
+/// it.
+fn history_block(words: &str, system: &str) -> Vec<String> {
+    let mut lines = vec![
+        "YOUR SHELL MAY HAVE KEPT THIS COMMAND, WITH THE SECRET, IN ITS HISTORY. If the secret guards real money, the safe way is a new one: copies can stay behind that nobody finds.".to_string(),
+        "To take the command out, close every other terminal (tmux and screen sessions too), and in this one type:".to_string(),
+        r#"  bash or zsh:  f=$HISTFILE; unset HISTFILE; nano "$f""#.to_string(),
+        "                then delete every line of the command, and save.".to_string(),
+        "  fish:         history merge".to_string(),
+        format!(r#"                history delete --contains "{words}""#),
+        "                then answer with the number of every line that shows the command, each typed twice with two dots, as in 1..1 or 1..1 2..2".to_string(),
+    ];
+    if system == "macos" {
+        lines.extend([
+            "  macOS, also:  nano ~/.zsh_history".to_string(),
+            "                then delete every line of the command there too, and save. Then type:".to_string(),
+            "                (cd ~/.zsh_sessions && rm ./*.history*)".to_string(),
+            "                This deletes the copies that Terminal keeps for each window (if you typed it exactly so, with the parentheses, an error means that there are none). For bash, type bash in the place of zsh in both lines. In Terminal the bash or zsh line above can open an empty file: these two are needed all the same. If you typed the command in fish, leave both lines out.".to_string(),
+        ]);
+    }
+    lines.extend([
+        "Look for the command, never for the secret: typing the secret would put it there again.".to_string(),
+        "This does not prove that the secret is gone: your editor, your shell or a backup can hold a copy.".to_string(),
+        "Then delete any file you pasted the secret from.".to_string(),
+        "Last, close this terminal too: until then the up arrow can bring the command back.".to_string(),
+    ]);
+    lines
+}
+
+/// `mt`'s own last line: a new transaction does not undo the old one.
+const NEW_TRANSACTION: &str = "For a transaction or an mt1 string, a new one alone does not help: whoever has a copy can send \
+     the old one until one of its coins is spent in another transaction.";
+
+/// [`history_block`] for this system, `mt`'s own last line, and on Windows the
+/// one place the block does not know.
 pub fn purge_block(surface: &str) -> String {
-    let mut block = mnemonic_io_lib::remedy::history_purge_block(surface);
+    let mut block = history_block(surface, std::env::consts::OS).join("\n");
+    block.push('\n');
+    block.push_str(NEW_TRANSACTION);
     if cfg!(windows) {
         block.push_str(POWERSHELL_HISTORY);
     }
@@ -311,5 +349,25 @@ mod tests {
         );
         assert!(!text.contains("REFUSED"), "{text}");
         assert!(text.contains("This is a bug in mt"), "{text}");
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/history_text/mod.rs"]
+mod history_text;
+
+#[cfg(test)]
+mod history_text_tests {
+    use super::{history_block, history_text};
+
+    #[test]
+    fn the_history_text_is_word_for_word_on_every_system() {
+        for system in ["linux", "macos", "windows"] {
+            assert_eq!(
+                history_block("tool verb", system),
+                history_text::text("tool verb", system),
+                "{system}"
+            );
+        }
     }
 }
