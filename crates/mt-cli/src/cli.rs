@@ -337,10 +337,12 @@ struct EncodeArgs {
     /// Never ask a node: no `bitcoin-cli` is run, not even one on `PATH`.
     ///
     /// Makes the strings though nobody checks the signatures, says so, and
-    /// exits 0 when nothing else failed. You need it when the coins do not
-    /// exist yet, because an earlier transaction has not been sent. Without
-    /// it, the node is given the whole signed transaction to check the
-    /// signatures; it does not broadcast it. Refused with `--bitcoin-cli` (64).
+    /// exits 0 when nothing else failed. You need it where no node has the
+    /// coins. If they do not exist yet, because an earlier transaction has not
+    /// been sent, name that transaction's file with `--parent` instead, and the
+    /// node can check the signatures. Without `--offline`, the node is given
+    /// the whole signed transaction to check the signatures; it does not
+    /// broadcast it. Refused with `--bitcoin-cli` (64).
     #[arg(long)]
     offline: bool,
 }

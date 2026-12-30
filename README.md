@@ -85,9 +85,11 @@ automatically and asks the operator for nothing — `bitcoin-cli` already holds
 the RPC URL, the cookie, the network and the wallet. A `--bitcoin-cli PATH`
 you name is a helper you asked for: if it is missing, fails or gives no usable
 answer, `mt` still prints its output, says so on one stderr line
-(`mt: --bitcoin-cli <path>: …`) and adds 32 to the exit status. Naming it, even
+(`mt: --bitcoin-cli <path>: …`) and adds 32 to the exit status. Here too `mt encode`
+makes no strings where the signatures could not be checked (exit 40: 8 and 32). Naming it, even
 as `--bitcoin-cli bitcoin-cli`, is how to make the node required. A
-`bitcoin-cli` found on `PATH` without the flag that fails is a warning only.
+`bitcoin-cli` found on `PATH` without the flag that fails is a warning only, but `mt encode`
+stops there too (8).
 `--offline` keeps `mt` from running any `bitcoin-cli`, even one on `PATH` (one
 that may talk to a remote node): the run says no node was asked and exits as
 with no node. `--offline` with `--bitcoin-cli` is refused (64).
