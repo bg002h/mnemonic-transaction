@@ -163,9 +163,10 @@ pub fn verify_the_steel(form: Form) -> Warning {
         Form::Strings => Warning::new(
             "when you are done, verify the ENGRAVING — not this output.",
             "Type the strings back from the steel and run:\n\n    mt verify < typed-from-steel.txt\n\n\
-             It must print the same SIGNED COPY number as the report above: that \
-             number covers the signatures, and a txid does not. Or let mt compare \
-             every byte: run this with the PSBT or hex file you engraved from in \
+             That checks every byte, the signatures included, against the set number \
+             in the strings; a wrong set passes about once in a million. It must \
+             also print the same SIGNED COPY number as the report above. Or let mt \
+             compare every byte: run this with the PSBT or hex file you engraved from in \
              place of tx.psbt, while you still have it:\n\n    \
              mt verify --transaction tx.psbt < typed-from-steel.txt\n\n\
              Verifying the file mt just produced tests nothing that can fail.",
@@ -238,7 +239,7 @@ pub fn legend(
         s,
         "    FORMAT: {}",
         match form {
-            Form::Strings => "mt1 codex32",
+            Form::Strings => "mt1 - github.com/bg002h/mnemonic-transaction",
             Form::RawRecord => "raw transaction, QR — scan it, then broadcast",
         }
     );
@@ -491,11 +492,7 @@ pub fn encode_no_node_warning(has_relative_lock: bool) -> crate::refusal::Warnin
         ""
     };
     crate::refusal::Warning::new(
-        if crate::node::is_offline() {
-            "--offline: no node was asked — mt did not check the chain before you cut."
-        } else {
-            "no bitcoind reachable — mt could not check the chain before you cut."
-        },
+        "--offline: no node was asked — mt did not check the chain before you cut.",
         format!(
             "These are the questions a node would have answered, and mt has NOT:\n\
              \n\
@@ -508,6 +505,25 @@ pub fn encode_no_node_warning(has_relative_lock: bool) -> crate::refusal::Warnin
              If the inputs turn out to be spent, the plate is scrap the moment it \
              leaves the machine."
         ),
+    )
+}
+
+/// §6b: no Bitcoin Core judged the signatures. `line` is
+/// [`crate::node::Signatures::line`]; `mined`: because the transaction is in a block.
+pub fn signatures_not_checked_warning(line: &str, mined: bool) -> crate::refusal::Warning {
+    if mined {
+        return crate::refusal::Warning::new(
+            line,
+            "A transaction in a block has been judged by the whole network.",
+        );
+    }
+    crate::refusal::Warning::new(
+        line,
+        "mt sees that signatures are there. Only Bitcoin Core can tell a right one \
+         from a wrong one, and a transaction with a wrong one can never be \
+         broadcast. Before you cut, run mt again where bitcoin-cli reaches a node \
+         that has the coins: Bitcoin Core 22.0 or newer (28.0 for a pay-to-anchor \
+         input), on this transaction's network.",
     )
 }
 
@@ -626,7 +642,7 @@ mod tests {
         let lock = crate::locktime::read(&tx);
         let strings = legend(&tx, &lock, None, None, None, 6, Form::Strings);
         let record = legend(&tx, &lock, None, None, None, 6, Form::RawRecord);
-        assert!(strings.contains("FORMAT: mt1 codex32"));
+        assert!(strings.contains("FORMAT: mt1 - github.com/bg002h/mnemonic-transaction"));
         assert!(!record.contains("mt1 codex32"), "got: {record}");
         assert!(record.contains("raw transaction, QR"), "got: {record}");
         // The per-plate numbering is knowledge mt has only for the strings.

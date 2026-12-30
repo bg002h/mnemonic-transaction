@@ -82,6 +82,18 @@ pub fn finalized_guard_psbt(psbt: &bitcoin::Psbt) -> Result<(), Refusal> {
     if bad.is_empty() {
         return Ok(());
     }
+    let unnamed = |&n: &usize| {
+        let input = &psbt.inputs[n];
+        input.witness_utxo.is_none() && input.non_witness_utxo.is_none()
+    };
+    let anchor = if bad.iter().any(unnamed) {
+        "\n\nA pay-to-anchor output needs no signature, and a PSBT does not finalize without \
+         the output that it spends. If one of these inputs spends one, let the wallet that \
+         knows the earlier transaction add that output to the PSBT. Or pass the signed \
+         transaction as raw hex, and with --parent the earlier transaction."
+    } else {
+        ""
+    };
     Err(Refusal::new(
         Exit::INVALID,
         "encode",
@@ -101,15 +113,15 @@ pub fn finalized_guard_psbt(psbt: &bitcoin::Psbt) -> Result<(), Refusal> {
          be broadcast is not a backup. The PSBT format does not make this state \
          unrepresentable, so mt has to check it.",
     )
-    .with_remedy(
+    .with_remedy(format!(
         "With the PSBT in tx.psbt, as base64 on one line, run this (on a command line it \
          stays in the shell history, and a long one is refused):\n\n\
          bitcoin-cli -stdin finalizepsbt < tx.psbt\n\n\
          If its answer shows `\"complete\": true`, \
          pass the value of its `hex` field (the signed transaction), not the whole \
          answer. If it shows `\"complete\": false`, the PSBT still lacks signatures: \
-         sign it first (`walletprocesspsbt`), then run `finalizepsbt` again.",
-    ))
+         sign it first (`walletprocesspsbt`), then run `finalizepsbt` again.{anchor}",
+    )))
 }
 
 /// §8.3, raw-transaction vocabulary: **every input carries a non-empty
@@ -140,8 +152,8 @@ pub fn finalized_guard_raw(
         ""
     } else {
         "\n\nA pay-to-anchor output needs no signature. If one of these inputs spends one, \
-         encode the PSBT that names the output, or run mt with a node that knows the \
-         transaction it comes from."
+         name the transaction it comes from with --parent, encode the PSBT that names the \
+         output, or run mt with a node that knows that transaction."
     };
     Err(Refusal::new(
         Exit::INVALID,
@@ -850,7 +862,10 @@ pub fn require_psbt_input_values(
          without the value §8.2b cannot check that inputs cover outputs or that \
          the fee is not absurd.",
     )
-    .with_remedy("Supply it per input: --input-value 0:0.05000000"))
+    .with_remedy(
+        "Supply it per input: --input-value 0:0.05000000. Or pass the signed transaction as \
+         raw hex, and with --parent the transaction that made the coin.",
+    ))
 }
 
 /// §8.2c's legacy warning — **fires only when the value is bound by NOTHING**,
@@ -2144,12 +2159,16 @@ pub fn value_mismatch_guard(n: usize, claimed_sat: u64, chain_sat: u64) -> Resul
             btc(claimed_sat),
             btc(chain_sat)
         ),
-        "mt fetched this outpoint with gettxout and the value it returned does \
-         not match the UTXO record carried alongside it. One of the two is wrong, \
+        "mt asked the node for this coin, and the value it returned does not match \
+         the one carried alongside it. One of the two is wrong, \
          and mt cannot tell which. Every fee figure derived from the wrong one is \
          wrong by the difference — and the fee absorbs it in full.",
     )
-    .with_remedy("Re-export the PSBT from the wallet that built it, and compare."))
+    .with_remedy(
+        "If you typed the amount with --input-value, check it, or leave it out: mt then \
+         counts what the node says. If a PSBT names it, export the PSBT again from the \
+         wallet that built it, and compare.",
+    ))
 }
 
 // ── §8.6 — the satisfaction must bind the outputs ────────────────────────────
@@ -2757,9 +2776,11 @@ pub fn signature_count_warning(n: usize, signatures: usize) -> Warning {
 pub enum FindingKind {
     /// The input has no signature, or not all of them.
     NotSigned,
+    /// The script asks for a later lock than the transaction has.
+    Locked,
     /// A hash type other than ALL.
     HashType,
-    /// `mt` cannot tell, or the script fails for another reason.
+    /// `mt` cannot tell.
     Doubt,
 }
 
@@ -2856,15 +2877,15 @@ pub fn claimed_scripts(psbt: &bitcoin::Psbt) -> BTreeSet<usize> {
         .collect()
 }
 
-/// What `encode` warns of and does not refuse, for each input: what `mt` cannot tell
-/// of its signatures, or that its script fails with what it holds. One warning for
-/// an input at most. All scripts are walked by [`satisfy`], under its limits, and the
+/// For each input what `mt` cannot tell of its signatures, or that its script fails
+/// with what it holds or can never run (`encode` refuses the second, `script_holds_guard`). One finding
+/// for an input at most. All scripts are walked by [`satisfy`], under its limits, and the
 /// work they may take is that of the whole transaction.
 pub fn signature_doubts(
     tx: &Transaction,
     spent: &[Option<bitcoin::ScriptBuf>],
 ) -> Vec<SignatureFinding> {
-    let mut work = satisfy::Work::default();
+    let mut work = satisfy::Work::of(tx);
     tx.input
         .iter()
         .enumerate()
@@ -2906,6 +2927,21 @@ fn signature_doubt(
                 format!("mt cannot judge the script of input {n}."),
                 "The scripts of this transaction take more steps than mt runs, so mt does not \
                  know whether this input is fully signed. Confirm it in the signing wallet.",
+            ));
+        }
+        satisfy::Verdict::Locked => {
+            return Some((
+                FindingKind::Locked,
+                Warning::new(
+                    format!(
+                        "input {n}: its script asks for a later lock than this transaction has."
+                    ),
+                    "The transaction names its own lock: nLockTime, or the sequence number of \
+                     the input. It is earlier than the lock that the script checks, or of \
+                     another kind, or switched off. Waiting does not mend that, so no node \
+                     will ever accept this transaction. Set the lock in the wallet, sign \
+                     again, then encode the finalized PSBT.",
+                ),
             ));
         }
         satisfy::Verdict::Fails => {}
@@ -3365,13 +3401,15 @@ fn stream_output_matches(fd: i32, input: mnemonic_io_lib::write::Endpoint<'_>) -
 /// §8.2i — the output is never one of the inputs (FIX_bh1119_mt_output_writes
 /// Q1). `output` is `encode`'s or `repair`'s `--out` (else standard output) or
 /// the standard output of `decode` and `inspect`; `input` is `--in`, else standard input, or
-/// `None` when argv material was admitted and there is no input to compare.
+/// `None` when argv material was admitted and there is no input to compare. `flag` is the
+/// one that names the input: `--in`, or `encode`'s `--parent`.
 /// Identity is `mnemonic_io_lib::write::same_file`'s (dev and ino, symlinks
 /// followed, hard links equal).
 pub fn same_file_guard(
     verb: &str,
     output: mnemonic_io_lib::write::Endpoint<'_>,
     input: Option<mnemonic_io_lib::write::Endpoint<'_>>,
+    flag: &str,
 ) -> Result<(), Refusal> {
     use mnemonic_io_lib::write::{Endpoint, same_file};
     let Some(input) = input else {
@@ -3402,7 +3440,7 @@ pub fn same_file_guard(
         _ => std_name.to_string(),
     };
     let out = name(&output, "--out", "standard output");
-    let inp = name(&input, "--in", "standard input");
+    let inp = name(&input, flag, "standard input");
     let mechanism = if matches!(output, Endpoint::Path(_)) {
         "They are one file (the same path, a symlink, a hard link or a redirected stream), so \
          writing the output would replace the input mt is reading."

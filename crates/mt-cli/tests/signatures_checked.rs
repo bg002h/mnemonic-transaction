@@ -329,7 +329,12 @@ fn a_coin_in_the_mempool_counts_in_the_sum() {
     let (tx, hex, _) = made(|_| ());
     let out: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
     let vout = tx.input[0].previous_output.vout;
-    for (each, code) in [(out, OK), (out / tx.input.len() as u64 - 1, INVALID)] {
+    for (each, code) in [
+        (out, OK),
+        // Over 10,000 sat/vB, and under the rate at which `encode` refuses.
+        (out + 3_000_000, OK),
+        (out / tx.input.len() as u64 - 1, INVALID),
+    ] {
         let each = bitcoin::Amount::from_sat(each).to_btc();
         let parent = format!(r#"{{"vout": [{{"n": {vout}, "value": {each:.8}}}]}}"#);
         let dir = Node::core(SAME, "exit 0").with_transaction(&parent);
@@ -338,6 +343,7 @@ fn a_coin_in_the_mempool_counts_in_the_sum() {
         assert_eq!(err.contains("inputs total only"), code != OK, "{err}");
         // The rate would name the amount that the report does not.
         assert!(!err.contains("fee rate is"), "{err}");
+        assert!(!err.contains("the fee is HIGH"), "{err}");
     }
     // A typed amount does not go before the one that the node has proved.
     let parent = format!(r#"{{"vout": [{{"n": {vout}, "value": 0.00000001}}]}}"#);
@@ -538,12 +544,16 @@ fn verify_says_that_a_coin_may_be_spent_already() {
     for args in [&[][..], &["--transaction", path]] {
         let err = raw(args);
         assert!(err.contains(SPENT), "{err}");
-        assert!(err.find("signatures not checked:") < err.find(SPENT), "{err}");
+        assert!(
+            err.find("signatures not checked:") < err.find(SPENT),
+            "{err}"
+        );
         assert!(!err.contains(OTHER), "{err}");
         assert!(!err.contains("\n\n\n"), "{err}");
     }
-    assert!(raw(&["--transaction", path])
-        .ends_with(&format!("{SPENT}  --transaction matches, on the full txid.\n")));
+    assert!(raw(&["--transaction", path]).ends_with(&format!(
+        "{SPENT}  --transaction matches, on the full txid.\n"
+    )));
 
     // Another reason why nobody checked, and signatures that were checked.
     for (_, _, err) in [

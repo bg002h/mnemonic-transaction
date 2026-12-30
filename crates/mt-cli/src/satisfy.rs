@@ -6,8 +6,10 @@
 //! `multi_a` with a signature too few looks like, or an `and` of two keys with one
 //! of them signed, or a public key hash with a signature and no public key.
 //!
-//! It never says that a transaction is good. A lock opcode passes here (the report
-//! names the locks). An opcode this does not know, wherever it stands, ends the walk
+//! The other certain thing is a lock opcode that asks for more than the transaction's
+//! own lock: no waiting mends that. A lock that has only not passed yet is no failure.
+//!
+//! It never says that a transaction is good. An opcode this does not know, wherever it stands, ends the walk
 //! without an answer: it may be one that succeeds.
 //!
 //! Where the spent output is known (a PSBT, a node), its hash is checked too; where
@@ -21,7 +23,7 @@
 use crate::validate::{SigCtx, sig_shape};
 use bitcoin::hashes::{Hash, hash160, ripemd160, sha256, sha256d};
 use bitcoin::script::Instruction;
-use bitcoin::{Script, ScriptBuf, TxIn, Witness};
+use bitcoin::{Script, ScriptBuf, Sequence, Transaction, TxIn, Witness};
 
 // Bitcoin Core 31.1, src/script/script.h and interpreter.h.
 /// `MAX_SCRIPT_ELEMENT_SIZE`: the bytes of one item.
@@ -40,19 +42,49 @@ const SIGNATURE_WEIGHT: i64 = 50;
 
 /// The work that is left for one transaction, over all its inputs, in bytes copied. A
 /// step is taken as 64 of them, a hash as 16 for each byte it reads. The whole is
-/// about a second.
-pub struct Work(u64);
-
-impl Default for Work {
-    fn default() -> Self {
-        Work(1 << 30)
-    }
+/// about a second. With it go the locks that the transaction itself carries.
+pub struct Work {
+    left: u64,
+    version: i32,
+    lock_time: u32,
+    /// Of the input that is walked.
+    sequence: Sequence,
 }
 
 impl Work {
+    pub fn of(tx: &Transaction) -> Self {
+        Work {
+            left: 1 << 30,
+            version: tx.version.0,
+            lock_time: tx.lock_time.to_consensus_u32(),
+            sequence: Sequence::MAX,
+        }
+    }
+
+    /// BIP-65: may a script that asks for the lock `n` run in this transaction, at
+    /// whatever time? Heights and times are not compared with each other.
+    fn meets_lock_time(&self, n: i64) -> bool {
+        const FIRST_TIME: i64 = 500_000_000;
+        let own = i64::from(self.lock_time);
+        (n < FIRST_TIME) == (own < FIRST_TIME) && n <= own && self.sequence != Sequence::MAX
+    }
+
+    /// BIP-112: the same for a relative lock.
+    fn meets_sequence(&self, n: i64) -> bool {
+        const OFF: i64 = 1 << 31;
+        const TIME: i64 = 1 << 22;
+        const COUNTED: i64 = 0xffff;
+        let own = i64::from(self.sequence.0);
+        n & OFF != 0
+            || self.version as u32 >= 2
+                && own & OFF == 0
+                && n & TIME == own & TIME
+                && n & COUNTED <= own & COUNTED
+    }
+
     fn step(&mut self, bytes: usize) -> Result<(), Stop> {
-        let left = self.0.checked_sub(64 + bytes as u64);
-        self.0 = left.unwrap_or(0);
+        let left = self.left.checked_sub(64 + bytes as u64);
+        self.left = left.unwrap_or(0);
         left.map(|_| ()).ok_or(Stop::TooMuch)
     }
 }
@@ -74,6 +106,8 @@ pub enum Verdict {
     /// It fails, even if every signature that is there is good: one is missing, or they
     /// do not fit the script.
     Fails,
+    /// It asks for a later lock than the transaction has, so it can never succeed.
+    Locked,
     /// `mt` cannot tell.
     Unknown,
     /// The [`Work`] was used up before there was an answer.
@@ -98,6 +132,7 @@ impl Rules {
 
 /// Walk input `input`; `spent` is the script of the output it spends, if known.
 pub fn verdict(input: &TxIn, spent: Option<&Script>, work: &mut Work) -> Verdict {
+    work.sequence = input.sequence;
     // Core runs the scriptSig first, as a script of its own.
     if input.script_sig.len() > MAX_SCRIPT {
         return Verdict::Fails;
@@ -340,6 +375,7 @@ fn constant(op: u8) -> Option<Vec<u8>> {
 /// Why a walk ends before the script does.
 enum Stop {
     Fails,
+    Locked,
     Unknown,
     TooMuch,
 }
@@ -418,6 +454,7 @@ fn walk(script: &Script, items: Vec<Vec<u8>>, rules: Rules, work: &mut Work) -> 
         stack: items,
         alt: Vec::new(),
     };
+    let mut failed = Verdict::Fails;
     match w.run(script) {
         // A witness must leave exactly one item (BIP-141, BIP-342).
         Ok(()) if w.stack.last().is_some_and(|e| truth(e)) => {
@@ -426,11 +463,12 @@ fn walk(script: &Script, items: Vec<Vec<u8>>, rules: Rules, work: &mut Work) -> 
             }
         }
         Ok(()) | Err(Stop::Fails) => {}
+        Err(Stop::Locked) => failed = Verdict::Locked,
         Err(Stop::Unknown) => return Verdict::Unknown,
         Err(Stop::TooMuch) => return Verdict::TooMuch,
     }
     if knows_every_opcode(script) {
-        Verdict::Fails
+        failed
     } else {
         Verdict::Unknown
     }
@@ -474,15 +512,13 @@ impl Walk<'_> {
     /// minimal is left without an answer.
     fn pop_number(&mut self) -> Result<i64, Stop> {
         let e = self.pop()?;
-        match e.as_slice() {
-            [] => Ok(0),
-            [.., 0x00 | 0x80] => match e.as_slice() {
-                [.., before, _] if before & 0x80 != 0 && e.len() <= 4 => Ok(number(&e)),
-                _ => Err(Stop::Unknown),
-            },
-            _ if e.len() <= 4 => Ok(number(&e)),
-            _ => Err(Stop::Unknown),
-        }
+        minimal(&e, 4).ok_or(Stop::Unknown)
+    }
+
+    /// The number a lock opcode reads, which stays on the stack: up to 5 bytes.
+    fn lock_asked(&self) -> Result<i64, Stop> {
+        let e = self.stack.last().ok_or(Stop::Fails)?;
+        minimal(e, 5).ok_or(Stop::Unknown)
     }
 
     fn push_number(&mut self, n: i64) {
@@ -622,8 +658,20 @@ impl Walk<'_> {
             return Ok(());
         }
         match op {
-            // OP_NOP; the locks are the report's.
-            0x61 | 0xb1 | 0xb2 => {}
+            // OP_NOP
+            0x61 => {}
+            // OP_CHECKLOCKTIMEVERIFY, OP_CHECKSEQUENCEVERIFY
+            0xb1 | 0xb2 => {
+                let n = self.lock_asked()?;
+                let met = if op == 0xb1 {
+                    self.work.meets_lock_time(n)
+                } else {
+                    self.work.meets_sequence(n)
+                };
+                if n < 0 || !met {
+                    return Err(Stop::Locked);
+                }
+            }
             0x69 => {
                 let e = self.pop()?;
                 self.verify(truth(&e))?;
@@ -723,7 +771,18 @@ impl Walk<'_> {
     }
 }
 
-/// A minimal script number of 1 to 4 bytes.
+/// A script number of at most `most` bytes, if it is minimal.
+fn minimal(e: &[u8], most: usize) -> Option<i64> {
+    match e {
+        [] => Some(0),
+        _ if e.len() > most => None,
+        [.., before, 0x00 | 0x80] if before & 0x80 != 0 => Some(number(e)),
+        [.., 0x00 | 0x80] => None,
+        _ => Some(number(e)),
+    }
+}
+
+/// A minimal script number of 1 to 5 bytes.
 fn number(e: &[u8]) -> i64 {
     let mut n = 0i64;
     for (i, b) in e.iter().enumerate() {

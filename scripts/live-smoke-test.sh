@@ -78,9 +78,29 @@ grep -q "STATUS    LIVE" "$WORK/enc.err" || { echo "FAIL: the node did not repor
 echo "   $n strings, STATUS LIVE"
 
 echo "== 2. verify =="
-"$MT" verify --in "$WORK/plates.txt" 2>"$WORK/ver.err" >/dev/null || fail_step verify $? "$WORK/ver.err"
+"$MT" verify --bitcoin-cli "$RT" --in "$WORK/plates.txt" 2>"$WORK/ver.err" >/dev/null || fail_step verify $? "$WORK/ver.err"
 grep -q "transaction re-derives" "$WORK/ver.err" || { echo "FAIL: no re-derivation"; exit 1; }
 sed 's/^/   /' "$WORK/ver.err" | head -1
+for f in enc ver; do
+  grep -q "signatures checked: Bitcoin Core accepts every one of them." "$WORK/$f.err" \
+    || { echo "FAIL: the node did not judge the signatures ($f)"; sed 's/^/   /' "$WORK/$f.err"; exit 1; }
+done
+# One wrong digit in the first signature of the witness.
+"$MT" decode --offline --in "$WORK/plates.txt" >"$WORK/good.hex" 2>/dev/null
+python3 - "$WORK" <<'PY'
+import sys
+work = sys.argv[1]
+h = open(f"{work}/good.hex").read().strip()
+found = [h.find(x) for x in ("024730", "024830", "0140", "0141") if x in h]
+if not found:
+    sys.exit("FAIL: no signature found in the witness; fund a segwit or taproot address.")
+at = min(found) + 24
+open(f"{work}/bad.hex", "w").write(h[:at] + ("1" if h[at] == "0" else "0") + h[at + 1:])
+PY
+rc=0; "$MT" encode --bitcoin-cli "$RT" --in "$WORK/bad.hex" >"$WORK/bad.out" 2>"$WORK/bad.err" || rc=$?
+[ "$rc" = 1 ] && grep -q "Bitcoin Core does not accept the signing data" "$WORK/bad.err" \
+  || { echo "FAIL: a wrong signature was not refused (exit $rc)"; sed 's/^/   /' "$WORK/bad.err"; exit 1; }
+echo "   the node checked the signatures, and refused one wrong digit"
 
 echo "== 3. inspect, with the node =="
 "$MT" inspect --bitcoin-cli "$RT" --in "$WORK/plates.txt" >"$WORK/ins.out" 2>"$WORK/ins.err" || fail_step inspect $? "$WORK/ins.err"

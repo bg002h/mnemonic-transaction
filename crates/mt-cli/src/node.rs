@@ -190,6 +190,73 @@ pub enum Utxo {
     Unanswered,
 }
 
+/// What Bitcoin Core says of the signing data of one transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signatures {
+    /// Core accepts every input with exactly the data it has.
+    Right,
+    /// The node has every coin, and Core does not accept these inputs, counted
+    /// from 0. Empty where Core does not name one.
+    Wrong(Vec<usize>),
+    /// Nothing is known of them, and why.
+    NotChecked(NotChecked),
+}
+
+/// Why [`Signatures::NotChecked`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotChecked {
+    /// `--offline`, or no `bitcoin-cli` that answers.
+    NoNode,
+    /// The transaction itself is in a block, so its coins are gone.
+    Confirmed,
+    /// The node lacks a coin that the transaction spends.
+    NoCoin,
+    /// Bitcoin Core before 22.0. **Never asked there**: with a taproot input,
+    /// `signrawtransactionwithkey` stops the whole of Bitcoin Core 0.21.
+    OldCore,
+    /// Bitcoin Core before 28.0, and an input spends a pay-to-anchor output, which
+    /// needs no signature. Such a Core does not know that kind.
+    OldCoreAnchor,
+    /// A call failed, or its reply could not be used.
+    NoAnswer,
+}
+
+impl Signatures {
+    /// The one line that `encode` and `verify` print.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Right => {
+                "signatures checked: Bitcoin Core accepts every one of them.".to_string()
+            }
+            Self::Wrong(_) => "signatures checked: Bitcoin Core does not accept them.".to_string(),
+            Self::NotChecked(why) => format!("signatures not checked: {}.", why.reason()),
+        }
+    }
+}
+
+impl NotChecked {
+    /// Why, as the end of a sentence.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::NoNode if is_offline() => "--offline was given",
+            Self::NoNode => "no bitcoind reachable",
+            Self::Confirmed => "this transaction is already in a block",
+            Self::NoCoin => {
+                "the node does not have every coin this transaction spends (spent, not seen yet, or another network)"
+            }
+            Self::OldCore => "that needs Bitcoin Core 22.0 or newer",
+            Self::OldCoreAnchor => "a pay-to-anchor input needs Bitcoin Core 28.0 or newer",
+            Self::NoAnswer => "the node gave no usable answer",
+        }
+    }
+}
+
+/// `getnetworkinfo`'s number for Bitcoin Core 22.0, the first that can judge a
+/// taproot signature here.
+const FIRST_CORE_WITH_TAPROOT: u64 = 220_000;
+/// The same for 28.0, the first that knows a pay-to-anchor output.
+const FIRST_CORE_WITH_ANCHORS: u64 = 280_000;
+
 /// Answers scoped to one transaction and one node. Share spendability
 /// observations across the encode decision and the printed report, including
 /// negative and failed replies. This does not freeze the chain between RPCs.
@@ -197,7 +264,7 @@ pub(crate) struct Readings<'a> {
     pub(crate) node: &'a Node,
     index: Option<bool>,
     chain: Option<ChainReply>,
-    transactions: std::collections::BTreeMap<String, (ParentState, OutputScripts)>,
+    transactions: std::collections::BTreeMap<String, Found>,
     outputs: std::collections::BTreeMap<(String, u32), (Utxo, Option<bitcoin::ScriptBuf>)>,
 }
 
@@ -221,10 +288,21 @@ impl<'a> Readings<'a> {
     }
 
     pub(crate) fn is_confirmed(&mut self, txid: &str) -> ParentState {
-        self.transaction(txid).0
+        self.transaction(txid).state
     }
 
-    fn transaction(&mut self, txid: &str) -> &(ParentState, OutputScripts) {
+    /// The wtxid of a transaction that the node has, by the node's word.
+    pub(crate) fn wtxid(&mut self, txid: &str) -> Option<String> {
+        self.transaction(txid).wtxid.clone()
+    }
+
+    /// The amount of an output in the transaction that made it, for a coin that is not
+    /// in a block yet.
+    pub(crate) fn parent_value(&mut self, txid: &str, vout: u32) -> Option<u64> {
+        self.transaction(txid).values.get(&vout).copied()
+    }
+
+    fn transaction(&mut self, txid: &str) -> &Found {
         self.transactions
             .entry(txid.to_owned())
             .or_insert_with(|| self.node.transaction(txid))
@@ -234,7 +312,7 @@ impl<'a> Readings<'a> {
     // confirmed. Refresh only that fact before inferring a competing spend.
     pub(crate) fn recheck_own(&mut self, txid: &str) -> ParentState {
         let read = self.node.transaction(txid);
-        let state = read.0;
+        let state = read.state;
         self.transactions.insert(txid.to_owned(), read);
         state
     }
@@ -247,19 +325,55 @@ impl<'a> Readings<'a> {
             .clone()
     }
 
+    /// Whether the node has an unspent output of this transaction in a block. The first
+    /// hundred are looked at: each is a call.
+    pub(crate) fn has_a_coin_of(&mut self, txid: &str, outputs: usize) -> bool {
+        (0..outputs.min(100) as u32).any(|k| matches!(self.coin(txid, k).0, Utxo::Unspent(_)))
+    }
+
+    /// Without a synced transaction index: the first of these coins that is gone though
+    /// the transaction that made it is in a block. What shows that is another output of
+    /// it, so a coin whose transaction has none left is not found. At most ten
+    /// transactions are looked at in one call, since each is up to a hundred questions.
+    pub(crate) fn gone_from_a_block(
+        &mut self,
+        coins: &[bitcoin::OutPoint],
+    ) -> Option<bitcoin::OutPoint> {
+        let mut looked_at = std::collections::BTreeSet::new();
+        coins.iter().copied().find(|c| {
+            let txid = c.txid.to_string();
+            if c.is_null() || self.coin(&txid, c.vout).0 != Utxo::Null {
+                return false;
+            }
+            match self.is_confirmed(&txid) {
+                ParentState::Confirmed => true,
+                ParentState::InMempool | ParentState::Unanswered => false,
+                ParentState::NotFound => {
+                    looked_at.insert(c.txid);
+                    looked_at.len() <= 10 && self.has_a_coin_of(&txid, 100)
+                }
+            }
+        })
+    }
+
     /// The script of an output, by the node's word: from the coin where the node has
     /// it, else from the transaction that made it, which the node may know after the
     /// coin was spent or before it confirms.
     pub(crate) fn spent_script(&mut self, txid: &str, vout: u32) -> Option<bitcoin::ScriptBuf> {
         match self.coin(txid, vout) {
-            (Utxo::Null, _) => self.transaction(txid).1.get(&vout).cloned(),
+            (Utxo::Null, _) => self.transaction(txid).scripts.get(&vout).cloned(),
             (_, script) => script,
         }
     }
 }
 
-/// The script of each output of a transaction, by its index.
-type OutputScripts = std::collections::BTreeMap<u32, bitcoin::ScriptBuf>;
+/// What a node says of one transaction. The maps go by the index of the output.
+struct Found {
+    state: ParentState,
+    scripts: std::collections::BTreeMap<u32, bitcoin::ScriptBuf>,
+    values: std::collections::BTreeMap<u32, u64>,
+    wtxid: Option<String>,
+}
 
 impl Node {
     /// Locate `bitcoin-cli`. Absent or not runnable is **not a refusal** —
@@ -384,6 +498,145 @@ impl Node {
         }
     }
 
+    /// Are the signatures of `tx` right? Core is given the transaction and **no
+    /// key**, so it can only judge the data that is there; it signs nothing, keeps
+    /// nothing and sends nothing. A lock that has not passed yet does not matter.
+    ///
+    /// Three traps, each seen on Bitcoin Core 32.1 (0.21.1 for the first):
+    /// 1. 0.21 stops altogether on a taproot input, so the version comes first.
+    /// 2. `complete` speaks of the transaction in the reply. Where the data here is
+    ///    wrong and a script needs no key, Core puts its own in, and says `true`.
+    /// 3. Where one coin is missing, Core calls a good taproot signature on another
+    ///    input wrong. So nothing is wrong unless the node has every coin.
+    ///
+    /// `known` holds the coins that `--parent` proved, by input. Core is told of those
+    /// that it does not have; the second answer names their inputs.
+    pub fn signatures(
+        &self,
+        tx: &bitcoin::Transaction,
+        known: &[Option<crate::parents::Coin>],
+    ) -> (Signatures, Vec<usize>) {
+        let mut told = Vec::new();
+        let said = self.judge(tx, known, &mut told);
+        (said, told)
+    }
+
+    fn judge(
+        &self,
+        tx: &bitcoin::Transaction,
+        known: &[Option<crate::parents::Coin>],
+        told: &mut Vec<usize>,
+    ) -> Signatures {
+        use bitcoin::consensus::encode::serialize_hex;
+        let no_answer = Signatures::NotChecked(NotChecked::NoAnswer);
+        let Some(info) = self.answer(&["getnetworkinfo"]) else {
+            return no_answer;
+        };
+        let version = serde_json::from_str::<serde_json::Value>(&info)
+            .ok()
+            .and_then(|v| v.get("version")?.as_u64());
+        let version = match version {
+            None => return unusable(no_answer),
+            Some(v) if v < FIRST_CORE_WITH_TAPROOT => {
+                return Signatures::NotChecked(NotChecked::OldCore);
+            }
+            Some(v) => v,
+        };
+        let hex = serialize_hex(tx);
+        // What Core answers, and whether that is an acceptance of these very bytes.
+        let ask = |coins: &str| -> Option<(bool, serde_json::Value)> {
+            let mut call = vec!["signrawtransactionwithkey", &hex, "[]"];
+            if coins != "[]" {
+                call.push(coins);
+            }
+            let reply = self.answer(&call)?;
+            let Ok(reply) = serde_json::from_str::<serde_json::Value>(&reply) else {
+                return unusable(None);
+            };
+            let (Some(complete), Some(back)) = (
+                reply.get("complete").and_then(serde_json::Value::as_bool),
+                reply.get("hex").and_then(serde_json::Value::as_str),
+            ) else {
+                return unusable(None);
+            };
+            let right = complete && back.eq_ignore_ascii_case(&hex);
+            Some((right, reply))
+        };
+        match ask("[]") {
+            None => return no_answer,
+            Some((true, _)) => return Signatures::Right,
+            Some((false, _)) => {}
+        }
+        // Core does not accept it. That is a verdict only where the node has every
+        // coin, with the mempool or without it.
+        let coin_at = |at: bitcoin::OutPoint| -> Option<Option<String>> {
+            let (txid, vout) = (at.txid.to_string(), at.vout.to_string());
+            for mempool in ["false", "true"] {
+                let s = self.answer(&["gettxout", &txid, &vout, mempool])?;
+                if !s.is_empty() && s != "null" {
+                    return Some(Some(s));
+                }
+            }
+            Some(None)
+        };
+        let mut coins = Vec::new();
+        for (n, i) in tx.input.iter().enumerate() {
+            let Some(coin) = coin_at(i.previous_output) else {
+                return no_answer;
+            };
+            let script = match (coin, known.get(n)) {
+                (Some(coin), _) => serde_json::from_str(&coin).ok().and_then(|v| script_of(&v)),
+                (None, Some(Some(made))) => {
+                    let Some(coin) = prevtx(i, &made.out) else {
+                        return Signatures::Wrong(vec![n]);
+                    };
+                    told.push(n);
+                    coins.push(coin);
+                    Some(made.out.script_pubkey.clone())
+                }
+                (None, _) => return Signatures::NotChecked(NotChecked::NoCoin),
+            };
+            // Before 28.0 Core calls the empty spend of a pay-to-anchor output wrong.
+            if version < FIRST_CORE_WITH_ANCHORS
+                && script.is_some_and(|s| crate::satisfy::is_pay_to_anchor(&s))
+            {
+                return Signatures::NotChecked(NotChecked::OldCoreAnchor);
+            }
+        }
+        // Asked again, now that every coin is known to be there: one may have come
+        // between the first question and the coins, and then the first "no" was of that.
+        let reply = match ask(&serde_json::Value::from(coins).to_string()) {
+            None => return no_answer,
+            Some((true, _)) => return Signatures::Right,
+            Some((false, reply)) => reply,
+        };
+        // And the coins once more: where one is gone, this payment may have come into a
+        // block just now, and the second "no" was of that. Core was told of the others.
+        for (n, i) in tx.input.iter().enumerate() {
+            if told.contains(&n) {
+                continue;
+            }
+            match coin_at(i.previous_output) {
+                None => return no_answer,
+                Some(None) => return Signatures::NotChecked(NotChecked::NoCoin),
+                Some(Some(_)) => {}
+            }
+        }
+        let named = reply.get("errors").and_then(serde_json::Value::as_array);
+        let wrong = (0..tx.input.len())
+            .filter(|&n| {
+                let at = tx.input[n].previous_output;
+                named.into_iter().flatten().any(|e| {
+                    e.get("txid").and_then(serde_json::Value::as_str)
+                        == Some(at.txid.to_string().as_str())
+                        && e.get("vout").and_then(serde_json::Value::as_u64)
+                            == Some(u64::from(at.vout))
+                })
+            })
+            .collect();
+        Signatures::Wrong(wrong)
+    }
+
     /// The chain's current **median-time-past**.
     ///
     /// §8.4's *"compare like with like"*: a timestamp `nLockTime` is compared
@@ -465,9 +718,15 @@ impl Node {
     /// someone else took the money — which is why `DEAD` requires this and not
     /// the weaker question.
     ///
-    /// With it come the scripts of its outputs, where the reply holds them.
-    fn transaction(&self, txid: &str) -> (ParentState, OutputScripts) {
-        let without = |s: ParentState| (s, OutputScripts::new());
+    /// With it come its wtxid and the scripts and amounts of its outputs, where the
+    /// reply holds them.
+    fn transaction(&self, txid: &str) -> Found {
+        let without = |state: ParentState| Found {
+            state,
+            scripts: Default::default(),
+            values: Default::default(),
+            wtxid: None,
+        };
         let json = match self.call(&["getrawtransaction", txid, "true"]) {
             Reply::Failed(Some(5)) => return without(ParentState::NotFound),
             Reply::Failed(_) => return without(ParentState::Unanswered),
@@ -482,15 +741,59 @@ impl Node {
             Some(Some(_)) => ParentState::Confirmed,
             Some(None) => return unusable(without(ParentState::Unanswered)),
         };
-        let scripts = o
-            .get("vout")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| Some((u32::try_from(v.get("n")?.as_u64()?).ok()?, script_of(v)?)))
-            .collect();
-        (state, scripts)
+        let mut found = without(state);
+        found.wtxid = o
+            .get("hash")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let outputs = o.get("vout").and_then(serde_json::Value::as_array);
+        for v in outputs.into_iter().flatten() {
+            let n = v.get("n").and_then(serde_json::Value::as_u64);
+            let Some(n) = n.and_then(|n| u32::try_from(n).ok()) else {
+                continue;
+            };
+            found.scripts.extend(script_of(v).map(|s| (n, s)));
+            found
+                .values
+                .extend(extract_value_sats(v).map(|sat| (n, sat)));
+        }
+        found
     }
+}
+
+/// A coin as `signrawtransactionwithkey` takes one that the node does not have. For a
+/// script hash Core wants the script as well, which the input itself holds as the last
+/// item of its scriptSig and of its witness. `None` where that is not the script that the
+/// coin names: Core would refuse the call, and the input can never be valid.
+fn prevtx(input: &bitcoin::TxIn, coin: &bitcoin::TxOut) -> Option<serde_json::Value> {
+    use bitcoin::script::{Instruction, Script};
+    let mut script = coin.script_pubkey.as_script();
+    let mut v = serde_json::json!({
+        "txid": input.previous_output.txid.to_string(),
+        "vout": input.previous_output.vout,
+        "scriptPubKey": script.to_hex_string(),
+        "amount": coin.value.to_string_in(bitcoin::Denomination::Bitcoin),
+    });
+    if script.is_p2sh() {
+        let Some(Ok(Instruction::PushBytes(redeem))) = input.script_sig.instructions().last()
+        else {
+            return None;
+        };
+        let redeem = Script::from_bytes(redeem.as_bytes());
+        if redeem.to_p2sh() != *script {
+            return None;
+        }
+        v["redeemScript"] = redeem.to_hex_string().into();
+        script = redeem;
+    }
+    if script.is_p2wsh() {
+        let witness = Script::from_bytes(input.witness.last()?);
+        if witness.to_p2wsh() != *script {
+            return None;
+        }
+        v["witnessScript"] = witness.to_hex_string().into();
+    }
+    Some(v)
 }
 
 /// The output script in `gettxout`'s JSON, or in one `vout` of
@@ -552,5 +855,76 @@ mod tests {
             extract_value_sats(&serde_json::from_str(r#"{"bestblock":"0000"}"#).unwrap()),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod told_coins {
+    use super::prevtx;
+    use bitcoin::script::{Builder, PushBytesBuf};
+    use bitcoin::{Amount, ScriptBuf, TxIn, TxOut, Witness};
+
+    fn told(
+        coin: &ScriptBuf,
+        redeem: Option<&ScriptBuf>,
+        witness: &[&[u8]],
+    ) -> Option<[String; 2]> {
+        let mut input = TxIn::default();
+        if let Some(redeem) = redeem {
+            let push = PushBytesBuf::try_from(redeem.to_bytes()).unwrap();
+            input.script_sig = Builder::new().push_int(0).push_slice(push).into_script();
+        }
+        input.witness = Witness::from_slice(witness);
+        let value = Amount::from_sat(150_000_001);
+        let script_pubkey = coin.clone();
+        let v = prevtx(
+            &input,
+            &TxOut {
+                value,
+                script_pubkey,
+            },
+        )?;
+        assert_eq!(v["scriptPubKey"], coin.to_hex_string());
+        assert_eq!(v["amount"], "1.50000001");
+        Some(["redeemScript", "witnessScript"].map(|k| v[k].as_str().unwrap_or("").to_owned()))
+    }
+
+    /// Core refuses the call for a script hash without its script.
+    #[test]
+    fn core_is_told_the_scripts_of_a_script_hash() {
+        // Any script does: only the hash is compared.
+        let script = ScriptBuf::from_hex(
+            "5121020202020202020202020202020202020202020202020202020202020202020202025151ae",
+        )
+        .unwrap();
+        let other = ScriptBuf::from_hex("51").unwrap();
+        let (raw, hex) = (script.as_bytes(), script.to_hex_string());
+        let nested = script.to_p2wsh();
+        let key_hash = ScriptBuf::from_hex(&format!("0014{}", "07".repeat(20))).unwrap();
+        let s = String::new;
+        let rows = [
+            (script.to_p2sh(), Some(&script), vec![], [hex.clone(), s()]),
+            (
+                nested.to_p2sh(),
+                Some(&nested),
+                vec![raw],
+                [nested.to_hex_string(), hex.clone()],
+            ),
+            (
+                key_hash.to_p2sh(),
+                Some(&key_hash),
+                vec![raw],
+                [key_hash.to_hex_string(), s()],
+            ),
+            (nested.clone(), None, vec![raw], [s(), hex]),
+            (key_hash.clone(), None, vec![raw], [s(), s()]),
+        ];
+        for (coin, redeem, witness, want) in rows {
+            assert_eq!(told(&coin, redeem, &witness), Some(want), "{coin}");
+        }
+        assert_eq!(told(&script.to_p2sh(), Some(&other), &[]), None);
+        assert_eq!(told(&script.to_p2sh(), None, &[]), None);
+        assert_eq!(told(&nested, None, &[other.as_bytes()]), None);
+        assert_eq!(told(&nested, None, &[]), None);
     }
 }
