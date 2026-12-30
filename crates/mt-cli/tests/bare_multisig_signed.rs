@@ -149,7 +149,7 @@ fn mt_bare_multisig_signed_vectors_agree_with_bitcoin_core() {
 fn strings_of(hex: &str) -> String {
     let bytes = hex_to_bytes(hex);
     let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&bytes).unwrap();
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string())
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string())
         .unwrap()
         .join("\n")
 }

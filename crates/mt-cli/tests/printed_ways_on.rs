@@ -64,7 +64,7 @@ fn hex(tx: &bitcoin::Transaction) -> String {
 /// The strings of `tx`, as an `mt` that did not check signatures engraved them.
 fn strings(tx: &bitcoin::Transaction) -> Vec<String> {
     let bytes = bitcoin::consensus::serialize(tx);
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string()).unwrap()
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string()).unwrap()
 }
 
 /// `(stdout, stderr, exit code)`.
@@ -183,7 +183,7 @@ fn the_umask_way_on_works_as_printed() {
     std::fs::write(&input, hex(&tx)).unwrap();
     let set = dir.path().join("set.txt");
     std::fs::write(&set, strings(&tx).join("\n")).unwrap();
-    for (verb, from, first) in [("encode", &input, REFUSED), ("decode", &set, OK)] {
+    for (verb, from, first) in [("encode --offline", &input, REFUSED), ("decode", &set, OK)] {
         let sh = |umask: &str, name: &str| {
             std::process::Command::new("/bin/sh")
                 .current_dir(dir.path())
@@ -197,12 +197,13 @@ fn the_umask_way_on_works_as_printed() {
                 .output()
                 .unwrap()
         };
-        let one = format!("{verb}.1");
+        let name = verb.split(' ').next().unwrap();
+        let one = format!("{name}.1");
         let o = sh("022", &one);
         assert_eq!(o.status.code(), Some(first));
         let way = umask_way(&String::from_utf8_lossy(&o.stderr));
         let again = if way.contains("NEW file") {
-            format!("{verb}.2")
+            format!("{name}.2")
         } else {
             one
         };
@@ -350,7 +351,7 @@ fn the_paste_invitation_names_the_longest_line_a_terminal_gives() {
     tx.output.resize(400, output);
     let pasted = hex(&tx);
     assert!(pasted.len() > 4_095);
-    let (_, err, rc) = run(&["encode"], &pasted);
+    let (_, err, rc) = run(&["encode", "--offline"], &pasted);
     assert_eq!(rc, Some(OK), "by a pipe: {err}");
 
     let dir = tempfile::tempdir().unwrap();

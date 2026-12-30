@@ -59,7 +59,7 @@ fn hex(tx: &Transaction) -> String {
 
 fn strings(tx: &Transaction) -> String {
     let bytes = bitcoin::consensus::serialize(tx);
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string())
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string())
         .unwrap()
         .join("\n")
 }
@@ -184,14 +184,18 @@ fn coins_in_an_op_return_are_warned_of() {
     both_ways("decode", None, &set, says);
     both_ways("inspect", None, &set, says);
     both_ways("inspect", None, &raw, says);
-    for (verb, input) in [("encode", &raw), ("verify", &set), ("repair", &set)] {
-        let (_, err, code) = run(&[verb], None, input.as_bytes());
+    for (args, input) in [
+        (&["encode", "--offline"][..], &raw),
+        (&["verify"], &set),
+        (&["repair"], &set),
+    ] {
+        let (_, err, code) = run(args, None, input.as_bytes());
         assert_eq!(code, Some(OK), "{err}");
         assert_eq!(err.matches(&format!("WARNING: {says}")).count(), 1, "{err}");
     }
     // An OP_RETURN without coins is an ordinary one.
     tx.output[1].value = bitcoin::Amount::ZERO;
-    let (_, err, _) = run(&["encode"], None, hex(&tx).as_bytes());
+    let (_, err, _) = run(&["encode", "--offline"], None, hex(&tx).as_bytes());
     assert!(!err.contains("into an OP_RETURN"), "{err}");
 }
 
@@ -237,7 +241,7 @@ fn a_refused_redirect_does_not_say_that_the_strings_left() {
         std::fs::write(&path, "").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
-            .args(["encode", "--in"])
+            .args(["encode", "--offline", "--in"])
             .arg({
                 let f = dir.path().join("tx.hex");
                 std::fs::write(&f, hex(&payment())).unwrap();
@@ -271,7 +275,7 @@ fn a_file_that_others_can_read_is_warned_of_in_every_verb() {
         let (raw, set) = (raw.to_str().unwrap(), set.to_str().unwrap());
         let says = |flag: &str| format!("the {flag} file is mode 0644");
         for args in [
-            &["encode", "--in", raw][..],
+            &["encode", "--offline", "--in", raw][..],
             &["decode", "--in", set],
             &["decode", "--quiet", "--in", set],
             &["verify", "--in", set],
@@ -328,7 +332,12 @@ fn a_byte_order_mark_is_read_and_utf_16_is_named() {
     let file = dir.path().join("tx.txt");
     for (verb, text) in every {
         let marked = [&[0xef, 0xbb, 0xbf][..], text.as_bytes()].concat();
-        let (_, err, code) = run(&[verb], None, &marked);
+        let offline: &[&str] = if verb == "encode" {
+            &["--offline"]
+        } else {
+            &[]
+        };
+        let (_, err, code) = run(&[&[verb], offline].concat(), None, &marked);
         assert_eq!(code, Some(OK), "{verb}: {err}");
         for big in [false, true] {
             let mut wide = if big {
@@ -482,7 +491,7 @@ fn a_node_that_does_not_answer_is_named_while_mt_waits() {
 /// do what is said of it.
 #[test]
 fn the_advice_to_destroy_a_file_is_true_on_each_system() {
-    let (_, err, _) = run(&["encode"], None, hex(&payment()).as_bytes());
+    let (_, err, _) = run(&["encode", "--offline"], None, hex(&payment()).as_bytes());
     let all = flat(&err);
     for says in [
         "On Linux `shred -u <file>` overwrites it, but not on btrfs, ZFS or another file \
@@ -501,8 +510,9 @@ fn the_help_says_what_mt_does() {
     let (out, _, _) = run(&["--help"], None, b"");
     assert!(
         flat(&out).contains(
-            "Of the reasons for 8 below, mt has one: unsafe output, a file that others can \
-             read or that is also the input."
+            "Of the reasons for 8 below, mt has unsafe output: a file that others can read or \
+             that is also the input. encode gives 8 also where no Bitcoin Core could check \
+             the signatures and --offline was not given. mt has no network check"
         ),
         "{out}"
     );

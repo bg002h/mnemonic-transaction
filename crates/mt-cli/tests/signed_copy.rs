@@ -1,13 +1,14 @@
 //! The line `SIGNED COPY <8 hex>`: a check number of the whole signed transaction,
-//! the first 8 characters of its wtxid. The set number comes from the txid, which
-//! does not cover the witness, so two signings of one payment share it; this number
-//! tells them apart, and every mixture of their plates, without the file.
+//! the first 8 characters of its wtxid. Its first 5 are the set number of the strings,
+//! so two signings of one payment have two set numbers, and a mixture of their strings
+//! is refused. The line stays for a QR plate, which has no strings.
 
 use assert_cmd::Command;
 use bitcoin::hex::DisplayHex;
 use bitcoin::{ScriptBuf, Transaction};
 
 mod common;
+use common::exit::{INVALID, OK, REPAIRED};
 
 fn mt(args: &[&str], stdin: &[u8]) -> (String, String, Option<i32>) {
     let o = Command::cargo_bin("mt")
@@ -85,7 +86,7 @@ fn hex(tx: &Transaction) -> String {
 
 fn strings(tx: &Transaction) -> Vec<String> {
     let bytes = bitcoin::consensus::serialize(tx);
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string()).unwrap()
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string()).unwrap()
 }
 
 fn line(tx: &Transaction) -> String {
@@ -101,7 +102,10 @@ fn encode_verify_decode_and_inspect_print_the_same_number() {
     for tx in [payment(0x22), legacy()] {
         let (raw, set, want) = (hex(&tx), strings(&tx).join("\n"), line(&tx));
         // In the report, and in the legend that is cut.
-        for args in [&["encode"][..], &["encode", "--qr"]] {
+        for args in [
+            &["encode", "--offline"][..],
+            &["encode", "--offline", "--qr"],
+        ] {
             let (_, err, code) = mt(args, raw.as_bytes());
             assert_eq!(code, Some(0), "{err}");
             assert_eq!(times(&err, &want), 2, "{args:?}: {err}");
@@ -177,38 +181,32 @@ fn an_unfinished_psbt_has_no_number() {
     assert!(doc["signed_copy"].is_null(), "{out}");
 }
 
-/// `verify` without the file says what to do with the number, and the way on for a
-/// plate that has no such line.
+/// `verify` prints the number once, with or without the file, and says that the
+/// signatures were not checked when no node answered.
 #[test]
-fn verify_says_to_compare_the_number_with_the_plate() {
+fn verify_prints_the_number_and_what_was_not_checked() {
     let tx = payment(0x22);
     let set = strings(&tx).join("\n");
-    let (_, err, _) = mt(&["verify"], set.as_bytes());
-    let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
-    for says in [
-        "NOT CHECKED: the signatures.",
-        "Compare the SIGNED COPY number above with that line on the plate.",
-        "If the plate has no such line,",
-        "mt verify --transaction tx.psbt < typed-from-steel.txt",
-    ] {
-        assert!(flat.contains(says), "{says}: {err}");
-    }
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), hex(&tx)).unwrap();
-    let (_, err, code) = mt(
-        &["verify", "--transaction", file.path().to_str().unwrap()],
-        set.as_bytes(),
-    );
-    assert_eq!(code, Some(0), "{err}");
-    assert_eq!(times(&err, &line(&tx)), 1, "{err}");
-    assert!(!err.contains("NOT CHECKED: the signatures"), "{err}");
+    let path = file.path().to_str().unwrap();
+    for args in [&["verify"][..], &["verify", "--transaction", path]] {
+        let (_, err, code) = mt(args, set.as_bytes());
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(times(&err, &line(&tx)), 1, "{err}");
+        assert!(
+            err.contains("  signatures not checked: no bitcoind reachable.\n"),
+            "{err}"
+        );
+    }
 }
 
-/// Two signings of one payment that Bitcoin Core made, mixed plate by plate: `verify`
-/// passes every mixture, and its number is that of neither signing. A wrong correction
-/// in a signature shows the same way.
+/// Two signings of one payment that Bitcoin Core made have two set numbers. Strings of
+/// both are refused as two sets. Under ONE set number (which no encoder writes: here the
+/// strings are made with the other signing's number) every mixture is refused too, because
+/// the number covers the signatures; so is a wrong correction in a signature.
 #[test]
-fn every_mixture_of_two_signings_shows_another_number() {
+fn every_mixture_of_two_signings_is_refused() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/two_signings.json"
@@ -222,26 +220,43 @@ fn every_mixture_of_two_signings_shows_another_number() {
     let (one, two) = (of("hex_12"), of("hex_13"));
     assert_eq!(one.compute_txid(), two.compute_txid());
     let (a, b) = (strings(&one), strings(&two));
-    let differ: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-    assert_eq!(differ.len(), 4, "{differ:?}");
+    assert_ne!(a[0][4..8], b[0][4..8], "two set numbers");
     let verify = |set: &[String]| {
-        let (_, err, _) = mt(&["verify"], set.join("\n").as_bytes());
-        assert!(err.contains("mt verify: OK"), "{err}");
-        assert_eq!(err.matches("  SIGNED COPY ").count(), 1, "{err}");
-        (times(&err, &line(&one)), times(&err, &line(&two)))
+        let (_, err, code) = mt(&["verify"], set.join("\n").as_bytes());
+        (code, err)
     };
-    let all = (1u32 << differ.len()) - 1;
-    for picked in 0..=all {
+    for (set, tx) in [(&a, &one), (&b, &two)] {
+        let (code, err) = verify(set);
+        assert_eq!(code, Some(OK), "{err}");
+        assert_eq!(times(&err, &line(tx)), 1, "{err}");
+    }
+    let mut two_sets = a.clone();
+    two_sets[6].clone_from(&b[6]);
+    let (code, err) = verify(&two_sets);
+    assert_eq!(code, Some(INVALID), "{err}");
+    assert!(!err.contains("mt verify: OK"), "{err}");
+
+    let under_a = mt_codec::encode(
+        &bitcoin::consensus::serialize(&two),
+        &one.compute_wtxid().to_string(),
+    )
+    .unwrap();
+    let differ: Vec<usize> = (0..a.len()).filter(|&i| a[i] != under_a[i]).collect();
+    assert_eq!(differ.len(), 4, "{differ:?}");
+    for picked in 1u32..1 << differ.len() {
         let mut mix = a.clone();
         for (bit, &i) in differ.iter().enumerate() {
             if (picked >> bit) & 1 == 1 {
-                mix[i].clone_from(&b[i]);
+                mix[i].clone_from(&under_a[i]);
             }
         }
-        let wanted = (usize::from(picked == 0), usize::from(picked == all));
-        assert_eq!(verify(&mix), wanted, "{picked:04b}");
+        let (code, err) = verify(&mix);
+        assert_eq!(code, Some(INVALID), "{picked:04b}: {err}");
+        assert!(err.contains("REFUSED — §1.1"), "{picked:04b}: {err}");
     }
     let mut wrong = a.clone();
     wrong[6] = f["five_wrong"].as_str().unwrap().to_owned();
-    assert_eq!(verify(&wrong), (0, 0));
+    let (code, err) = verify(&wrong);
+    assert_eq!(code, Some(INVALID | REPAIRED), "{err}");
+    assert!(err.contains("REFUSED — §1.1"), "{err}");
 }

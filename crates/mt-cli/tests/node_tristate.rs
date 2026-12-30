@@ -18,7 +18,7 @@ use assert_cmd::Command;
 use std::io::Write;
 
 mod common;
-use common::exit::{IO, NO};
+use common::exit::{IO, NO, REFUSED};
 use common::fixture_txids;
 
 /// `mt`, offline by default: no `bitcoin-cli` on the child's `PATH`, so a
@@ -59,7 +59,7 @@ struct Stub {
 
 fn stub(arms: &str) -> Stub {
     let script = format!(
-        "#!/bin/sh\nverb=\"\"; arg1=\"\"\nwhile read -r line; do\n  if [ -z \"$verb\" ]; then verb=\"$line\"\n  elif [ -z \"$arg1\" ]; then arg1=\"$line\"\n  fi\ndone\ncase \"$verb\" in\n  getblockcount) echo 963832 ;;\n{arms}\n  getindexinfo) echo '{{\"txindex\": {{\"synced\": true, \"best_block_height\": 963832}}}}' ;;\n  getblockchaininfo) echo '{{\"chain\": \"regtest\", \"mediantime\": 1700000000}}' ;;\n  getrawtransaction) exit 5 ;;\n  *) exit 1 ;;\nesac\n"
+        "#!/bin/sh\nverb=\"\"; arg1=\"\"\nwhile read -r line; do\n  if [ -z \"$verb\" ]; then verb=\"$line\"\n  elif [ -z \"$arg1\" ]; then arg1=\"$line\"\n  fi\ndone\ncase \"$verb\" in\n  getblockcount) echo 963832 ;;\n{arms}\n  getnetworkinfo) echo '{{\"version\": 320100}}' ;;\n  signrawtransactionwithkey) echo '{{\"hex\": \"'\"$arg1\"'\", \"complete\": true}}' ;;\n  getindexinfo) echo '{{\"txindex\": {{\"synced\": true, \"best_block_height\": 963832}}}}' ;;\n  getblockchaininfo) echo '{{\"chain\": \"regtest\", \"mediantime\": 1700000000}}' ;;\n  getrawtransaction) exit 5 ;;\n  *) exit 1 ;;\nesac\n"
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bitcoin-cli");
@@ -176,20 +176,23 @@ fn bh1119_mt_c1_failed_gettxout_inspect_json_is_indeterminate() {
     assert_eq!(v["status"], "Indeterminate", "{o}");
 }
 
-/// C1, encode: a failed `gettxout` warns and PROCEEDS (T11: the no-node path),
-/// it does not refuse with "can never be broadcast".
+/// §6b's refusal of a node that gave no answer.
+const NOT_JUDGED: &str = "§6b, signatures not checked: the node gave no usable answer";
+
+/// C1, encode: a failed `gettxout` warns, and stops because nobody judged the
+/// signatures (§6b), not with "can never be broadcast".
 #[test]
-fn bh1119_mt_c1_failed_gettxout_encode_warns_and_proceeds() {
+fn bh1119_mt_c1_failed_gettxout_encode_warns_and_stops() {
     let s = stub(&format!(
         "  gettxout) exit 1 ;;\n{}",
         parents_answer(CONFIRMED)
     ));
     let (rc, o, e) = run("encode", &s, &[]);
-    // The named stub failed a call: IO (32, exit-code spec R9), and the
-    // strings are still written; not a refusal.
-    assert_eq!(rc, Some(IO), "encode refused on a failed gettxout:\n{e}");
-    assert!(!e.contains("REFUSED"), "{e}");
-    assert!(!o.trim().is_empty(), "no strings produced");
+    // The named stub failed a call (32, exit-code spec R9), so nobody judged the
+    // signatures (8, §6b).
+    assert_eq!(rc, Some(IO | REFUSED), "{e}");
+    assert!(e.contains(NOT_JUDGED), "{e}");
+    assert!(o.is_empty(), "strings made");
     assert!(
         e.contains(ENCODE_UNANSWERED_HEADLINE),
         "warning missing:\n{e}"
@@ -247,18 +250,22 @@ fn bh1119_mt_c1_unreadable_own_tx_reply_is_not_dead() {
     assert_unanswered_inspect(&o, "an unreadable own-transaction reply");
 }
 
-/// C1, encode: same as above; encode warns and proceeds rather than telling
+/// C1, encode: same as above; encode stops for want of an answer rather than telling
 /// the operator a possibly-confirmed payment "can never be broadcast".
 #[test]
-fn bh1119_mt_c1_unreadable_own_tx_reply_encode_warns_and_proceeds() {
+fn bh1119_mt_c1_unreadable_own_tx_reply_encode_warns_and_stops() {
     let s = stub(&format!(
         "  gettxout) exit 0 ;;\n{}",
         own_and_parents_answer("not json", CONFIRMED)
     ));
     let (rc, o, e) = run("encode", &s, &[]);
-    assert_eq!(rc, Some(IO), "encode refused:\n{e}");
-    assert!(!e.contains("can never be broadcast"), "{e}");
-    assert!(!o.trim().is_empty(), "no strings produced");
+    assert_eq!(rc, Some(IO | REFUSED), "{e}");
+    assert!(e.contains(NOT_JUDGED), "{e}");
+    assert!(
+        !e.contains("this transaction can never be broadcast"),
+        "{e}"
+    );
+    assert!(o.is_empty(), "strings made");
     assert!(
         e.contains(ENCODE_UNANSWERED_HEADLINE),
         "warning missing:\n{e}"
@@ -419,9 +426,12 @@ fn mt_pending_says_not_confirmed_states_only_what_the_node_knows() {
 /// Every `--json` document: `inspect` over the transaction, then `inspect` and
 /// `decode` over its strings, each given `args`.
 fn json_documents(s: Option<&Stub>) -> Vec<serde_json::Value> {
-    let node_args = |c: &mut Command| {
-        if let Some(s) = s {
+    let node_args = |c: &mut Command| match s {
+        Some(s) => {
             c.arg("--bitcoin-cli").arg(&s.path);
+        }
+        None => {
+            c.arg("--offline");
         }
     };
     let raw = file_with(base()["raw_hex"].as_str().unwrap());
@@ -983,12 +993,14 @@ fn an_unanswered_own_recheck_is_not_dead() {
             &own[..16]
         ));
         let (rc, o, e) = run(verb, &s, &[]);
-        assert_eq!(rc, Some(IO), "{verb}: {e}");
-        assert!(!e.contains("REFUSED"), "{verb}: {e}");
         if verb == "encode" {
-            assert!(!o.trim().is_empty(), "no strings produced");
+            assert_eq!(rc, Some(IO | REFUSED), "{verb}: {e}");
+            assert!(e.contains(NOT_JUDGED), "{e}");
+            assert!(o.is_empty(), "strings made");
             assert!(e.contains(ENCODE_UNANSWERED_HEADLINE), "{e}");
         } else {
+            assert_eq!(rc, Some(IO), "{verb}: {e}");
+            assert!(!e.contains("REFUSED"), "{verb}: {e}");
             assert_unanswered_inspect(&o, "an unanswered own recheck");
         }
     }

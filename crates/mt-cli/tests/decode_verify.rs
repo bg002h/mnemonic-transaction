@@ -465,10 +465,27 @@ fn verify_transaction_that_does_not_parse_does_not_blame_the_plates() {
     }
 }
 
-/// The txid does not cover the witness. A set whose transaction has the txid of the file given
-/// but other signatures is refused: string 5 replaced by another valid string (exit 1), and 5
-/// wrong characters in it, which correct to that same string (exit 17). The true set still
-/// matches (exit 0).
+/// The transaction of `set` with another byte in the first signature: what a second
+/// signing of the same payment looks like to `mt`.
+fn another_signing(set: &[&str]) -> bitcoin::Transaction {
+    let out = mt()
+        .args(["decode", "--offline"])
+        .write_stdin(set.join("\n"))
+        .output()
+        .unwrap();
+    let hex = String::from_utf8(out.stdout).unwrap();
+    let mut tx: bitcoin::Transaction =
+        bitcoin::consensus::encode::deserialize_hex(hex.trim()).unwrap();
+    let mut items = tx.input[0].witness.to_vec();
+    items[0][10] ^= 1;
+    tx.input[0].witness = bitcoin::Witness::from_slice(&items);
+    tx
+}
+
+/// A set of another signing has another set number, and `--transaction` refuses it by
+/// the signing data (exit 1). One string replaced by another whole string (exit 2), or 5
+/// wrong characters that correct to such a string (exit 18), is refused by the set number
+/// before the file is compared. The true set still matches (exit 0).
 #[test]
 fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
     let rows = std::fs::read_to_string(concat!(
@@ -501,19 +518,28 @@ fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
         s[4] = five.to_string();
         s
     };
+    let refs: Vec<&str> = set.iter().map(String::as_str).collect();
+    let other = another_signing(&refs);
+    let other = mt_codec::encode(
+        &bitcoin::consensus::serialize(&other),
+        &other.compute_wtxid().to_string(),
+    )
+    .unwrap();
+    assert_ne!(other[0][4..8], set[0][4..8], "another set number");
     for (strings, code) in [
         (set.clone(), 0),
+        (other, 1),
         (
             with(
-                "mt1p9h8jqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyssuvddxveqz04vy",
+                "mt1p64chqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyss872ftnc07uq8t",
             ),
-            1,
+            2,
         ),
         (
             with(
-                "mt1p9h8jqq9qqyggpzqmhcwhuupdvnrc82rncvzzdlhpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxveqz04vy",
+                "mt1p64chqq9qqyggpzqmhcwhuupdvnrc82rncvzzdlhpgjsdwgu52jd7vmxsve9x3w5ujeqyss872ftnc07uq8t",
             ),
-            17,
+            18,
         ),
     ] {
         let f = tmp_with(&strings.join("\n"));
@@ -526,7 +552,7 @@ fn verify_transaction_refuses_other_signatures_under_the_same_txid() {
             .unwrap();
         let err = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(code), "{err}");
-        assert_eq!(err.contains(same), code != 0, "{err}");
+        assert_eq!(err.contains(same), code == 1, "{err}");
         assert_eq!(
             err.contains("matches, on the full txid"),
             code == 0,
@@ -553,17 +579,7 @@ fn verify_transaction_refuses_other_signatures_in_a_psbt() {
         .unwrap()
         .split(',')
         .collect();
-    let mut other = set.clone();
-    other[4] =
-        "mt1p9h8jqq9qqyggpmqmhcwhuupdvnrc82rncv0zdlhp0jsdwgu52jd7vmxsve9x3w5uleqyssuvddxveqz04vy";
-    let out = mt()
-        .args(["decode", "--offline"])
-        .write_stdin(other.join("\n"))
-        .output()
-        .unwrap();
-    let hex = String::from_utf8(out.stdout).unwrap();
-    let mut tx: bitcoin::Transaction =
-        bitcoin::consensus::encode::deserialize_hex(hex.trim()).unwrap();
+    let mut tx = another_signing(&set);
     let witnesses: Vec<_> = tx
         .input
         .iter_mut()
@@ -659,11 +675,15 @@ fn der(n: u8) -> Vec<u8> {
 
 /// `mt encode` over `engraved`, then `mt verify --transaction` over `given`: the exit
 /// code, and stderr with its line breaks taken out. `damage` puts one wrong character
-/// in the first string.
+/// in the first string. The keys and scripts are made up, so a node says that all is
+/// well with what is engraved (§8.6 c).
 fn verify_against(engraved: &str, given: &str, damage: bool) -> (Option<i32>, String) {
     let f = tmp_with(engraved);
+    let node = common::node_stub("", &[]);
     let out = mt()
-        .args(["encode", "--offline", "--in"])
+        .args(["encode", "--bitcoin-cli"])
+        .arg(node.path())
+        .arg("--in")
         .arg(f.path())
         .output()
         .unwrap();
@@ -858,8 +878,8 @@ fn verify_transaction_names_the_input_whose_witness_differs() {
     }
 }
 
-/// §1.1: `verify` never asks a node, so it runs on an air-gapped machine. Forcing
-/// the offline path must change nothing.
+/// §1.1: `verify` judges the strings without a node, so it runs on an air-gapped
+/// machine. `--offline` changes only the reason why the signatures were not checked.
 #[test]
 fn verify_never_needs_a_node() {
     let f = tmp_with(&strings_of("even").join("\n"));
@@ -871,17 +891,18 @@ fn verify_never_needs_a_node() {
     let without = mt()
         .args(["verify", "--in"])
         .arg(f.path())
-        .env("PATH", "/nonexistent")
+        .arg("--offline")
         .output()
         .unwrap();
     assert_eq!(
-        with.status.success(),
-        without.status.success(),
-        "verify behaved differently with no bitcoin-cli on PATH"
+        (with.status.code(), without.status.code()),
+        (Some(0), Some(0))
     );
+    let said = |o: &std::process::Output| String::from_utf8(o.stderr.clone()).unwrap();
     assert_eq!(
-        with.stderr, without.stderr,
-        "verify's output depended on a node"
+        said(&with).replace("no bitcoind reachable", "--offline was given"),
+        said(&without),
+        "verify's verdict on the strings depended on a node"
     );
 }
 
@@ -1281,8 +1302,8 @@ fn verify_refuses_a_set_that_does_not_re_derive_its_id() {
     // enough to be split by it.
     let flat = err.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        flat.contains("does NOT prove every byte"),
-        "the honest limit is missing — the txid does not cover the witness: {err}"
+        flat.contains("covers every byte, signatures included"),
+        "what the set number covers is missing: {err}"
     );
 }
 
@@ -1406,14 +1427,14 @@ fn the_failure_report_says_so_when_there_is_nothing_to_rank() {
         err.split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("No chunk needed any correction"),
+            .contains("No string needed a correction this time."),
         "an unranked failure printed a ranking heading: {err}"
     );
     assert!(
         err.split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("two different transactions"),
+            .contains("check that they are of one engraving."),
         "the remaining explanation is not named: {err}"
     );
 }
@@ -2324,19 +2345,21 @@ fn verify_says_that_the_coins_were_not_checked() {
         (o.status.code(), String::from_utf8(o.stderr).unwrap())
     };
 
-    // After the block about the signatures, which ends with its own empty line.
+    // After the line about the signatures, with an empty line between.
+    const SIGNATURES: &str = "  signatures not checked: no bitcoind reachable.\n";
     let (code, err) = run(None);
     assert_eq!(code, Some(OK), "{err}");
     assert_eq!(err.matches(COINS_NOT_CHECKED).count(), 1, "{err}");
-    let between = format!("< typed-from-steel.txt\n\n{COINS_NOT_CHECKED}\n");
+    let between = format!("{SIGNATURES}\n{COINS_NOT_CHECKED}\n");
     assert!(err.contains(&between), "{err}");
     assert!(!err.contains("\n\n\n"), "{err}");
 
-    // With the file there is no signature block, and the match line stays last.
+    // With the file the match line stays last.
     let (code, err) = run(Some(right.path()));
     assert_eq!(code, Some(OK), "{err}");
     assert_eq!(err.matches(COINS_NOT_CHECKED).count(), 1, "{err}");
-    let want = format!("\n\n{COINS_NOT_CHECKED}\n  --transaction matches, on the full txid.\n");
+    let want =
+        format!("{SIGNATURES}\n{COINS_NOT_CHECKED}\n  --transaction matches, on the full txid.\n");
     assert!(err.ends_with(&want), "{err}");
     assert!(!err.contains("\n\n\n"), "{err}");
 

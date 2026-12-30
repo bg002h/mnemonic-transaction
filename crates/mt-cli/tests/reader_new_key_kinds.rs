@@ -87,6 +87,7 @@ fn run(verb: &str, content: &[u8]) -> (Option<i32>, String, String) {
         .unwrap()
         .env("PATH", "/nonexistent")
         .arg(verb)
+        .args((verb == "encode").then_some("--offline"))
         .arg("--in")
         .arg(f.path())
         .output()
@@ -235,7 +236,7 @@ fn foreign_sets() -> Vec<(String, String)> {
         for w in [lone, mixed] {
             let t = tx(spk, &w);
             let bytes = consensus::serialize(&t);
-            let strings = mt_codec::encode(&bytes, &t.compute_txid().to_string()).unwrap();
+            let strings = mt_codec::encode(&bytes, &t.compute_wtxid().to_string()).unwrap();
             sets.push((
                 consensus::encode::serialize_hex(&t),
                 strings.join("\n") + "\n",
@@ -341,12 +342,13 @@ fn raw_wsh_script_of_control_block_length_is_read_as_v0() {
             consensus::encode::serialize_hex(&tx(&spks()[0], w)).as_bytes(),
         )
     };
-    for w in [
-        vec![vec![], der.clone(), der.clone(), multi],
-        vec![vec![9u8; 32], der, hash.clone()],
+    // The second does not hold the preimage of <h>, so its script fails (§8.6 c).
+    for (w, ends) in [
+        (vec![vec![], der.clone(), der.clone(), multi], OK),
+        (vec![vec![9u8; 32], der, hash.clone()], INVALID),
     ] {
         let (code, _, err) = raw(&w);
-        assert_eq!(code, Some(OK), "{err}");
+        assert_eq!(code, Some(ends), "{err}");
         assert!(!err.contains("signature recognition is uncertain"), "{err}");
     }
     let (code, out, err) = raw(&[vec![9u8; 64], vec![], hash]);

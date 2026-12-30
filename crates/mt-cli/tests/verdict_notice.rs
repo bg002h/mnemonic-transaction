@@ -13,7 +13,7 @@ use assert_cmd::Command;
 use std::io::Write;
 
 const NO_NODE_HEAD: &str = "\nWARNING: no bitcoind reachable. mt read this transaction from the\n";
-const OK_EVEN: &str = "mt verify: OK — 6 chunks, set 0x2dcf2, transaction re-derives.";
+const OK_EVEN: &str = "mt verify: OK — 6 chunks, set 0xd5717, transaction re-derives.";
 const MATCH_LINE: &str = "  --transaction matches, on the full txid.";
 const COINS_NOT_CHECKED: &str = "\n  NOT CHECKED: whether the coins are still unspent.\n  \
      A plate is worthless once one of its coins is spent in another transaction.\n  \
@@ -381,7 +381,10 @@ fn bh1119_mt_g_verify_match_prints_one_ok_then_the_match_line() {
     assert_eq!(o.status.code(), Some(0), "{e}");
     assert_eq!(
         e,
-        format!("{OK_EVEN}\n  SIGNED COPY d5717c03\n{COINS_NOT_CHECKED}{MATCH_LINE}\n")
+        format!(
+            "{OK_EVEN}\n  SIGNED COPY d5717c03\n  signatures not checked: no bitcoind reachable.\n\
+             {COINS_NOT_CHECKED}{MATCH_LINE}\n"
+        )
     );
 }
 

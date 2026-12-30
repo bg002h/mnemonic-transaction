@@ -48,7 +48,7 @@ fn locktime_row(tx: &bitcoin::Transaction) -> String {
     }
     let out = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -186,7 +186,7 @@ fn a_lock_below_the_reference_height_warns() {
     f.flush().unwrap();
     let out = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -219,7 +219,7 @@ fn encode_stderr(tx: &bitcoin::Transaction) -> String {
         std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let out = mt()
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -459,7 +459,7 @@ fn mt_t1_json_relative_untested_mixed_units_and_several_legend_lines() {
 /// `gettxout` and every transaction not found.
 fn chain_stub(chain: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let script = format!(
-        "#!/bin/sh\nread -r verb\nwhile read -r _; do :; done\ncase \"$verb\" in\n  getblockcount) echo 285000 ;;\n  getblockchaininfo) echo '{{\"chain\": \"{chain}\", \"mediantime\": 1700000000}}' ;;\n  getindexinfo) echo '{{\"txindex\": {{\"synced\": true}}}}' ;;\n  gettxout) exit 0 ;;\n  getrawtransaction) exit 5 ;;\n  *) exit 1 ;;\nesac\n"
+        "#!/bin/sh\nread -r verb\nread -r arg\nwhile read -r _; do :; done\ncase \"$verb\" in\n  getblockcount) echo 285000 ;;\n  getnetworkinfo) echo '{{\"version\": 320100}}' ;;\n  signrawtransactionwithkey) echo '{{\"hex\": \"'\"$arg\"'\", \"complete\": true}}' ;;\n  getblockchaininfo) echo '{{\"chain\": \"{chain}\", \"mediantime\": 1700000000}}' ;;\n  getindexinfo) echo '{{\"txindex\": {{\"synced\": true}}}}' ;;\n  gettxout) exit 0 ;;\n  getrawtransaction) exit 5 ;;\n  *) exit 1 ;;\nesac\n"
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bitcoin-cli");
@@ -527,7 +527,7 @@ fn mt_reference_height_other_chain_gets_no_warning_and_no_season() {
 #[test]
 fn mt_reference_height_no_node_warning_says_if_mainnet() {
     for tx in [with_locktime(400_000), with_relative(0x0000_0090, 400_000)] {
-        let out = run_on(None, &["encode"], &tx);
+        let out = run_on(None, &["encode", "--offline"], &tx);
         assert!(
             out.contains(
                 "WARNING: If this is a mainnet transaction, nLockTime 400000 is BELOW this \
@@ -536,7 +536,7 @@ fn mt_reference_height_no_node_warning_says_if_mainnet() {
             "{out}"
         );
     }
-    let out = run_on(None, &["encode"], &with_locktime(1_383_520));
+    let out = run_on(None, &["encode", "--offline"], &with_locktime(1_383_520));
     assert!(
         out.contains("LOCKED TO BLOCK 1383520 ~SUMMER 2034"),
         "{out}"
