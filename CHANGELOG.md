@@ -48,7 +48,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `DEAD` says that another transaction spent the input; with a legacy input, that it may be this payment under another txid.
 - The advice to destroy a file says what `shred` does not reach, and names no command for macOS and Windows, which have none.
 - `mt --help` says which of the reasons for exit code 8 `mt` has.
-- What `mt` prints about a transaction typed on the command line: how to take the command out of the shell's history by hand. The old steps left a copy behind on some systems.
+- What `mt` prints about a transaction typed on the command line: how to take the command out of the shell's history by hand. The old steps left a copy behind on some systems. On macOS the new ones also reach the main history file and the copies that Terminal keeps for each window.
 
 ### Fixed
 
