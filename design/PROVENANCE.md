@@ -4,14 +4,14 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `9692594a189315bda8e2dd296c9de1b644617437` (the high-fee, size and lock warnings, DEAD in the exit code).
+master `e139a7c1221061a844c080dda6a2cc41dbeb1008` (the set number from the wtxid; engrave-first).
 The vector files are identical to their source.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `9692594a189315bda8e2dd296c9de1b644617437` |
-| `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
-| `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `e139a7c1221061a844c080dda6a2cc41dbeb1008` |
+| `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `e139a7c1221061a844c080dda6a2cc41dbeb1008` |
+| `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `e139a7c1221061a844c080dda6a2cc41dbeb1008` |
 
 ## The vectors are NOT regenerated here
 
