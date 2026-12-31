@@ -12,13 +12,15 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-codec [0.6.0] — 2026-12-31
+## mt-cli [0.7.0] — 2026-12-31
 
-### Changed
+**What changes for you**
 
-- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made by an earlier release are refused as a set that does not re-derive its id, unless the transaction has no witness data. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
+- **The number of an mt1 set is taken from the wtxid, so it covers the signatures.** Strings of earlier releases are not read, unless their transaction has no witness data.
+- **Use me 0.19.0 and mnemonic-toolkit 0.118.0, or newer, with these strings.**
+- **`mt encode` makes no strings where nobody checked the signatures.** On a machine without a Bitcoin Core node, give `--offline`.
 
-## mt-cli [Unreleased]
+`mt-codec` is now 0.6.0 (below).
 
 ### Added
 
@@ -43,6 +45,9 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `encode` warns of a transaction of more than 100,000 vB (400,000 weight units), which Bitcoin Core does not pass on.
 - `encode` warns of an `nLockTime` that does not work, because every input has the sequence number 0xffffffff. The report and the legend said so already; `--quiet` prints no report.
 - Library: `mt_cli::repair::set_argv_warned()`, with which a program that has printed the history steps itself has a later refusal from `repair::run` leave them out.
+- Library: a command that a refusal from `repair::run` prints to be followed names the calling program, not `mt repair`.
+- `--json` has `network`: the chain the node named, or `null`; with `null`, the warnings say that the addresses are shown as MAINNET.
+- The download has the MIT and Unlicense texts, and the README says that this software is not version 1 yet.
 
 ### Changed
 
@@ -74,6 +79,21 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `encode > file` that is refused no longer says that the strings left.
 - `inspect` reads a numbered list of strings. A UTF-8 byte order mark is read; UTF-16 is refused by name, with the command that converts it.
 - `--out` claims mode 0600 only where `mt` sets it.
+- Where the history steps are already printed and writing `--out` then fails, they are not printed a second time.
+- A `--transaction` file or an `--in` input of raw hex that does not parse (a txid, or hex cut short) is refused as that, not as a fault of the strings or plates.
+- Where `verify` cannot read the `--transaction` file, its advice names `--transaction`, not `--in`.
+- A version 2 PSBT is told to be exported as version 0.
+- The advice to fetch a transaction with `getrawtransaction` says what a confirmed one needs: a node with `-txindex`, or the block hash.
+- On a chain other than mainnet, no lock time is compared with a mainnet height; without a node the warning begins "If this is a mainnet transaction,".
+- `PENDING` says that the node knows no confirmed parent, not that the parent is unconfirmed.
+- After a repeated string, `repair` says to re-cut the plate `mt` left out, not the "discarded" one.
+- The refusal of standard output that is also the input says what `>` and `>>` each do.
+
+## mt-codec [0.6.0] — 2026-12-31
+
+### Changed
+
+- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made by an earlier release are refused as a set that does not re-derive its id, unless the transaction has no witness data. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
 
 ## mt-cli [0.6.0] — 2026-12-24
 
