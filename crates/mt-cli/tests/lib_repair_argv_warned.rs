@@ -28,6 +28,37 @@ fn refusal() -> String {
     String::from_utf8(err).unwrap()
 }
 
+/// A whole set whose `--out` file, named after an mt1 string, cannot be made.
+fn failed_out() -> String {
+    let corpus: serde_json::Value = serde_json::from_str(mt_codec::VECTORS_V1_JSON).unwrap();
+    let set: Vec<&str> = corpus["vectors"][0]["strings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let mut req = RepairRequest::new("mnemonic repair");
+    req.out = Some(dir.path().join("no-such-folder").join(set[0]));
+    let text = set.join("\n");
+    let mut input: &[u8] = text.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut err: Vec<u8> = Vec::new();
+    let facts = StdoutFacts {
+        is_terminal: false,
+        closed_at_start: false,
+        read_only: false,
+    };
+    let outcome = run(
+        req,
+        &mut RepairIo::new(&mut input, &mut out, &mut err, facts),
+    );
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(outcome.code, 32, "{err}");
+    assert!(out.is_empty());
+    err
+}
+
 #[test]
 fn set_argv_warned_leaves_the_history_steps_out_of_a_refusal() {
     const STEPS: &str = "YOUR SHELL MAY HAVE KEPT THIS COMMAND";
@@ -38,11 +69,16 @@ fn set_argv_warned_leaves_the_history_steps_out_of_a_refusal() {
     assert_eq!(before.matches(STEPS).count(), 1, "{before}");
     assert!(before.contains(LEAD), "{before}");
 
+    assert_eq!(failed_out().matches(STEPS).count(), 1);
+
     set_argv_warned();
 
     let after = refusal();
     assert!(!after.contains(STEPS), "{after}");
     assert!(!after.contains(LEAD), "{after}");
+    let failed = failed_out();
+    assert!(!failed.contains(STEPS), "{failed}");
+    assert!(!failed.contains(LEAD), "{failed}");
     // Nothing else of the refusal changes.
     assert!(before.starts_with(&after), "{before}\n---\n{after}");
 }

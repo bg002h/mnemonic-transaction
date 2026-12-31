@@ -208,6 +208,12 @@ pub fn run(mut req: RepairRequest, io: &mut RepairIo<'_>) -> RepairOutcome {
                 .strip_suffix(" repair")
                 .unwrap_or(req.self_name)
                 .to_string();
+            // A command to follow as printed is this program's own.
+            if req.self_name != MT_REPAIR {
+                refusal.verbatim = refusal
+                    .verbatim
+                    .map(|v| v.replace("| mt repair", &format!("| {} --mt1", req.self_name)));
+            }
             let _ = call.io.stderr.write_all(refusal.to_string().as_bytes());
             refusal.class
         }

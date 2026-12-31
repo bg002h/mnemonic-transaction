@@ -1996,7 +1996,7 @@ pub fn write_out_file_to(
         Err(e) => {
             // §6j J9: the file is named by its flag, never by its path.
             let p = "the --out file";
-            if validate::dense_value(&path.to_string_lossy()) {
+            if !crate::refusal::argv_warned() && validate::dense_value(&path.to_string_lossy()) {
                 let mut note = String::new();
                 for line in crate::refusal::wrap(crate::refusal::PURGE_LEAD, 68) {
                     note.push_str(&format!("  {line}\n"));
