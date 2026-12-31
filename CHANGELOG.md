@@ -12,7 +12,7 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-codec [0.6.0] — <DATE OF THE MERGE>
+## mt-codec [0.6.0] — 2026-12-31
 
 ### Changed
 
