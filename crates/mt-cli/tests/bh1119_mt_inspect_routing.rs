@@ -389,7 +389,10 @@ fn bh1119_mt_i3_inspect_reports_p5_input_values_offline() {
     let r = run("inspect", &[], p5_b64().as_bytes());
     accepted(&r);
     assert_eq!(line(&r.out, "TX "), format!("TX        {P5_TXID}"));
-    assert_eq!(line(&r.out, "FEE "), "FEE       0.00100000 BTC");
+    assert_eq!(
+        line(&r.out, "FEE "),
+        "FEE       0.00100000 BTC   (565.0 sat/vB over 177 vB)"
+    );
     assert!(
         r.out
             .contains("d13d7cbbd0b32d3d…   3.00000000 BTC   TXID-BOUND"),
@@ -486,6 +489,8 @@ fn bh1119_mt_i3_inspect_reports_an_unfinalized_segwit_psbt_with_its_real_txid() 
     let r = run("inspect", &[], text.as_bytes());
     accepted(&r);
     assert_eq!(line(&r.out, "TX "), format!("TX        {P5_TXID}"));
+    let row = line(&r.out, "FEE ");
+    assert!(!row.contains("sat/vB"), "{row}");
     assert!(
         r.err
             .contains("WARNING: this PSBT is not finalized (2 of 2 inputs: input 0, 1).\n"),
@@ -518,7 +523,7 @@ fn bh1119_mt_i3_inspect_reports_a_non_witness_utxo_that_is_not_the_parent_as_unv
     accepted(&r);
     assert_eq!(
         line(&r.out, "FEE "),
-        "FEE       0.00001000 BTC   (CLAIMED — no input value verified)"
+        "FEE       0.00001000 BTC   (5.2 sat/vB over 191 vB)   (CLAIMED — no input value verified)"
     );
     let short: String = format!("{want}").chars().take(16).collect();
     assert!(

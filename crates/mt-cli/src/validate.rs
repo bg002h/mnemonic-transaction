@@ -28,6 +28,17 @@ pub const MAX_FEE_RATE_SAT_VB: u64 = 25_000;
 /// — the same mistake as engraving a dollar figure.
 pub const LOW_FEE_RATE_SAT_VB: u64 = 10;
 
+/// Above this, Bitcoin Core's `sendrawtransaction` refuses with its default
+/// `maxfeerate` of 0.10 BTC/kvB (`Fee exceeds maximum configured by user`).
+pub const CORE_MAX_FEE_RATE_SAT_VB: u64 = 10_000;
+
+/// A fee above this share of the coins spent is warned of: one part in 20.
+pub const HIGH_FEE_SHARE: u64 = 20;
+
+/// Bitcoin Core's `MAX_STANDARD_TX_WEIGHT`: a heavier transaction is not passed on
+/// (`tx-size`).
+pub const MAX_STANDARD_TX_WEIGHT: u64 = 400_000;
+
 /// §8.7b's ceiling: `mt1`'s 15-bit count field.
 ///
 /// **Re-exported, never restated.** A second literal here would be free to
@@ -385,6 +396,62 @@ pub fn low_fee_warning(tx: &Transaction, input_values: &[Option<u64>]) -> Option
          and size above give the combined rate -- or out-of-band submission \
          directly to a miner, which bypasses relay policy entirely. Neither is \
          guaranteed.",
+    ))
+}
+
+/// A fee so high that it is most often a mistake: more than one part in
+/// [`HIGH_FEE_SHARE`] of the coins (at a rate that [`low_fee_warning`] does not call
+/// low), or more than Bitcoin Core sends by default. Consumed at encode time, by a
+/// human who is present, as [`low_fee_warning`] is. Never a refusal.
+pub fn high_fee_warning(tx: &Transaction, input_values: &[Option<u64>]) -> Option<Warning> {
+    let in_total: u64 = checked_in_total(input_values).ok().flatten()?;
+    let fee = in_total.checked_sub(checked_output_total(tx)?)?;
+    let vb = vsize(tx).max(1) as u64;
+    let core_refuses = fee > CORE_MAX_FEE_RATE_SAT_VB * vb;
+    let large_share = fee > in_total / HIGH_FEE_SHARE && fee >= LOW_FEE_RATE_SAT_VB * vb;
+    if !core_refuses && !large_share {
+        return None;
+    }
+    let mut body = "What no output receives goes to the miner, and nobody can get it back. A \
+         fee like this is most often a forgotten change output or a wrong amount; with a small \
+         payment it can be right. The figures use the input values in the report; check any \
+         marked CLAIMED. If this is not what you want, do not cut the plate: build the \
+         transaction again and sign it. Then destroy every copy of this one, for it can still \
+         be sent."
+        .to_string();
+    if core_refuses {
+        body.push_str(
+            "\n\nBitcoin Core does not send a transaction above 10,000 sat/vB unless it is \
+             told to (`Fee exceeds maximum configured by user`). To send it all the same, whoever holds the plate \
+             writes its hex to tx.hex, puts a second line with only a 0 under it (the \
+             maxfeerate), and runs `bitcoin-cli -stdin sendrawtransaction < tx.hex`.",
+        );
+    }
+    Some(Warning::new(
+        format!(
+            "the fee is HIGH: {}, {:.1} percent of the coins this transaction spends ({:.1} sat/vB over {vb} vB).",
+            btc(fee),
+            fee as f64 * 100.0 / in_total as f64,
+            fee as f64 / vb as f64,
+        ),
+        body,
+    ))
+}
+
+/// A transaction that Bitcoin Core does not pass on, whatever its fee.
+pub fn size_warning(tx: &Transaction) -> Option<Warning> {
+    if tx.weight().to_wu() <= MAX_STANDARD_TX_WEIGHT {
+        return None;
+    }
+    Some(Warning::new(
+        format!(
+            "this transaction is too large to be passed on: {} vB, and Bitcoin Core's limit is {}.",
+            thousands(vsize(tx) as u64),
+            thousands(MAX_STANDARD_TX_WEIGHT / 4),
+        ),
+        "A node with Bitcoin Core's rules refuses it (`tx-size`), whatever its fee. Only a \
+         miner who takes it directly can put it in a block. Build several smaller \
+         transactions, each for a part of the coins, and sign those.",
     ))
 }
 
@@ -3167,13 +3234,9 @@ fn is_binary_psbt(raw: &[u8]) -> bool {
 
 /// §8.9: **refuse secret material, as `me` already does for `ms1`.**
 ///
-/// **This must run BEFORE §8.2e names what it saw.** §8.2e's step 4 refusal
-/// prints the first 8 bytes of unrecognised input so an operator can tell what
-/// `mt` thought it received — and for an `ms1` string those bytes are **secret
-/// seed entropy**, echoed to `stderr` and into whatever captured it. `me` learnt
-/// this: *"NEVER interpolate the raw input string here — a mangled-HRP `ms1`
-/// would print its intact secret body to stderr."* Same defect, same fix, and
-/// ordering is the whole of it.
+/// **This must run BEFORE §8.2e.** Both refuse, and neither shows a byte of the
+/// input, but only this one can say what is wrong: that an `ms1` string is a
+/// secret and not a transaction.
 pub fn secret_guard(raw: &[u8], verb: &str) -> Result<(), Refusal> {
     refuse_ms1(raw, verb, false)
 }
@@ -3755,5 +3818,34 @@ mod half_signed_multisig_tests {
         };
         assert_eq!(bare(1), short(1, 2));
         assert_eq!(bare(2), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A transaction without witness whose one output script is `len` bytes.
+    fn with_script_of(len: usize) -> Transaction {
+        Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::ZERO,
+                script_pubkey: bitcoin::ScriptBuf::from(vec![0x6a; len]),
+            }],
+        }
+    }
+
+    #[test]
+    fn the_relay_limit_is_400_000_weight_units() {
+        let at = with_script_of(99_936);
+        assert_eq!(at.weight().to_wu(), 400_000);
+        assert!(size_warning(&at).is_none());
+        let over = with_script_of(99_937);
+        assert_eq!(over.weight().to_wu(), 400_004);
+        let headline = size_warning(&over).unwrap().headline;
+        assert!(headline.contains("100,001 vB"), "{headline}");
     }
 }

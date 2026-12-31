@@ -1,6 +1,6 @@
-//! The text about a secret in the shell history, held word for word. No step rewrites a history:
-//! a person takes the command out. The same text is that of
-//! `mnemonic_io_lib::remedy::history_purge_block`, whose tests run the printed lines in bash, zsh
+//! The text about a secret in the shell history, held word for word. No step of it edits the main
+//! history by itself: a person takes the command out of it. The same text is that of
+//! `mnemonic_io_lib::remedy::history_purge_block`, whose tests run the printed lines for bash, zsh
 //! and fish. `mt` adds one line of its own after it. Published test words only.
 
 use std::process::{Command, Stdio};

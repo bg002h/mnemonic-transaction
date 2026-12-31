@@ -377,7 +377,7 @@ fn mixed_input_provenance_keeps_the_fee_claimed() {
     assert!(
         err.lines()
             .any(|l| l
-                == "FEE       0.00100000 BTC   (CLAIMED — at least one input value unverified)"),
+                == "FEE       0.00100000 BTC   (565.0 sat/vB over 177 vB)   (CLAIMED — at least one input value unverified)"),
         "{err}"
     );
 }
@@ -416,13 +416,15 @@ fn a_witness_script_match_is_a_claim_and_a_full_parent_takes_precedence() {
 fn refuses_unrecognised_input_naming_what_was_seen() {
     let (out, err, rc) = encode("this is not a transaction at all", &[]);
     assert_refused(&out, &err, rc, INVALID, "§8.2e");
-    // "naming what was seen (first 8 bytes as hex, and the detected length),
-    // never a bare 'invalid input'."
-    assert!(
-        err.contains("74 68 69 73"),
-        "the bytes are not shown: {err}"
-    );
+    // "naming what was seen (empty, text or binary data, and the detected length)".
+    let says = "This input is text and none of these. mt does not show it, since it could be a \
+                secret.";
+    let all = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(all.contains(says), "{err}");
     assert!(err.contains("32 bytes"), "the length is not shown: {err}");
+    for byte_of_it in ["74 68 69 73", "this is not"] {
+        assert!(!err.contains(byte_of_it), "{byte_of_it}: {err}");
+    }
 }
 
 // ── §8.2f — a bearer artifact on the command line ───────────────────────────

@@ -237,6 +237,9 @@ pub struct Report {
     /// [`signed_copy`] of the transaction, or `None` where it is not signed yet: a
     /// PSBT that is not finalized.
     pub signed_copy: Option<String>,
+    /// The virtual size, for the fee rate, or `None` where it is not final: a PSBT
+    /// that is not finalized, or an input that is empty, gets larger when it is signed.
+    pub vsize: Option<usize>,
     /// The script of the output each input spends, where a node named it.
     pub spent_scripts: Vec<Option<bitcoin::ScriptBuf>>,
 }
@@ -479,6 +482,11 @@ impl Report {
             inputs,
             status,
             signed_copy: Some(signed_copy(tx)),
+            vsize: tx
+                .input
+                .iter()
+                .all(|i| !i.script_sig.is_empty() || !i.witness.is_empty())
+                .then(|| tx.vsize()),
             spent_scripts,
         }
     }
@@ -541,9 +549,14 @@ impl Report {
             let _ = writeln!(s, "            {addr}   {}", btc(*sats));
         }
 
+        // The rate only where the size is final: signing makes a PSBT larger.
+        let rate = |sats: u64| match self.vsize {
+            Some(vb) => format!("   ({:.1} sat/vB over {vb} vB)", sats as f64 / vb as f64),
+            None => String::new(),
+        };
         match self.fee {
             Some((sats, p)) if p.is_verified() => {
-                let _ = writeln!(s, "FEE       {}", btc(sats));
+                let _ = writeln!(s, "FEE       {}{}", btc(sats), rate(sats));
             }
             Some((sats, _)) => {
                 let qualifier = if self.inputs.iter().any(|(_, _, prov)| prov.is_verified()) {
@@ -551,7 +564,12 @@ impl Report {
                 } else {
                     "no input value verified"
                 };
-                let _ = writeln!(s, "FEE       {}   (CLAIMED — {qualifier})", btc(sats));
+                let _ = writeln!(
+                    s,
+                    "FEE       {}{}   (CLAIMED — {qualifier})",
+                    btc(sats),
+                    rate(sats)
+                );
             }
             None => {
                 let _ = writeln!(
@@ -945,6 +963,7 @@ mod tests {
                 inputs: vec![],
                 status: Status::Unknown,
                 signed_copy: None,
+                vsize: None,
                 spent_scripts: vec![],
             };
             let out = r.render();
@@ -976,6 +995,7 @@ mod tests {
             inputs: vec![("x:0".into(), None, Provenance::Unknown)],
             status: Status::Unknown,
             signed_copy: None,
+            vsize: None,
             spent_scripts: vec![],
         };
         let out = r.render();
@@ -1062,6 +1082,7 @@ mod tests {
             inputs: vec![],
             status: Status::Unknown,
             signed_copy: None,
+            vsize: None,
             spent_scripts: vec![],
         };
         let w = "a\nb\rc\td\u{8}e\u{c}f\u{0}g\u{1}h\u{1f}i\"j\\k".to_string();

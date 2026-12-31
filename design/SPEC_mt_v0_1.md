@@ -732,7 +732,7 @@ overturned an earlier assumption and are marked.
        TX        9a3f21c0d4e5b6a7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f
        OUT       1 output
                    bc1p8rrz...s6n0vcl        0.05000000 BTC
-       FEE       0.00012000 BTC   (12 sat/vB over 1000 vB)
+       FEE       0.00012000 BTC   (12.0 sat/vB over 1000 vB)
        LOCKTIME  block 1383520, ~SUMMER 2034   current height 1402887
        INPUTS    1 input
                    9a3f21c0:0   0.05012000 BTC   from node       LIVE
@@ -754,7 +754,7 @@ overturned an earlier assumption and are marked.
    > verdict, its duplicate and unreadable notices, and its margin report.
    | `TX` | **always** | the **txid** — double-SHA-256 of the decoded transaction **with marker, flag and witnesses stripped**. Needs no node and no network. **Not** a hash of the engraved bytes; see the note below |
    | `OUT` | **always** | the transaction itself |
-   | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when no input's value is chain-fetched or txid-bound, `(CLAIMED — at least one input value unverified)` when some are and some are not |
+   | `FEE` | a node is reachable, **or** the input was a PSBT carrying values | inputs minus outputs — the transaction alone carries no input values (§6a). Then the rate, with one decimal, and the virtual size, `(12.0 sat/vB over 1000 vB)`; a PSBT that is not finalized, or a transaction with an empty input, gets neither, since signing makes it larger. **Carries the WEAKEST provenance of any input, inline**: `(CLAIMED — no input value verified)` when no input's value is chain-fetched or txid-bound, `(CLAIMED — at least one input value unverified)` when some are and some are not |
    | `LOCKTIME` | **always**; the `current height` clause needs a node | `nLockTime`, plus §8.4's threshold rule and the season projection, then one `RELATIVE LOCK` row per input carrying a BIP-68 relative lock (§8.4, amended 2026-11-25). **Wording is §8.4's normative spellings, by reference — five for `nLockTime` and the `RELATIVE LOCK` line — and this row may not invent another** |
    | `INPUTS` | **always**; the value and provenance columns need a node | outpoints from the transaction, values from `gettxout` |
    | `STATUS` | **always** — `UNKNOWN` with no node | the liveness table above: `SPENT — ALREADY CONFIRMED` first, then LIVE / DEAD / PENDING / UNKNOWN |
@@ -891,6 +891,12 @@ overturned an earlier assumption and are marked.
 
        mt decode < plates.txt > tx.hex; rc=$?
        [ $(( rc & ~16 )) -eq 0 ] && bitcoin-cli sendrawtransaction "$(cat tx.hex)"
+
+   **A `DEAD` transaction (§6a) exits 1 in `decode` and in `inspect`** (changed
+   2026-12-29; before, 0), as it does in `encode`. It is a check that said no.
+   The report is printed, and `decode` still puts the hex on stdout, because the
+   plate reads in full. The one-liner above stops there and does not try to send
+   it.
 
    This closes the pipe `mt` sits in the middle of: **hex or PSBT in
    (§8.2e), `mt1` strings onto steel, hex back out.** Everything human goes to
@@ -1074,6 +1080,15 @@ overturned an earlier assumption and are marked.
    whitespace containing a newline**; spaces and tabs *within* a line are
    grouping separators and are stripped. **A line containing more than one
    `mt1`/`MT1` prefix is split at each prefix.**
+
+   **A piece that does not read is tried together with the pieces after it**
+   (added 2026-12-29). `mtl` can stand in the data of a string, and an `l` typed
+   as `1` there looks like the start of the next string. So where a line has
+   more than one piece, a piece that does not read, as written or corrected as
+   below, is joined with the next one, with the next two and with the next
+   three, in that order. The first that reads is one string; where none does,
+   the split stands. An elided line reads only behind the set's prefix, so its
+   pieces are judged with the prefix that a string of the set has given.
 
    > **An earlier version said only "strip whitespace before doing anything
    > else", which is unbuildable — R6 implementability I-2.** Followed
@@ -2524,6 +2539,32 @@ exactly as permanent, as a machine-engraved one.
      for a reason worth stating: it is consumed **at encode time, by a human who
      is present**, and is never engraved. A number that ages is only dangerous
      on steel;
+   - **A WARNING, never a refusal, for a HIGH fee** (added 2026-12-29). The
+     ceiling above is far away: at 25,000 sat/vB a payment of 200 vB gives away
+     0.05 BTC. `mt` warns when the fee is more than one part in 20 of the coins
+     and the rate is not below 10 sat/vB (there the low-fee warning speaks), or
+     when the rate is more than 10,000 sat/vB, the default `maxfeerate` of
+     Bitcoin Core's `sendrawtransaction` (0.10 BTC/kvB). A transaction that is
+     already in a block gets no such warning:
+
+           WARNING: the fee is HIGH: 0.01910000 BTC, 95.5 percent of the coins this transaction spends (17363.6 sat/vB over 110 vB).
+
+           What no output receives goes to the miner, and nobody can get it
+           back. A fee like this is most often a forgotten change output or a
+           wrong amount; with a small payment it can be right. The figures use
+           the input values in the report; check any marked CLAIMED. If this is
+           not what you want, do not cut the plate: build the transaction again
+           and sign it. Then destroy every copy of this one, for it can still
+           be sent.
+
+           Bitcoin Core does not send a transaction above 10,000 sat/vB unless
+           it is told to (`Fee exceeds maximum configured by user`). To send it
+           all the same, whoever holds the plate writes its hex to tx.hex, puts
+           a second line with only a 0 under it (the maxfeerate), and runs
+           `bitcoin-cli -stdin sendrawtransaction < tx.hex`.
+
+     The last paragraph stands only above 10,000 sat/vB. Both thresholds are
+     read at encode time and never engraved, like the one above;
    - **A WARNING, never a refusal, for a possibly dust output.** `mt` checks
      every output at encode time and warns when one may be below Bitcoin
      Core's dust threshold:
@@ -2722,8 +2763,9 @@ exactly as permanent, as a machine-engraved one.
           b. raw hex     -- every remaining character is [0-9a-fA-F], case
                             insensitive, an optional 0x prefix is stripped
                             first, and the length is even
-       4. Nothing matches -> refuse, naming what was seen (first 8 bytes as
-          hex, and the detected length), never a bare "invalid input".
+       4. Nothing matches -> refuse, naming what was seen (empty, text or
+          binary data, and the detected length), never a bare "invalid
+          input". No byte of the input is shown.
 
    > **Each numbered step exists because a real user input falls through the
    > previous one.** Line-wrapped base64 is what `openssl`-style exports and
@@ -2732,6 +2774,10 @@ exactly as permanent, as a machine-engraved one.
    > plausible and neither was mentioned. Under the old text, one implementer
    > accepts a wrapped `.psbt` and another refuses it, **and the refusal is
    > answered by a user who has done nothing wrong.**
+   >
+   > **Step 4 showed the first 8 bytes as hex until 2026-12-29.** An input
+   > that is no transaction can be a seed phrase or a private key given by
+   > mistake, and what stands on `stderr` is copied into logs and messages.
    >
    > **Order matters at one place in particular:** binary is tested *before*
    > whitespace removal, because `0x09`, `0x0a` and `0x20` are ordinary bytes
@@ -3467,6 +3513,23 @@ exactly as permanent, as a machine-engraved one.
    locktime can be unenforced *and* in the past, and either alone is enough to
    make the plate immediately broadcastable.
 
+   **An `nLockTime` that is not enforced gets a warning at encode time** (added
+   2026-12-29), unless the transaction is already in a block. The report's row
+   says it too, but `--quiet` prints no row, and the legend reads as if no lock
+   had been wanted:
+
+       WARNING: the time lock does NOT work: nLockTime 1383520 is ignored.
+
+         Every input has the sequence number 0xffffffff, and then Bitcoin
+         does not look at nLockTime. Whoever holds the plate does not have to
+         wait (or can never send it, where the script of a coin asks for a
+         time lock itself). If the payment is meant to wait until block
+         1383520, do not cut the plate: build the transaction again with the
+         sequence number 0xfffffffe in at least one input, and sign it. Then
+         destroy every copy of this one, for it may still be sent at once.
+
+   For a timestamp the text names the time instead: `until 2030-01-01T00:00Z`.
+
    Reporting the **current height** alongside (§8.4's two facts) is unaffected —
    that comes from the node when one is reachable and is a fact `mt` observed,
    not an input to this estimate.
@@ -3779,6 +3842,19 @@ exactly as permanent, as a machine-engraved one.
    > were wrong: 64 was `md-codec`'s 6-bit field, never `mt1`'s (§3's
    > correction), and at 32,768 the artifact is nowhere near the limit. It also
    > pointed at `mt qr` *"which has no such limit"* — both verbs share it.
+
+   **Above 400,000 weight units (100,000 vB) → a WARNING, not a refusal** (added
+   2026-12-29). It is Bitcoin Core's `MAX_STANDARD_TX_WEIGHT`. A miner can still
+   take such a transaction, so it is encoded. A transaction that is already in
+   a block gets no such warning:
+
+       WARNING: this transaction is too large to be passed on: 102,381 vB, and Bitcoin Core's limit is 100,000.
+
+         A node with Bitcoin Core's rules refuses it (`tx-size`), whatever
+         its fee. Only a miner who takes it directly can put it in a block.
+         Build several smaller transactions, each for a part of the coins,
+         and sign those.
+
 7c. **MOVED — see `design/SPEC_mt_qr_DEFERRED.md`.** The `sysw` section-ceiling
    refusal (`MAX_SECTION_LEN = 8191`). Deferred with the verb (§0a); no v0.1
    behaviour depends on it, and it still **cannot carry a number** until the

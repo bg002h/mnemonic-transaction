@@ -8,7 +8,7 @@ use bitcoin::hex::DisplayHex;
 use bitcoin::{ScriptBuf, Transaction};
 
 mod common;
-use common::exit::{INVALID, OK, REFUSED};
+use common::exit::{INVALID, NO, OK, REFUSED};
 
 const PARENT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -89,15 +89,17 @@ fn both_ways(verb: &str, stub: Option<&common::Stub>, stdin: &str, says: &str) {
     let warning = format!("WARNING: {says}");
     let quiet: &[&str] = &[verb, "--quiet"];
     let plain: &[&str] = &[verb];
+    let want = if says == DEAD { NO } else { OK };
     for args in [plain, quiet] {
         if verb == "inspect" && args.len() > 1 {
             continue;
         }
         let (_, err, code) = run(args, stub, stdin.as_bytes());
-        assert_eq!(code, Some(OK), "{args:?}: {err}");
+        assert_eq!(code, Some(want), "{args:?}: {err}");
         assert_eq!(err.matches(&warning).count(), 1, "{args:?}: {err}");
     }
-    let (out, err, _) = run(&[verb, "--json"], stub, stdin.as_bytes());
+    let (out, err, code) = run(&[verb, "--json"], stub, stdin.as_bytes());
+    assert_eq!(code, Some(want), "{err}");
     let doc = if verb == "decode" { err } else { out };
     let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
     let said = doc["warnings"].as_array().unwrap();
