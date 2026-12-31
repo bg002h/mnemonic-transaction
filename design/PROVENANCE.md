@@ -4,16 +4,12 @@ Every file below is COPIED from `mnemonic-engrave`. The design lives there;
 this repo implements it.
 
 `design/SPEC_mt_v0_1.md` was re-synced byte-for-byte from `mnemonic-engrave`
-master `a181fc6bc78e805686d499005f535e96e6e7ba93` (engrave#110, the Daybreak mt deltas; engrave-first).
+master `edac25d6252f6c1e9af629483d6043822e4b01ab` (the silent-invalidation row).
 The vector files are identical to their source.
-
-The specification here has amendments of 2026-12-25 that its source does not have yet
-(`SIGNED COPY`, the relative lock's legend, the `PREFIX` row, the `umask` line), so
-`scripts/check-provenance.sh` reports it until the source has them.
 
 | file | source | source commit |
 | --- | --- | --- |
-| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `a181fc6bc78e805686d499005f535e96e6e7ba93` |
+| `design/SPEC_mt_v0_1.md` | `mnemonic-engrave/design/SPEC_mt_v0_1.md` | `edac25d6252f6c1e9af629483d6043822e4b01ab` |
 | `design/vectors/mt1_v1_vectors.md` | `mnemonic-engrave/design/vectors/` | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 | `crates/mt-codec/src/test_vectors/mt1_v1.json` | same generator run | `aa232ca8386eb0f866632d87f186e6b712d4fc2f` |
 

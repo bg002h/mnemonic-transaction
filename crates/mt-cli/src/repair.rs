@@ -5,7 +5,7 @@
 //! [`run`] is `SPEC_mt_v0_1.md` decision 1f, unchanged. What the binary keeps
 //! in statics (the exit bits it has noted, whether stdout has failed, the
 //! first write error) is per call here, so two calls in one process share
-//! nothing. The facts the binary's pre-main probe measures arrive in
+//! nothing but the mark that a program may set with [`set_argv_warned`]. The facts the binary's pre-main probe measures arrive in
 //! [`RepairIo`] as values, and the caller prints the one write-failure line,
 //! under its own name, after everything else ([`RepairOutcome`]).
 //!
@@ -25,6 +25,8 @@ use crate::exit::Exit;
 use crate::refusal::Refusal;
 use crate::{blocks, read_strings, validate};
 use mt_codec::string_layer::pipeline;
+
+pub use crate::refusal::set_argv_warned;
 
 /// The self-name `mt` itself passes.
 pub const MT_REPAIR: &str = "mt repair";
