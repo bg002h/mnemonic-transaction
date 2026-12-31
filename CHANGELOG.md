@@ -16,8 +16,8 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 **What changes for you**
 
-- **`mt1` strings that `mt` 0.6.0 or an earlier release made are not read any more**, unless their transaction has no witness data. The number of a set was taken from the txid; it is now taken from the wtxid, so it covers the signatures. Make such a set again: run `mt encode` on the signed transaction, and cut new plates.
-- **`me` 0.19.0 and `mnemonic-toolkit` 0.118.0 read the new strings.** Earlier releases of the two refuse them.
+- **`mt` 0.7.0 does not read the `mt1` strings that `mt` 0.6.0 or an earlier release made**, unless their transaction has no witness data. The number of a set was taken from the txid; it is now taken from the wtxid, so it covers the signatures. The plates are not damaged: `mt` 0.6.0 still reads them. Keep `mt` 0.6.0 (<https://github.com/bg002h/mnemonic-transaction/releases/tag/mt-cli-v0.6.0>) until new plates are cut and checked. If you no longer have the signed transaction, get it from the plates with `mt` 0.6.0: `umask 077; mt decode --in strings.txt > signed.hex`. Then run `mt encode --in signed.hex --out new-strings.txt` with `mt` 0.7.0 (add `--offline` where no node has the coins), and cut new plates.
+- **`me` 0.19.0 and `mnemonic-toolkit` 0.118.0 read the new strings.** `mnemonic repair --mt1` of an earlier release refuses them. An earlier `me` does not refuse them: `me sysw pack` packs them and says that they "did NOT confirm as one signed transaction", and the SeedHammer then puts a re-encode warning in place of the plate legend. Install `me` 0.19.0 before you pack new strings.
 - **`mt encode` makes no strings where nobody checked the signatures.** On a machine without a Bitcoin Core node, give `--offline`.
 
 `mt-codec` is now 0.6.0 (below).
