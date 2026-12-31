@@ -30,6 +30,9 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The refusal of a txid with `0x` in front says to leave the `0x` out for `bitcoin-cli`.
 - After 3 seconds without an answer, `mt` says that it waits for `bitcoin-cli`.
 - `encode` says that a plate is good only while its coins stay unspent, names them, and says how to keep them and how to look later. `verify` says that this was not checked.
+- **`encode` warns of a HIGH fee**: more than 5 percent of the coins (from 10 sat/vB on), or more than 10,000 sat/vB, which Bitcoin Core does not send unless it is told to. A warning, never a refusal; above 25,000 sat/vB `encode` refuses as before.
+- `encode` warns of a transaction of more than 100,000 vB (400,000 weight units), which Bitcoin Core does not pass on.
+- `encode` warns of an `nLockTime` that does not work, because every input has the sequence number 0xffffffff. The report and the legend said so already; `--quiet` prints no report.
 - Library: `mt_cli::repair::set_argv_warned()`, with which a program that has printed the history steps itself has a later refusal from `repair::run` leave them out.
 
 ### Changed
@@ -39,10 +42,13 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - The `PREFIX` row says that two signings of one transaction share the prefix.
 - `verify --transaction` with a half-signed file says that the file is not signed (exit 2), and that this is nothing against the strings. Its last line on success is `--transaction matches`.
 - Without a node, the advice to use a block explorer says what "not found" means and lists the coins to look up.
+- The `FEE` row of the report gives the rate and the size too: `FEE       0.00100000 BTC   (565.0 sat/vB over 177 vB)`. A PSBT that is not finalized, or a transaction with an empty input, gets no rate, since it grows when it is signed.
+- The refusal of an input that is no transaction says whether it is text or binary data, and how long it is. It shows none of it, since it could be a secret.
+- **`decode` and `inspect` exit with 1 when the node proves an input spent** (`STATUS DEAD`), as `encode` does. The report and the hex are printed as before.
 - `DEAD` says that another transaction spent the input; with a legacy input, that it may be this payment under another txid.
 - The advice to destroy a file says what `shred` does not reach, and names no command for macOS and Windows, which have none.
 - `mt --help` says which of the reasons for exit code 8 `mt` has.
-- What `mt` prints about a transaction typed on the command line: how to take the command out of the shell's history by hand. The old steps left a copy behind on some systems.
+- What `mt` prints about a transaction typed on the command line: how to take the command out of the shell's history by hand. The old steps left a copy behind on some systems. On macOS the new ones also reach the main history file and the copies that Terminal keeps for each window.
 
 ### Fixed
 
@@ -52,6 +58,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `inspect` and `decode` of a transaction with very many unsigned inputs answer in seconds: 100,000 inputs took more than a minute and a half.
 - A witness of one ECDSA signature without its public key is named as that.
 - Printed commands that did not run as printed: every `finalizepsbt` now reads the PSBT from standard input, so it does not enter the shell history and a long one is taken; an unsigned raw transaction is signed with `signrawtransactionwithwallet`; `umask 077` goes with a NEW file and comes before the scanned bytes are written.
+- **A string with `mtl` in its data reads when that `l` was typed as `1`.** `mt` took the `mt1` for the start of another string and cut the string in two.
 - `encode` at a terminal says how long a line a terminal hands over.
 - `encode > file` that is refused no longer says that the strings left.
 - `inspect` reads a numbered list of strings. A UTF-8 byte order mark is read; UTF-16 is refused by name, with the command that converts it.

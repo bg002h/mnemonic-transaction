@@ -408,7 +408,18 @@ fn inspect_reports_a_dead_plate_rather_than_refusing() {
     assert!(!conf.iter().any(|(t, _)| own.starts_with(t)));
     let stub = node_stub("", &conf);
 
-    let (out, err) = inspect_with_node("even", stub.path());
+    // Not `inspect_with_node`, which asks for exit 0.
+    let f = strings_file("even");
+    let o = mt()
+        .args(["inspect", "--bitcoin-cli"])
+        .arg(stub.path())
+        .arg("--in")
+        .arg(f.path())
+        .output()
+        .unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(o.status.code(), Some(common::exit::NO), "{err}");
     assert!(out.contains("STATUS    DEAD"), "got:\n{out}");
     assert!(
         !err.contains("REFUSED"),

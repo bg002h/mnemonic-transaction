@@ -217,7 +217,7 @@ class = "INVALID"
 # and the ledger keys on the TEST, so both are declared rather than one hidden.
 [[refusal]]
 spec  = "§8.2e"
-test  = "unrecognised_input_shows_the_bytes"
+test  = "unrecognised_input_shows_no_byte_of_it"
 check = "src/input.rs::recognised_guard"
 class = "INVALID"
 
