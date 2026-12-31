@@ -115,6 +115,8 @@ while read -r _; do :; done
 case "$verb" in
   getblockcount) echo 200 ;;
   getindexinfo) echo '{"txindex": {"synced": true}}' ;;
+  getnetworkinfo) echo '{"version": 320100}' ;;
+  signrawtransactionwithkey) echo '{"hex": "'"$one"'", "complete": true}' ;;
   getblockchaininfo) echo '{"chain": "regtest", "mediantime": 1700000000}' ;;
   gettxout) read -r reply < "DIR/$one-$two" && echo "$reply" ;;
   getrawtransaction) exit 5 ;;
@@ -235,7 +237,7 @@ fn judge(row: &Row, cli: &str, dir: &std::path::Path) -> (Vec<String>, BTreeMap<
     let n = row.tx.input.len();
     let set = {
         let bytes = hex_to_bytes(&row.hex);
-        mt_codec::string_layer::pipeline::encode(&bytes, &row.tx.compute_txid().to_string())
+        mt_codec::string_layer::pipeline::encode(&bytes, &row.tx.compute_wtxid().to_string())
             .unwrap()
             .join("\n")
     };

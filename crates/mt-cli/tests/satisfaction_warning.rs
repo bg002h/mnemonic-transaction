@@ -64,7 +64,7 @@ fn half_signed_bare() -> Vec<u8> {
 
 fn strings(bytes: &[u8]) -> String {
     let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(bytes).unwrap();
-    let mut s = mt_codec::string_layer::pipeline::encode(bytes, &tx.compute_txid().to_string())
+    let mut s = mt_codec::string_layer::pipeline::encode(bytes, &tx.compute_wtxid().to_string())
         .unwrap()
         .join("\n");
     s.push('\n');

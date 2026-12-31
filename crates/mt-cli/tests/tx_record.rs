@@ -110,7 +110,7 @@ fn tmp_with(bytes: &[u8]) -> tempfile::NamedTempFile {
 fn encode(args: &[&str], hexstr: &str) -> assert_cmd::assert::Assert {
     let f = tmp_with(hexstr.as_bytes());
     let mut c = mt();
-    c.arg("encode");
+    c.args(["encode", "--offline"]);
     c.args(args.iter());
     c.env("PATH", "/nonexistent");
     c.arg("--in").arg(f.path()).assert()
@@ -211,8 +211,8 @@ fn a_failing_run_contributes_nothing_to_stdout() {
 ///   — BCH per-string correction, on an artifact carrying no `mt1` string;
 /// - *"Type the strings back from the steel and run `mt verify`"* — you cannot
 ///   type a QR symbol back, and there are no strings on the plate;
-/// - `CUT 6 strings, 522 characters` and `PREFIX all 6 strings begin mt1p9h8jqq9`;
-/// - a legend reading `FORMAT: mt1 codex32` and *"on EACH plate, its number:
+/// - `CUT 6 strings, 522 characters` and `PREFIX all 6 strings begin mt1p64chqq9`;
+/// - a legend reading `FORMAT: mt1 - github.com/bg002h/mnemonic-transaction` and *"on EACH plate, its number:
 ///   1/6, 2/6, … 6/6"* — for a job that produces one plate of a different kind.
 ///
 /// Every one of those is an instruction for a **21-minute-per-plate,
@@ -231,7 +231,7 @@ fn the_qr_form_does_not_describe_the_mt1_strings_it_did_not_emit() {
         "corrects up to 4 wrong CHARACTERS",
         "typed-from-steel",
         "mt verify <",
-        "mt1 codex32",
+        "mt1 - github.com/bg002h/mnemonic-transaction",
         "1/6",
         "CUT       6 strings",
         "PREFIX    all 6 strings",
@@ -262,7 +262,7 @@ fn the_qr_form_does_not_describe_the_mt1_strings_it_did_not_emit() {
         "corrects up to 4 wrong CHARACTERS",
         "typed-from-steel",
         "mt verify",
-        "mt1 codex32",
+        "mt1 - github.com/bg002h/mnemonic-transaction",
         "1/6",
         "CUT       6 strings",
         "PREFIX    all 6 strings",
@@ -471,7 +471,7 @@ fn the_world_readable_refusal_names_the_artifact_this_run_made() {
         let handle = std::fs::File::create(&sink).unwrap();
         std::fs::set_permissions(&sink, std::fs::Permissions::from_mode(0o644)).unwrap();
         let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
-            .arg("encode")
+            .args(["encode", "--offline"])
             .args(extra.iter())
             .env("PATH", "/nonexistent")
             .arg("--in")
@@ -599,7 +599,7 @@ fn the_world_readable_refusal_states_the_mode_and_claims_no_more() {
     let handle = std::fs::File::create(&sink).unwrap();
     std::fs::set_permissions(&sink, std::fs::Permissions::from_mode(0o644)).unwrap();
     let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
-        .args(["encode", "--qr"])
+        .args(["encode", "--offline", "--qr"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())

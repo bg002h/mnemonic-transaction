@@ -63,7 +63,7 @@ fn encode_offline(input: &str) -> Run {
     let f = file_with(input);
     let o = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -242,6 +242,9 @@ done; fi
 case "$verb" in
   getblockcount) echo 963832 ;;
   getindexinfo) echo '{{"txindex": {{"synced": true, "best_block_height": 963832}}}}' ;;
+  getnetworkinfo) echo '{{"version": 320100}}' ;;
+  signrawtransactionwithkey) [ "$arg1" = {raw} ] && ok=true || ok=false
+    echo '{{"hex": "'"$arg1"'", "complete": '"$ok"'}}' ;;
   getblockchaininfo) echo '{{"chain": "regtest", "mediantime": 1700000000}}' ;;
   gettxout) case "$arg1" in d13d*) echo '{{"value": 3.0, "confirmations": 5}}' ;; *) echo '{{"value": 5.0, "confirmations": 5}}' ;; esac ;;
   getrawtransaction)
@@ -257,7 +260,8 @@ case "$verb" in
   *) exit 1 ;;
 esac
 "#,
-            p0 = parents[0]
+            p0 = parents[0],
+            raw = base["raw_hex"].as_str().unwrap()
         ),
     )
     .unwrap();

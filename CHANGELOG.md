@@ -12,16 +12,25 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-cli [Unreleased]
+## mt-codec [0.6.0] — 2026-12-31
 
-`mt-codec` is unchanged.
+### Changed
+
+- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made by an earlier release are refused as a set that does not re-derive its id, unless the transaction has no witness data. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
+
+## mt-cli [Unreleased]
 
 ### Added
 
-- **`SIGNED COPY <8 hex>`, a check number of the whole signed transaction**: the first 8 characters of its wtxid. The set number comes from the txid, which does not cover the signatures, so two signings of one payment have the same one. `encode` prints the number in its report and as a line of the suggested legend; `verify`, `decode` and `inspect` print it, `repair` prints it of a set with no string missing, and `--json` has it as `signed_copy`. A plate can be compared without the file. `verify` without `--transaction` and `repair` say to do so.
+- **`encode` and `verify` let Bitcoin Core check the signatures**, when a node is reachable: `signatures checked: Bitcoin Core accepts every one of them.` A signature that Core does not accept is refused (exit 1). Without a node, or where the node does not have the coins, both say `signatures not checked` and why; `verify` keeps its exit code. Bitcoin Core before 22.0 is not asked.
+- **`encode` makes no strings where nobody checked the signatures** (exit 8; 40 where a named `--bitcoin-cli` fails). `--offline` makes them all the same: for a machine without a node. A script that calls `mt encode` without a node now has to give `--offline`.
+- **`encode --parent <PATH>`** names the transaction that made a coin which the payment spends, as a file with its raw hex, signed or not. It can be given more than once. Its bytes hash to the id that the input names, so they prove the coin without a node. A payment that spends a pay-to-anchor output of a parent that has not been sent can be encoded so, and Bitcoin Core can check the signatures of a payment whose parent it does not know yet. A file that no input spends is refused (exit 2). `mt` refuses a payment that can never be sent: its parent spends one of its own coins (exit 2), or the node shows that the coin is spent or that the parent was replaced (exit 1; without a transaction index it cannot always tell). It warns when the parent is perhaps not signed, and when it cannot tell whether the coin is there.
+- `encode` refuses a payment of more than its coins hold also where a coin is still waiting for a block. An amount that is typed or that a PSBT names and that differs from such a coin's is refused too.
+- `verify` takes `--bitcoin-cli` and `--offline`.
+- **`SIGNED COPY <8 hex>`, a check number of the whole signed transaction**: the first 8 characters of its wtxid. Its first five characters are the set number of the strings. `encode` prints the number in its report and as a line of the suggested legend; `verify`, `decode` and `inspect` print it, `repair` prints it of a set with no string missing, and `--json` has it as `signed_copy`. A plate can be compared without the file; `repair` says to do so.
 - `design/FORMAT_mt1_v1.md`: the whole mt1 format on one page, enough to read a plate without any program of this project.
 - `decode` (also with `--quiet` and `--json`) and `inspect` warn of an input without a signature, half signed, or signed with a hash type other than ALL, as `verify` and `repair` do. A confirmed transaction gets no such warning.
-- Every verb warns of a script that fails with the signatures the input holds: a tapscript `multi_a` or an `and` of two keys with one missing, and any other known script ("input 0 is not fully signed, or its signatures do not fit: its script fails with the 1 signature it holds."). A warning, never a refusal. Where the count of a multisig is known, it is named and refused as before.
+- Every verb warns of a script that fails with the signatures the input holds: a tapscript `multi_a` or an `and` of two keys with one missing, and any other known script ("input 0 is not fully signed, or its signatures do not fit: its script fails with the 1 signature it holds."). `encode` refuses such a transaction (exit 2) unless Bitcoin Core accepts it; every other verb warns. The same holds of a script that asks for a later lock than the transaction has, which no waiting mends. Where the count of a multisig is known, it is named and refused as before.
 - Warnings, with `--quiet` and in `--json` too: a transaction that is already in a block, can never be sent, or waits for its parent; coins in an OP_RETURN; in the reading verbs and `repair` more than 21 million BTC, and an input that stands twice.
 - `decode`, `verify` and `inspect` warn of an `--in` or `--transaction` file that others can read, as `encode` does.
 - The scripts of a transaction are read under Bitcoin Core's limits, and under one of `mt`'s own: a transaction whose scripts take too many steps is not refused, and `mt` says `mt cannot judge the script of input <n>.`
@@ -38,8 +47,10 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 ### Changed
 
 - **The legend says what a relative lock counts from**, with each lock: `RELATIVE LOCK 144 BLOCKS ON INPUT 0`, `AFTER ITS COIN CONFIRMS`. Equal locks of several inputs are said once, and no line of a relative lock is wider than 35 characters. `locktime.legend` of `--json` changes with it.
-- `verify` says which inputs' signatures it did not check, and where BCH had no margin left it asks to read the string again before cutting anything.
-- The `PREFIX` row says that two signings of one transaction share the prefix.
+- `verify` asks to read the string again before cutting anything where BCH had no margin left.
+- **The line for a plate of strings reads `FORMAT: mt1 - github.com/bg002h/mnemonic-transaction`** in place of `FORMAT: mt1 codex32`. No codex32 program reads mt1.
+- `design/FORMAT_mt1_v1.md` says what every later version keeps: the prefix, the place of the version, and the checksum.
+- Two signings of one payment have two set numbers and two prefixes, so mixed plates are refused by every verb.
 - `verify --transaction` with a half-signed file says that the file is not signed (exit 2), and that this is nothing against the strings. Its last line on success is `--transaction matches`.
 - Without a node, the advice to use a block explorer says what "not found" means and lists the coins to look up.
 - The `FEE` row of the report gives the rate and the size too: `FEE       0.00100000 BTC   (565.0 sat/vB over 177 vB)`. A PSBT that is not finalized, or a transaction with an empty input, gets no rate, since it grows when it is signed.

@@ -140,7 +140,7 @@ warnings on stderr.
 >
 > | printed | text |
 > | --- | --- |
-> | **once** | `BEARER…`, `FROM`, `TO`, `LOCKED TO BLOCK n ~SEASON year`, `FORMAT: mt1 codex32` |
+> | **once** | `BEARER…`, `FROM`, `TO`, `LOCKED TO BLOCK n ~SEASON year`, `FORMAT: mt1 - github.com/bg002h/mnemonic-transaction` |
 > | **per string** | `n/m` — string `n` of `m`, which `mt` knows exactly |
 >
 > **`PLATE n OF m` is dropped, because `mt` cannot compute `m`.** §3b rules that
@@ -461,60 +461,36 @@ overturned an earlier assumption and are marked.
    checksums perfectly and is not what was engraved. Per-chunk verification
    cannot see this.
 
-   > **THE CONTENT ID IDENTIFIES THE TRANSACTION. IT DOES NOT PROVE THE BYTES.**
-   > Operator ruling 2026-08-23, disposing of R6 adversarial C-2: *"we just want
-   > to id with content id not error correct. Codex32 handles errors."*
+   > **THE CONTENT ID COVERS EVERY BYTE.** Brian's ruling 2026-12-27 ("5 B"),
+   > which replaces the operator's of 2026-08-23 and the amendment of
+   > 2026-12-25: the set number is the top 20 bits of the **wtxid** (BIP-141),
+   > the hash of the whole transaction with its witness. Without a witness the
+   > wtxid is the txid. Damage in a signature changes the number, so a set that
+   > was put right into a wrong one is refused, all but about 1 time in
+   > 1,048,576. Two signings of one payment have two set numbers and two
+   > prefixes; a string of the one is refused in a set of the other.
    >
-   > **An earlier version of this very paragraph — written the same day —
-   > claimed the content id was "the only thing that can" catch miscorrection.
-   > That is false, and the spec already contained the sentence that falsifies
-   > it.** §10.13(c) notes that *"a legacy `scriptSig` is part of the txid
-   > preimage while a witness is not"*, uses that fact to settle a different
-   > question, and then calls the txid *"a canonical hash of exactly this
-   > content"* three sentences later. It is not: the txid is blind to the
-   > **entire witness region**, which is where the signatures live and which is
-   > the bulk of every artifact §3b measures. Damage there re-derives the
-   > expected id and passes — not improbably, but **always**.
+   > The error layer stays BCH, per chunk, `t = 4`, plus §1.1e's length check
+   > for the shifts BCH cannot see. The content id corrects nothing. It says
+   > nothing about whether the signatures were good when they were engraved:
+   > that is §6b.
    >
-   > **The design is unchanged; the CLAIM is withdrawn.** The error layer is
-   > BCH, per chunk, `t = 4`, plus §1.1e's length check for the shifts BCH
-   > cannot see. The content id's job is to answer *"do these chunks belong to
-   > the transaction they claim to?"* — which the txid answers regardless of
-   > witness coverage, because a set id that matched a different transaction
-   > would need a 20-bit collision. **Calling it "the funds-load-bearing
-   > invariant" borrowed `md-codec`'s phrase for a check that does less here**,
-   > and `mt` should not claim a proof it does not perform (§0's posture, and
-   > the same principle as the offline report's read-versus-verified split).
-   >
-   > **What the operator is owed instead is the limit, stated plainly** — which
-   > is what the report below does.
-   >
-   > **AMENDED 2026-12-25: and a number that covers the witness.** Two signings
-   > of one payment have one txid, so one set id and one prefix; a string of the
-   > one passes in a set of the other, and so does a wrong correction in a
-   > signature. The line **`SIGNED COPY <8 hex>`** is the first 8 characters of
-   > the **wtxid** (BIP-141), which covers the whole transaction; without a
-   > witness they are those of the txid. `encode` prints it in its report and as
-   > a line of the legend (§5), `verify`, `decode` and `inspect` print it, and
-   > `--json` has it as `signed_copy`. A PSBT that is not finalized has none
-   > (`UNKNOWN`, `null`). `verify` without `--transaction` says to compare it
-   > with the line on the plate, and so does `repair`, which prints it of a
-   > corrected set with no string missing. The set id and the strings do not
-   > change.
+   > **`SIGNED COPY <8 hex>`** is the first 8 characters of the wtxid; its first
+   > five are the set number of the strings. A QR plate has no set number, so
+   > there the line is the only number that covers the signatures. `encode`
+   > prints it in its report and as a line of the legend (§5), `verify`,
+   > `decode` and `inspect` print it, `repair` prints it of a corrected set with
+   > no string missing, and `--json` has it as `signed_copy`. A PSBT that is
+   > not finalized has none (`UNKNOWN`, `null`).
 
        mt verify: FAILED — 14 chunks, set 0x0e17e, every checksum holds,
                   but the transaction does not re-derive its id.
 
-         These chunks do not add up to the transaction they name. The
-         likeliest cause is MIS-CORRECTION: a chunk took more than 4 damaged
-         symbols, and BCH repaired it into a valid string that is not what
-         you engraved. A chunk cannot detect this about itself.
-
-         NOTE: this check identifies the transaction. It does NOT prove
-         every byte. Damage inside the witness data (the signatures --
-         most of the payload) does not change the txid, so mt can pass
-         this check on bytes that will not broadcast. Error correction is
-         BCH's job, per string, up to 4 characters.
+         These strings do not add up to the transaction they name. The set
+         number in each string covers every byte, signatures included. The
+         likeliest cause is MIS-CORRECTION: a string had more than 4 wrong
+         characters, and mt repaired it into a whole string that is not what
+         you engraved. A string cannot show this about itself.
 
          Most likely first — re-type these from the steel, in this order:
            chunk  7   4 of 4 symbols corrected   <-- most suspect
@@ -539,21 +515,22 @@ overturned an earlier assumption and are marked.
    > half-hour of work. Neither costs `mt` anything it did not already know.
    >
    > **The rarer cause is named too, and not guessed at:** a chunk carried in
-   > from a *different* transaction whose 20-bit `chunk_set_id` collides (§3b)
+   > from a *different* transaction, or another signing of this one, whose 20-bit `chunk_set_id` collides (§3b)
    > would also pass every per-chunk check. `mt` cannot distinguish the two
    > causes and says so rather than asserting miscorrection — but the operator's
    > action is identical, so the report leads with the likely cause and the
    > remedy that covers both.
 
-   **It never asks a node.** A predicate whose answer changes between runs is not
-   a predicate, and keeping `verify` offline means it runs on an air-gapped
-   machine — which is this constellation's posture. Chain questions live in
-   `inspect` (§6a), where they are reported as observations rather than folded
-   into a verdict.
+   **It asks a node one question, last: are the signatures right?** (Brian's
+   ruling 2026-12-27, "5 C", which replaces "it never asks a node".) The strings
+   are judged first and need no node, so `verify` runs on an air-gapped machine
+   as before and then says `signatures not checked: no bitcoind reachable.` §6b
+   has the question, the answers and the exit codes. Whether the coins are still
+   unspent stays with `inspect` (§6a): `verify` does not say.
 
    **Optionally, `--transaction <psbt|hex>`** — the sibling round-trip. `mt`'s
-   form is unusually strong: because the content id **is** the txid (§10.13 c),
-   `mt` compares hashes and bytes rather than structures. `md verify` can only re-encode
+   form is unusually strong: because the content id is a hash of the whole
+   transaction (§10.13 c), `mt` compares hashes and bytes rather than structures. `md verify` can only re-encode
    and diff.
    **When the txids agree, the two transactions are compared byte for byte.**
    A txid does not cover the witness, so a set whose witness is not that of
@@ -646,10 +623,10 @@ overturned an earlier assumption and are marked.
    | --- | --- | --- |
    | **LIVE** | `gettxout` returns a value | the input is unspent **in the UTXO set**. A conflicting spend may already sit in a mempool this node did not consult — see below |
    | **DEAD** | `null`, **and** the parent is **CONFIRMED** (`getrawtransaction <parent> true` returns `confirmations ≥ 1`), **and** the node reported a synced `-txindex` (`getindexinfo`) before `mt` asked about this transaction | the input was spent by someone else. **The plate is scrap** |
-   | **PENDING** | `null`, and the parent is **not found — or is found only in the mempool** | the parent has not confirmed. **The plate may still become live** — find out what happened to the parent |
-   | **UNKNOWN** | `null`, and no `-txindex` | `mt` cannot distinguish DEAD from PENDING and says so |
+   | **PENDING** | `null`, and the parent is **not found — or is found only in the mempool** | the parent has not confirmed. **The plate may still become live** — find out what happened to the parent (`encode` with `--parent`: §8.5 may still tell) |
+   | **UNKNOWN** | `null`, and no `-txindex` | `mt` cannot distinguish DEAD from PENDING and says so (`encode` with `--parent`: §8.5 may still tell) |
    | **UNKNOWN** | the node gave **no usable answer**: a `gettxout` call failed or its reply was neither null nor an object whose `value` is an amount; or a `getrawtransaction` call failed with anything but Core's not-found (exit 5), or its reply is not an object whose `confirmations`, if present, is a non-negative integer — for an input's parent, or for the transaction itself, which is asked first | `mt` has no answer and says so, and never prints DEAD on it. A DEAD proved by another input still stands. `encode` warns and proceeds, as with no node |
-   | **UNKNOWN** | `null`, the parent is **CONFIRMED**, and the node has **not reported a synced `-txindex`** (building, absent, or `getindexinfo` gave no answer; Bitcoin Core before 0.21 has no `getindexinfo`, so on such a node this row is final until the node is upgraded) | `mt` cannot tell "already mined" (a building index answers "not found" for a transaction above its frontier) from DEAD, and says so; never DEAD, never §8.5's "build a new transaction". `encode` warns and proceeds |
+   | **UNKNOWN** | `null`, the parent is **CONFIRMED**, and the node has **not reported a synced `-txindex`** (building, absent, or `getindexinfo` gave no answer; Bitcoin Core before 0.21 has no `getindexinfo`, so on such a node this row is final until the node is upgraded) | `mt` cannot tell "already mined" (a building index answers "not found" for a transaction above its frontier) from DEAD, and says so; never DEAD, never §8.5's "build a new transaction". `encode` warns and proceeds, but for a coin that `--parent` proves (§8.5) |
 
    **The parent lookup needs `-txindex`**, which most nodes do not run:
    `getrawtransaction` *"only returns a transaction if it is in the mempool. If
@@ -745,8 +722,8 @@ overturned an earlier assumption and are marked.
 
    > **`verify` WAS IN THAT LIST AND SHOULD NOT HAVE BEEN — F-240.** §1.1's own
    > worked `verify` output, above, is a single `OK` line plus the margin report:
-   > no report rows at all. And §1.1 rules `verify` **structural only**, never
-   > consulting a node — which is exactly what lets it run on an air-gapped
+   > no report rows at all. And §1.1 ruled `verify` **structural only**, never
+   > consulting a node (until 2026-12-27; see §6b) — which is exactly what lets it run on an air-gapped
    > machine. A table naming it as a report caller contradicts both, and the
    > table is what an implementer reads first.
    >
@@ -819,8 +796,6 @@ overturned an earlier assumption and are marked.
 
           CUT       14 strings, 1,242 characters
           PREFIX    all 14 strings begin mt1qzrf8xk2
-                    Two signings of one transaction share it too: never mix
-                    their plates.
 
       Anything `encode` needs to *change* about a row is a defect in the row,
       fixable in one place.
@@ -1037,7 +1012,7 @@ overturned an earlier assumption and are marked.
    > only `chunk_set_id` is genuinely unknown — **20 bits, 1,048,576
    > candidates**, one BCH verification each. And the content id settles it
    > independently: the set id **is** the top 20 bits of the reassembled
-   > transaction's txid (§10.13 c), so a wrong guess cannot survive reassembly.
+   > transaction's wtxid (§10.13 c), so a wrong guess cannot survive reassembly.
    > Recorded because an operator deciding whether to elide deserves to know the
    > failure is recoverable rather than terminal; **`mt` v0.1 does not implement
    > the search** and the refusal above says so plainly.
@@ -1359,10 +1334,8 @@ overturned an earlier assumption and are marked.
 
    **What `repair` does NOT prove.** BCH corrects up to 4 symbols a string; a
    string damaged in more than 4 places can be "corrected" into a different
-   valid string. On a complete set the content id re-derives, which shows the
-   chunks belong to the transaction they name — but the id is blind to the
-   witness (the signatures, §1.1), so a miscorrection there gives a
-   transaction that will not broadcast. On a partial set nothing is checked
+   valid string. On a complete set the content id re-derives, which covers every
+   byte and finds a miscorrection, all but about 1 time in 1,048,576. On a partial set nothing is checked
    against the transaction at all: a corrected string's chunk number, count
    and set id are unconfirmed, because a miscorrection can keep a damaged
    header whatever position it repaired. **Exit 0 from a partial repair means
@@ -1378,8 +1351,8 @@ overturned an earlier assumption and are marked.
 
        mt repair: CORRECTED — 14 chunks, set 0x0e17e, transaction re-derives its id.
          These strings are CORRECTED, not verified. BCH repaired 2 chunks. A string
-         damaged in more than 4 places can be "repaired" into a different valid string,
-         and the id check does not cover the witness (the signatures).
+         damaged in more than 4 places can be "repaired" into a different valid string:
+         the id check finds that, all but 1 time in a million.
          KEEP the damaged plates. Do not discard or re-use them until this transaction
          has confirmed: they are the only evidence if a correction was wrong.
          Running mt verify on plates re-cut from these strings proves only that the
@@ -1997,7 +1970,7 @@ risk, not as a mitigation.
 > **Retained for the deferred QR cycle, and for one live purpose:** §0a rules
 > that `mt encode` **prints these FIVE fields on `stderr`** as suggested text
 > the operator may engrave beside their string. (Five until §10.21 added
-> `FORMAT: mt1 codex32` on 2026-08-23; this note said "five" for the rest of
+> a `FORMAT` line on 2026-08-23; this note said "five" for the rest of
 > that day — R6 fold-propagation I-4.) The measurements and the field
 > choices below are what that suggestion is made of.
 
@@ -2005,7 +1978,8 @@ risk, not as a mitigation.
 Everything constellation-specific lives here, in engraved text, never in the QR.
 
 **The legend carries only what a human needs BEFORE the QR is decoded.** Five
-fields, **152 characters**, 6 lines — measured,
+fields, **185 characters**, 7 lines (152 and 6 before the `FORMAT` line of
+2026-12-27) — measured,
 `RESULTS_legend_budget_2026-08-22.txt`:
 
 | field | chars | why |
@@ -2081,42 +2055,31 @@ fields, **152 characters**, 6 lines — measured,
 > **The `n/m` printed per string stays**, and is a different claim: `mt` knows
 > exactly how many *strings* it emitted. It is the *plate* denominator that
 > would be invented.
-| `FORMAT: mt1 codex32` | 19 | **names the encoding, so a stranger can start.** Operator ruling 2026-08-23, closing §10.21 — see the note below for why this field is not the least important of the five but arguably the most |
+| `FORMAT: mt1 - github.com/bg002h/mnemonic-transaction` | 52 | **names the format and where it is written down, so a stranger can start.** Brian's ruling 2026-12-27 ("6 A"), which replaces `FORMAT: mt1 codex32` of 2026-08-23 |
 
-> **`FORMAT: mt1 codex32` — the only field a recoverer cannot do without, and
-> the only one naming a standard rather than this project.** Operator ruling
-> 2026-08-23, closing §10.21.
+> **The `FORMAT` line is the only field a recoverer cannot do without.** Every
+> other field is a **convenience**: `mt inspect` can reconstruct the
+> destination, the amount, the locktime and the bearer warning from the string
+> itself (§1.1). **What no amount of inspection recovers is which program to
+> run.** `MT1PZRF8X…` in a search engine returns nothing.
 >
-> Every other field on this plate is a **convenience**: `mt inspect` can
-> reconstruct the destination, the amount, the locktime and the bearer warning
-> from the string itself, and with a node reachable it can say more than the
-> legend ever could (§1.1). **What no amount of inspection recovers is which
-> program to run.** `MT1QZRF8X…` in a search engine returns nothing, and a
-> recoverer who cannot name the format cannot reach any of the other fields.
+> **Why the address and not `codex32`.** The 2026-08-23 ruling chose `codex32`
+> because BIP-93 is published independently of this project. But mt1 is not a
+> codex32 string: it has its own prefix, alphabet use, header and checksum
+> value, and no codex32 program reads it. A finder who followed that word would
+> be stopped. The address leads to the page that is enough to read a plate by
+> hand (`design/FORMAT_mt1_v1.md`).
 >
-> **`codex32` is why this wording and not a URL.** The operator raised a GitHub
-> URL, which is a reasonable instinct and the wrong durability: a domain or an
-> org name must **outlive the plate**, twenty years is longer than most of them
-> last, and a lapsed name someone else buys back is *worse* than no line at all
-> — it points a recoverer holding a bearer instrument at a stranger. `codex32`
-> is **BIP-93**, published and archived independently of this project, so the
-> tag stays findable through a channel that does not depend on this repository
-> existing. `mt1` alone does not have that property; `codex32` does. A repo URL
-> may accompany it as *additional* suggested text (§0a) — it is a convenience
-> layered on a durable tag, never the tag itself.
+> **What it costs in durability, and how that is met.** An address must outlive
+> the plate. Brian promises that `github.com/bg002h/mnemonic-transaction` is
+> never renamed, moved or made private; the format page says so.
 >
-> Cost: **+19 characters.** It briefly took the legend to 7 lines; deleting
-> `PLATE n OF m` on the same day took it back to **6**, so the net is 5 fields,
-> **152 characters, 6 lines** and §4's reservation never moved. Free for `mt encode`, where the legend is `stderr` text
-> and `mt` owns no layout; **not** free for the deferred `mt qr` cycle, where
-> the legend briefly reached 7 lines, which `legend.rs` showed would have cost
-> the deferred QR cycle real area. **Deleting `PLATE n OF m` the same day took
-> it back to 6, so that cost never materialised** — the two edits were made
-> hours apart and neither knew about the other. Recorded because a future
-> reader will find the 7-line note in the history and should know it was
-> withdrawn, not carried.
+> Cost: 52 characters in place of 19, which is 2 lines at 35 characters a line
+> in place of 1. `mt encode` prints it on one line: the legend is `stderr` text
+> and `mt` owns no layout. A QR plate has its own `FORMAT` line, which names raw
+> transaction bytes and does not change.
 
-Plus, **not part of the 152-character budget above**, one `n/m` label beside
+Plus, **not part of the character budget above** (152 before the `FORMAT` line of 2026-12-27, 185 with it), one `n/m` label beside
 **each engraved unit** — a string for `mt encode`, a symbol for the deferred
 `mt qr` — naming the `mt1` chunk it carries (§10.8's ruling). **`n/m` is the
 only completeness claim `mt` can make**, because it counts what `mt` emitted;
@@ -2277,7 +2240,9 @@ ruling 2026-11-26, `SPEC_constellation_exit_codes.md` §2b item 1), with which
 `mt` never runs `bitcoin-cli`, even one on `PATH`, or no `--bitcoin-cli` on
 the command line and none on `PATH`. That run prints the warning above (under
 `--offline` its headline says no node was asked, not that none was reachable)
-and its exit status is unaffected (0 when every offline check passes). A
+and its exit status is unaffected (0 when every offline check passes), but that
+`encode` without `--offline` prints the refusal of §6b in its place and makes no
+strings (8). A
 `--bitcoin-cli` path the operator names that does not exist, cannot be
 started, fails, or gives a reply mt cannot read adds 32 (IO) per
 `SPEC_constellation_exit_codes.md` R9 (see (b1)); naming a missing path is not
@@ -2369,7 +2334,8 @@ exactly what they are trading for convenience, and the plate-time reminder tells
 them what it costs to be wrong. This is the same principle as §8.2c: state the
 mechanism, not the caution.
 
-**Not a refusal.** Offline operation is the constellation's posture (§0), and
+**Not a refusal** (for the coins; the signatures are §6b, where `encode` stops
+unless `--offline` is given). Offline operation is the constellation's posture (§0), and
 §8.5 refuses only on a node's *positive* answer that an output is spent — an
 absent node is an absent answer, not a bad one.
 
@@ -2394,6 +2360,100 @@ years.
 > that follows; whether `mt` should additionally require the node to be out of
 > IBD is **§10.5**.
 
+### 6b. When `bitcoind` is reachable, Core judges the signatures
+
+Brian's rulings 2026-12-27. "5 C": `encode` and `verify` ask, the other verbs do
+not. The same day: *"We don't want to cut transactions that can never become
+valid … if we engraved it, it should be valid modulo a time lock"*, and "A": where
+nobody can judge the signatures, `encode` makes no strings unless `--offline` is
+typed.
+
+**The question** is `signrawtransactionwithkey <hex> []`: Core is given no key,
+so it signs nothing and says whether each input is complete as it stands. It
+answers for a transaction whose lock has not passed, which `testmempoolaccept`
+does not. It broadcasts and keeps nothing. The node does see the whole
+transaction: whoever runs a node that is not theirs uses `--offline`.
+
+**The order.** `encode` asks after the liveness table (§6a) and before any
+string is printed. Its refusal for want of an answer is its last one: every other
+refusal comes before it, and so does every warning about the coins, the amounts and
+the locks, above all "do not build a replacement transaction". What is said of a raw
+transaction's unknown fee, of the strings and of a run without a node is not printed
+then. `verify` asks last, after the content id and after
+`--transaction` have passed.
+
+1. No node, or `--offline`: not checked. In `encode` also: the liveness table
+   found the transaction itself in a block **with the same wtxid** (Core's `hash`),
+   or got no usable answer. With another wtxid the payment is in a block and these
+   signatures are not: `encode` asks, finds the coins spent, and stops with 8.
+2. `getnetworkinfo` gives a `version` below 220000: not checked, **and the
+   question is not asked**. Bitcoin Core 0.21.1 stops with an assertion when it
+   is asked about a good taproot spend.
+3. The question. `complete` true **and** `hex` equal to what was sent: right.
+   `complete` true with other `hex` is no acceptance: Core dropped what it could
+   not use. It goes on as "not accepted".
+4. Not accepted: `gettxout <txid> <vout> false`, and where that is null
+   `gettxout <txid> <vout> true`, for each input. Where both are null for one
+   input: not checked. With one coin missing Core calls a good taproot signature
+   of another input wrong, so without every coin its "no" proves nothing. Where
+   a coin is a pay-to-anchor output (`51024e73`) and `version` is below 280000:
+   not checked. Such a Core does not know that kind and calls its empty spend
+   wrong. **A coin that `--parent` proves (§8.2d) and that the node does not have
+   is not missing**: step 5 tells Core of it, in the third argument of
+   `signrawtransactionwithkey` (`txid`, `vout`, `scriptPubKey`, `amount`; for a
+   script hash also `redeemScript` and `witnessScript`, which the input holds as the
+   last item of its scriptSig and of its witness). A script that does not hash to
+   what the coin names is not told: that input is wrong, and Core is not asked again.
+   A coin that the node has is never told.
+5. Every coin is there: the question is put once more, and the second answer
+   counts, because a coin may have come in between. Still not accepted: every
+   coin that the node had is asked for once more, as in step 4. Where one is
+   gone, the transaction may have come into a block in between: not checked, for
+   the reason of step 4. Where all are still there: wrong, for the inputs that
+   `errors` names.
+6. A call that fails, or a reply that is not of that form: not checked.
+
+**The answers.**
+
+| | line | `encode` | `verify` |
+| --- | --- | --- | --- |
+| right | `signatures checked: Bitcoin Core accepts every one of them.` | exit code unchanged | exit code unchanged |
+| wrong | refusal `§6b, Bitcoin Core does not accept the signing data of input N` | 1, no strings | 1 (17 after a correction) |
+| not checked | `signatures not checked: <why>.` | refusal `§6b, signatures not checked: <why>`, 8, no strings | the line, exit code unchanged |
+| not checked, `--offline` or already in a block | the same | a warning, exit code unchanged | the line, exit code unchanged |
+
+A `--bitcoin-cli` that was named and fails adds 32, as everywhere (R9): `encode`
+then gives 40.
+
+`--offline` is a person's word that nobody need judge the signatures. It is needed on
+a machine without a node. Where a coin does not exist yet, because an earlier
+transaction has not been sent, `--parent` names that transaction, and Core can judge.
+Where Core then says "right", `encode` warns of each such coin: `the node does not
+have the coin of input N.` The parent may not have been sent yet or was replaced by
+another one, or the coin may be spent already, or the node is not synced or is on
+another network; `mt` cannot tell which. It says to keep the parent too, signed, and to
+encode it too, because `mt` judges neither its signatures nor its coins here. With `--offline` the warning is `input N
+spends a coin of a --parent transaction.` Both stand with the other warnings, before the
+report, also with `--quiet`.
+
+What `mt` can judge itself is refused with `--offline` too (§8.1, §8.6).
+
+**Core judges by its relay rules**, which are stricter than consensus. A spend
+that a miner could still put in a block, but that nodes do not pass on, is
+"wrong" here. `mt` therefore says that the node would not pass it on. Core's own `error` text is never relayed:
+it names a missing key or a failed script operation where the signature is what
+is wrong. Where `mt`'s own walk of the script sees the fault (§8.6 c), `encode` says
+that first.
+
+**The amounts too.** A segwit signature can be right though the payment is not
+covered. §8.2b looks at that, and for a coin whose transaction is not in a block yet
+it takes the amount from that transaction (`vout` in `getrawtransaction`), whose id
+proves it. An amount that is typed or that a PSBT names and that differs from it is
+refused, as for a coin in a block (§6a), and one that agrees is verified. An amount
+that nobody typed or named is not in the report.
+
+---
+
 ## 7. Threat model
 
 An `mt` plate is unlike every other plate in the constellation. `md1` and `mk1`
@@ -2416,7 +2476,7 @@ mitigation, the row says so instead of inventing one.
 | **Silent invalidation** — one ordinary spend of any input voids the plate, and nothing on it says so | **said, not mitigated.** `mt encode` names the coins, says to freeze them and to cut new plates when one is spent, and gives the question for a node (`bitcoin-cli gettxout`); `mt verify` says that this was not checked. Nothing on the steel says it: the input outpoints were cut from the legend (§5), and no engraved line can say whether a coin is still there. `mt` checks it at encode time when a node answers (§6a, §8.5) and at any later time with `mt inspect`. |
 | **Non-`ALL` sighash** — an input signed with `SIGHASH_NONE` or `SIGHASH_SINGLE` leaves outputs unbound, so a plate-holder can redirect the funds and the `TO` line becomes a lie | refused at encode time, §8.6 — **structurally**, since §8.2's removal left no script engine |
 | **Wrong input value** — a legacy input whose claimed value is wrong yields a valid transaction, and **the fee absorbs the entire difference** | **not detectable by `mt`.** §8.2's removal means no signature is verified, and a legacy sighash never committed to the amount anyway. Mitigated only by §8.2c's `stderr` warning, which states the arithmetic `(real input value) − (output total)` since the output total is the one term `mt` knows for certain. **Nothing reaches the steel for `mt qr`** — §5's legend is full (§8.2c). An `mt encode` operator controls their own plate and may add a reminder; `mt qr`'s operator cannot |
-| **Well-formed but INVALID** — a transaction with a bad signature engraves cleanly and fails at broadcast, years later | **accepted, not mitigated.** Operator ruling 2026-08-23 removed script verification from v0.1 (§8.2). §8.1 sees a witness, §8.2b sees balanced values, §8.6 sees correct sighash flags — none of them verifies the signature. `mt` may add this someday |
+| **Well-formed but INVALID** — a transaction with a bad signature engraves cleanly and fails at broadcast, years later | **found where a node with the coins is reachable, since 2026-12-27 (§6b)**: Core judges the signatures in `encode` and `verify`. Without one, `encode` makes no strings unless `--offline` is given; then it is accepted, not mitigated, and `mt` says `signatures not checked`. Operator ruling 2026-08-23 removed script verification from v0.1 (§8.2). §8.1 sees a witness, §8.2b sees balanced values, §8.6 sees correct sighash flags — none of them verifies the signature. `mt` may add this someday |
 
 > The last two rows are the honest state of this design. R0 lens 2 found that the
 > previous draft claimed the plate carried outpoints when §5 had removed them,
@@ -2488,7 +2548,9 @@ exactly as permanent, as a machine-engraved one.
    > witness present (passes §8.1), balances (passes §8.2b), and carries correct
    > sighash flags (passes §8.6). It engraves cleanly and **fails at broadcast**,
    > which for this artifact means years later, in exactly the situation it was
-   > cut for. §7 records this as an accepted hazard.
+   > cut for. §7 records this as an accepted hazard. **AMENDED 2026-12-27:**
+   > where a node with the coins is reachable, `encode` and `verify` find it
+   > (§6b); without one, `encode` makes no strings unless `--offline` is given.
    >
    > **It also weakens §8.6.** That refusal reasons about whether an input's
    > *satisfaction binds the outputs*, and without a script engine `mt` can only
@@ -2681,7 +2743,7 @@ exactly as permanent, as a machine-engraved one.
    > **Two stale details were removed from this argument rather than updated —
    > R6 fold-propagation I-5.** It said *"five fields over six lines … with no
    > room for a sixth"*, which §10.21 falsified the same day by adding a sixth
-   > field (`FORMAT: mt1 codex32`); and it called
+   > field (the `FORMAT` line); and it called
    > the verb **`mt string`**, a name §1.1 renamed to `encode`. Neither carried
    > any weight — the point is that §5 has **no field for this reminder**, which
    > is true at five fields, at six, and at any count §4's deferred cycle
@@ -2723,9 +2785,42 @@ exactly as permanent, as a machine-engraved one.
    the value from `output[vout]`. A mismatch is a refusal naming both txids. A record whose hash matches but which has no output at the input's `vout` is also refused, always: it proves the outpoint does not exist, so no witness_utxo and no --input-value can make it valid (bughunt-1119 FIX-E, ruling T16).
 
    **This is a hash comparison, not script evaluation**, so it sits inside the
-   2026-08-23 scope ruling (§8.4): `mt` never executes a script, never asks a
-   node, and learns nothing about the wallet's policy. Forging a passing value
+   2026-08-23 scope ruling (§8.4): `mt` never executes a script, asks no
+   node for it, and learns nothing about the wallet's policy. Forging a passing value
    would need a txid collision.
+
+   **`encode --parent <path>` gives the same proof beside any input (2026-12-27).** The
+   file holds the raw hex of the transaction that made a coin, signed or not: the id
+   does not cover the witnesses. The flag can be repeated, one file for each parent.
+   What it says of the coin's script and amount goes before every other source: the
+   node, the PSBT's records and `--input-value`. It works for every kind of input.
+
+   | case | answer |
+   | --- | --- |
+   | `--parent -`, or another name of standard input (`/dev/stdin`) | §1.1, 64: standard input is for the transaction. Judged before anything is read |
+   | the output is a `--parent` file | §8.2i, 8. Judged before anything is read |
+   | the file cannot be read | §8.2e, 32 |
+   | it is not one raw transaction in hex (white space is passed over; a PSBT is none) | §8.2e, 2 |
+   | no input spends an output of it | §8.2d, 2. Before the rows below: they speak of a parent that the payment needs |
+   | no node will ever take it: no input, one coin spent twice, or outputs out of range | §8.2b, 2 |
+   | an input spends an output that it does not have | §8.2d, 2 |
+   | it spends a coin that the payment or another `--parent` transaction spends too: only one of the two can ever be in a block. The input of a coinbase names no coin and is passed over | §8.2b, 2 |
+   | `--input-value` or a PSBT names another amount for that coin | §6a, 1 |
+   | the same parent twice | taken: it says the same |
+
+   The files are read in the order given, after the transaction is read and its inputs
+   counted; the first fault is the answer. A signed parent is bearer material as the
+   payment is, so a file that others can read gets the same warning as the `--in` file. A PSBT with an input that is not finalized
+   is refused by §8.1 before, and one that names no amount for an input by §8.2c: for a
+   pay-to-anchor input the PSBT itself must name the coin. Both say that the raw hex
+   goes with `--parent`. `--parent` proves nothing of the parent: not that it is signed, sent or in a
+   block, nor that the coin is unspent.
+
+   **A parent with an empty input gets a warning**, also with `--quiet` and `--offline`:
+   `the --parent transaction <txid> is perhaps not signed: its input N is empty.` Where that input
+   spends a legacy or a nested segwit coin, signing it changes the id, and the payment
+   then names a transaction that will never exist. Only a scriptSig does that, and `mt`
+   does not know what the input spends: the spend of a pay-to-anchor output is complete. The exit code is unchanged.
 
    > **Added by R2 lens 1 (F-1), which found the spec asserting this binding
    > without anyone performing it.** §8.6 accepts legacy inputs on the grounds
@@ -2828,7 +2923,9 @@ exactly as permanent, as a machine-engraved one.
 
          [no node]   The fee is UNKNOWN. mt cannot tell you whether it is
                      0.0001 BTC or 9 BTC. Supply input values, or a node.
-         [with node] mt fetched each input's value from the chain:
+         [with node, or --parent for every input]
+                     mt took each input's value from the node or from
+                     --parent:
                      fee 0.00012 BTC, 3.2 sat/vB.
 
    **`mt` never refuses the bytes — it refuses to pretend it checked something
@@ -3229,7 +3326,8 @@ exactly as permanent, as a machine-engraved one.
 
 2i. **The output is one of the inputs** → **refuse**, before anything is read.
    The output is `encode`'s and `repair`'s `--out` (else stdout) and the stdout
-   of `decode` and `inspect`; the input is `--in` (else stdin). On `encode`, stdin is not compared with an `--out`
+   of `decode` and `inspect`; the input is `--in` (else stdin), and on `encode` each
+   `--parent` file too. On `encode`, stdin is not compared with an `--out`
    FILE (uniformity spec section 6j J8: `-` is never the same file as an output) unless that FILE names a standard
    stream (`/dev/stdin`, `/dev/fd/N`); `repair` compares it (decision 1f, a 6j J8 exception). Same file means the same path, a
    symlink or a hard link (device and inode), or two absent paths naming one
@@ -3255,12 +3353,16 @@ exactly as permanent, as a machine-engraved one.
    (2026-12-25).** The output's script is `OP_1 <4e73>`, and Bitcoin Core's
    `CScript::IsPayToAnchor` names it; its input is empty, and nothing is missing.
    So §8.1, this rule and §8.6 b pass an empty input whose spent script is known,
-   from a PSBT or a node, to be that one. Raw hex names no spent script: without
-   a node such an input is refused, and the refusal says that this kind of output
-   is the exception and that `mt` cannot see here whether the input spends one.
+   from a PSBT, a node or `--parent` (§8.2d), to be that one. Raw hex names no spent
+   script: without a node and without `--parent` such an input is refused, and the
+   refusal says that this kind of output is the exception, that `mt` cannot see here
+   whether the input spends one, and that `--parent` names the transaction it comes
+   from. The strings of such a payment go to `me sysw pack --parent` with the same file.
    The reading verbs say the same in their warning. For this reason a node is
    asked before §8.3 and §8.6 are decided for raw hex, and before §8.6 for a PSBT.
-   It is asked for the txid and the coins, never given the transaction.
+   For this it is asked for the txid and the coins, and not given the transaction.
+   Since 2026-12-27 `encode` and `verify` also give it the transaction, for one
+   question (§6b).
 4. **Read the locktime FIELDS, compare against the chain if a node is there,
    and warn. Never refuse, never on a flag, and never by reading scripts.**
    Operator rulings 2026-08-23: *"Timelocking happens by user at their wallet
@@ -3270,6 +3372,10 @@ exactly as permanent, as a machine-engraved one.
    available, what the current block is. But we are not in the business of
    handing the transaction to `bitcoind` to check validity or reading scripts to
    evaluate for timelocks in the sending wallet's descriptor."*
+
+   > **AMENDED 2026-12-27 (Brian, "5 C"):** for the signatures it is handed to
+   > the node, in `encode` and `verify` only (§6b). Timelocks are still read from
+   > the fields alone.
 
    **So `mt` reads two FIELDS and asks one question.** Fields are certain;
    scripts are somebody else's job.
@@ -3557,10 +3663,10 @@ exactly as permanent, as a machine-engraved one.
    plate table were unaffected by it.
 
    > **That 136 is this field's own delta, not the legend's size.** Two later
-   > rulings moved the total — `BROADCAST` (§5, +4) and `FORMAT: mt1 codex32`
+   > rulings moved the total — `BROADCAST` (§5, +4) and the `FORMAT` line
    > (§10.21, +19, which briefly crossed to 7 lines) and `PLATE n OF m` (−12,
-   > deleted, which took it back). The live figure is **152 characters, 5
-   > fields, 6 lines**, and it is emitted by `legend.rs` rather than carried
+   > deleted, which took it back). The figure was then **152 characters, 5
+   > fields, 6 lines** (185 and 7 since the `FORMAT` line of 2026-12-27), and it is emitted by `legend.rs` rather than carried
    > in prose, because this sentence is exactly how the earlier stale number
    > survived: a per-field delta reads like a total, and nobody re-ran the
    > probe. Read the current size from
@@ -3648,12 +3754,10 @@ exactly as permanent, as a machine-engraved one.
    still binds. With no node, the "has the locktime passed?" line reads
    `UNKNOWN`, not `N/A`, when a relative lock is present.
 
-   **What `mt` still does not see.** It evaluates no script, so it does not
-   check that a relative lock matches what the spending script demands, nor
-   that an `OP_CLTV` in a script matches `nLockTime`. Those decide whether the
-   transaction is valid at all, not when, and a transaction that fails them is
-   one no node accepts at any height. That is the scope ruling above,
-   unchanged.
+   **What the lock lines do not say.** They come from the transaction's own
+   fields. Whether the spending script asks for a later lock is looked at in
+   §8.6 c (since 2026-12-27), where `mt` knows the script: no node accepts such
+   a transaction at any height.
 
    **This is why the legend states an OBSERVATION, not a conclusion.** An
    earlier draft engraved `IMMEDIATELY SPENDABLE`, which is a positive claim
@@ -3674,6 +3778,34 @@ exactly as permanent, as a machine-engraved one.
    transaction (§6a)** → refuse, when a node is reachable; otherwise `mt` warns
    and proceeds. The output was spent or never existed. See
    §6a's limitation and §10.5 for the IBD case.
+
+   **With `--parent`, `encode` can tell more (2026-12-27).** Both rules are for a coin
+   that `--parent` proves and for which `gettxout` returns `null`; both refuse, 1.
+
+   - *Without a synced index.* If `getrawtransaction` calls the parent confirmed, or it
+     does not find the parent in the mempool and one of the first hundred outputs of the
+     parent, or then of this transaction, is in the UTXO set (`gettxout <txid> <k> false`),
+     that transaction is in a block: the coin was there and is gone. `mt` asks for the
+     coin once more before it refuses, because the parent may have come into a block just
+     now. It cannot say what spent the coin, so the refusal says to look up this
+     transaction's txid before another payment is built.
+     If that shows nothing and the node does not find the parent, `mt` asks for each coin
+     that the parent spends. One that is `null` though the transaction that made it is in
+     a block is gone: `getrawtransaction` calls that transaction confirmed, or, where the
+     node does not find it, one of its first hundred outputs is in the UTXO set (for at
+     most ten such transactions for each input of the payment). Then another transaction
+     took the coin, or the parent itself did and the coin of this payment is spent, or
+     there never was such an output, or it is one that nobody can spend. `mt` asks once
+     more for that coin and then for the coin of this payment before it refuses, because
+     the parent may have come into a block just now.
+     A null outpoint is passed over. A coin for which the node gives no usable answer is
+     not `null`. A transaction that is in the mempool, for which the node gives no usable
+     answer, or that has no output left shows nothing; `encode` then warns as before.
+   - *With a synced index.* If the parent is not found, and a coin that the parent spends
+     is `null` too though the transaction that made it is confirmed, another transaction
+     took that coin, as one with a higher fee does, or it never existed. `mt` asks for
+     that coin and for the parent once more before it refuses. The parent will never come, so this payment's coin will never
+     exist.
 
    > **The `and the parent is confirmed` clause is not a refinement, it is the
    > difference between a true and a false refusal message — R6 adversarial C-3,
@@ -3787,14 +3919,22 @@ exactly as permanent, as a machine-engraved one.
       - **Every other script that is known** (from the witness, the `scriptSig`,
         a PSBT or a node) → `mt` runs it once, opcode by opcode, by the rules and
         limits of Bitcoin Core's `EvalScript`, and takes each item that is shaped
-        like a signature as a good one. If the script fails even so → warn:
-        "input N is not fully signed, or its signatures do not fit: its script
-        fails with the K signature(s) it holds." It is a warning and not a
-        refusal, because Core and not `mt` is the judge of a script.
+        like a signature as a good one. If the script fails even so: "input N is
+        not fully signed, or its signatures do not fit: its script fails with the
+        K signature(s) it holds." → `encode` refuses (2), unless Bitcoin Core has
+        accepted the signatures (§6b): Core and not `mt` is the judge of a script.
+        Every other verb warns. (Until 2026-12-27 `encode` warned too; Brian's
+        ruling of that day in §6b is why it refuses.) Where the script is only what
+        a PSBT's `witness_utxo` names, the refusal says so, and that raw hex
+        carries no such claim.
+      - **In the same walk, a lock opcode that asks for more than the transaction
+        has** (BIP-65, BIP-112): `nLockTime` or the input's `nSequence` is lower, of
+        the other kind (a height for a time), or switched off, or the version is
+        below 2 for a relative lock. Waiting does not mend that: "input N: its
+        script asks for a later lock than this transaction has." → as above. A lock
+        that has only not passed yet is no fault.
 
-      The walk checks no signature against a key, and neither the transaction's
-      `nLockTime` nor its `nSequence` against `OP_CHECKLOCKTIMEVERIFY` or
-      `OP_CHECKSEQUENCEVERIFY`. So its silence is no proof, and §8.2 stands: `mt`
+      The walk checks no signature against a key. So its silence is no proof, and §8.2 stands: `mt`
       says what is missing where it can see it, never that a transaction is valid.
       An unknown leaf version, witness version or `OP_SUCCESS` gets no answer
       from it. All scripts of one transaction share a limit on the work; beyond
@@ -3922,7 +4062,7 @@ verb — camera, symbol detection, reassembly from images — is deferred with
 `mt qr` (§0a), because there are no engraved symbols in v0.1 to scan. That
 leaves one real gap — and **§10.21 closed the version of it stated here, while
 the hazard survives on other grounds (R6 fold-propagation I-7).** §5 now
-suggests a `FORMAT: mt1 codex32` line, so the legend *has* a field naming the
+suggests a `FORMAT` line, so the legend *has* a field naming the
 encoding. But §0a rules that **the realistic plate carries no legend at all** —
 every line of it is optional, hand-cut, and paid for in the operator's own
 labour — so a recoverer may still hold steel that names nothing.
@@ -4214,7 +4354,8 @@ signed PSBT.
        > `mt` runs no `bitcoin-cli` at all, even one on `PATH`, and takes
        > §6a's no-node path. With no `--bitcoin-cli`, a `bitcoin-cli` absent
        > from `PATH` → §6a's no-node warning, unchanged, and the exit status is
-       > unaffected (0 when every offline check passes): that, and
+       > unaffected (0 when every offline check passes; `encode` without
+       > `--offline` prints the refusal of §6b in its place and gives 8): that, and
        > `--offline`, are the offline case. `--offline` with `--bitcoin-cli`
        > is usage (64), judged from the command line alone. A
        > **named** `--bitcoin-cli` is a helper the operator asked for, so per
@@ -4227,7 +4368,8 @@ signed PSBT.
        > A **default** `bitcoin-cli`, found on `PATH` without being named,
        > that then fails (the node is down, the call errors, the reply cannot
        > be read) is an optional helper the operator did not ask for: mt
-       > warns that it has no answer and the exit status is unaffected (R9).
+       > warns that it has no answer and the exit status is unaffected (R9),
+       > but that `encode` then makes no strings (§6b, 8).
 
     b2. **`--elide-prefix` (`mt encode`) emits the set's invariant 8 characters
        on the first string only** (§3b). It changes the **display** form, never
@@ -4259,10 +4401,8 @@ signed PSBT.
        the report as a document and the other for no report. **`--quiet` on
        `inspect` or `verify` is refused** (§10.10, exit 64, usage), with or without
        `--json`: their output is their report.
-       `mt verify --bitcoin-cli` is refused as usage (exit 64): verify never asks a node.
-       `mt verify --offline` is refused as usage (exit 64) for the same reason: verify is
-       always offline, and a flag it would accept and ignore is refused, as `--json`,
-       `--quiet` and `--bitcoin-cli` are there.
+       `mt verify` takes `--bitcoin-cli` and `--offline` as `encode` does (§6b, 2026-12-27);
+       both together are refused as usage (exit 64).
 
     **THE FLAG SPELLINGS — RULED 2026-08-23.** Operator-approved; sibling
     precedent taken verbatim wherever it exists, so an operator who knows `md`
@@ -4275,6 +4415,7 @@ signed PSBT.
     | `--to <id>` | wallet id or fingerprint | §5's `TO` field |
     | `--to-label <text>` | free text | §10.4 — **a separate flag IS the ruling**: it makes the label an act of assertion rather than something that quietly appears |
     | `--input-value <index>:<amount>` | **repeatable, per input** | §8.2c. Per-input because a single total has two readings that differ by a whole input — deleted as a defect earlier the same day |
+    | `--parent <path>` | **repeatable**, a path; `-` is refused, 64 | `encode`: the transaction that made a coin which the payment spends, raw hex, signed or not (§8.2d) |
     | `--group-size <n>` | count | grouping for hand engraving (§1.1e). **`md`'s spelling, unchanged**. `encode` and `repair` |
     | `--separator <s>` | string | grouping separator. **`md`'s spelling, unchanged**. `encode` and `repair`; whitespace only, never a newline (64) |
     | `--elide-prefix` | — | §3b. `encode` and `repair`; under `repair`, by chunk number (decision 1f) |
@@ -4284,7 +4425,7 @@ signed PSBT.
     | `--transaction <psbt\|hex>` | on `verify`; a path, or `-` for stdin | §1.1's comparison: the full txid, then every byte. `-` while the strings also come from stdin is refused, 64 (6j J2); a file that cannot be read is named `the --transaction file` (6j J9) |
     | `--json` | — | machine-readable report. `md` has it |
     | `--bitcoin-cli <path>` | a path | only for a binary not on `PATH` — see (b1) |
-    | `--offline` | — | `encode`, `decode`, `inspect`: never run `bitcoin-cli` — see (b1). Refused with `--bitcoin-cli`, and on `verify` (64) |
+    | `--offline` | — | `encode`, `decode`, `inspect`, `verify`: never run `bitcoin-cli` — see (b1). Refused with `--bitcoin-cli` (64) |
 
     > **Two spellings are deliberate departures, recorded so they are not read
     > as oversights.** `md verify` calls the equivalent of `--transaction`
@@ -4307,9 +4448,11 @@ signed PSBT.
     checked before input is read; a malformed input (a pasted txid, an
     unparseable PSBT, an unsigned transaction given to `mt verify
     --transaction`) is 2; a check that came out no (`mt verify --transaction`
-    naming another transaction, or the same one with another witness; `mt
+    naming another transaction, or the same one with another witness; Core
+    finds a signature wrong (§6b); `mt
     encode` when the node proves an input
-    spent or contradicts a value) is 1; a refusal a flag waives is 8; a failed
+    spent or contradicts a value) is 1; a refusal a flag waives is 8 (`mt encode` where
+    nobody checked the signatures is one: `--offline` waives it); a failed
     write adds 32; a bug is 101. The list is a summary; the exit-code spec's
     ordered tests decide.
     **The refusal-message format is RULED** — §8's preamble, three parts, with a
@@ -4415,7 +4558,7 @@ signed PSBT.
     | field | bits | value |
     | --- | --- | --- |
     | `version` | **5** = 1 symbol | **`0b00001`** — `mt1` wire v1. Not inherited from `md1` |
-    | `chunk_set_id` | **20** = 4 symbols | top 20 bits of the extracted txid, display form (c) |
+    | `chunk_set_id` | **20** = 4 symbols | top 20 bits of the extracted transaction's wtxid, display form (c) |
     | `count` | **15** = 3 symbols | **`count − 1`**, matching `md-codec`'s offset convention: a set of 1 stores `0`, a set of 32,768 stores `32767` |
     | `index` | **15** = 3 symbols | **plain, zero-based**, `index < count` |
 
@@ -4484,6 +4627,11 @@ signed PSBT.
     > ruling above, and it is why `mt1` does not need the padding-versus-
     > truncation rollback contract `md1` carries.
 
+    > **AMENDED 2026-12-27 (Brian, "5 B"): the content id is the top 20 bits of
+    > the WTXID of the extracted transaction, in its displayed form.** Where (c)
+    > below says txid of the content id, read wtxid. The rest of its reasoning
+    > (the extracted transaction, the display form, 20 bits) stands.
+
     **(c) A content id — the transaction id, and R2 lens 2 found the ruling
     AMBIGUOUS.** A PSBT holds **two** transactions that could be called "the"
     transaction: its `unsigned_tx`, and the one `extract_tx()` produces. **For
@@ -4497,7 +4645,7 @@ signed PSBT.
     recoverer who has decoded the plate and holds nothing else. `unsigned_tx` is
     a PSBT-internal artifact a recoverer never sees.
 
-    **The top 20 bits of the txid in its standard display form** — the
+    **The top 20 bits of the wtxid in its standard display form** — the
     big-endian hex a user reads. Stated to that precision because *"which 20
     bits, from which end"* is exactly where two implementers diverge silently,
     and the internal byte order is the reverse of the displayed one.
@@ -4506,9 +4654,8 @@ signed PSBT.
     `derive_chunk_set_id`
     hashes a *descriptor*, and reassembly re-derives it from the decoded object
     as what the source calls *"the content-id oracle; funds-load-bearing
-    invariant."* `mt1`'s analogue is the **txid**: already a canonical hash of
-    exactly this content, already present, already what a recoverer would use to
-    name the transaction. **Reassembly re-derives it from the decoded
+    invariant."* `mt1`'s analogue is the **wtxid**: a canonical hash of exactly
+    the engraved bytes, which any reader can compute from them. **Reassembly re-derives it from the decoded
     transaction and compares**, giving `mt1` the same invariant `md1` has.
 
     **Width stays at 20 bits.** Operator: *"1 in a million is more than unique
@@ -4589,10 +4736,10 @@ signed PSBT.
 
 19. **SETTLED** — Does CPFP still require the parent to reach the mempool. Reasoning in §12.19.
 
-20. **Legacy inputs are txid-malleable, and the content id is the txid.** A
+20. **Legacy inputs are txid-malleable, and the content id covers them.** A
     legacy `scriptSig` can be re-encoded by a third party in relay without
     invalidating the signature, changing the txid — what SegWit fixed. The
-    engraved bytes still have exactly one txid and a recoverer re-derives it
+    engraved bytes still have exactly one wtxid and a recoverer re-derives it
     deterministically, so §10.13's content id is sound. But **if a malleated
     version confirms first, the confirmed txid will not match the plate's** —
     the plate is not wrong, it is superseded, and the original can no longer
@@ -4922,6 +5069,9 @@ The BCH corrector's existence was read from `crates/md-codec/src/bch_decode.rs` 
     published and archived independently of this project — so the tag survives
     the project. A URL may ride along as extra suggested text; it may not *be*
     the identifier.
+
+    **REPLACED 2026-12-27 (Brian, "6 A"):** the line is
+    `FORMAT: mt1 - github.com/bg002h/mnemonic-transaction`. §5 has the reason.
 
     **The `136 characters` cited in the original entry was already stale**, and
     regenerating the probe to price this field is what exposed it: §5's minimal

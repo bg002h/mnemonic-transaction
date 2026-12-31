@@ -14,38 +14,109 @@ Header: **55 bits = 11 symbols**, per-field aligned.
 
 - **222 bytes** → 6 chunks of 37 B (last 37 B)
 - `txid`  `2dcf2b973d52044b1e58c988a5a59d388073ff05598b0a1e93eeb04c72ebf630`
-- `wtxid` `d5717c031917116bbd4fcaff0bcc3abe9d456899991414f2177a5281ed836f51` — **differs from the txid**, which is what pins
-  §1.1's `TX` row: double-SHA-256 of the engraved bytes is the *wtxid*
-- `nLockTime` 96; set id `0x2dcf2`
-- invariant prefix `p9h8jqq9` (8 symbols, identical on every string)
+- `wtxid` `d5717c031917116bbd4fcaff0bcc3abe9d456899991414f2177a5281ed836f51`
+- `nLockTime` 96; set number `0xd5717`, the first five digits of the wtxid
+- invariant prefix `p64chqq9` (8 symbols, identical on every string)
 - string lengths [87, 87, 87, 87, 87, 87]
 
 ```
-mt1p9h8jqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023skwkeud2229sax
-mt1p9h8jqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636cls8zxg0najlzunp
-mt1p9h8jqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qd8pwskxfl7ju5
-mt1p9h8jqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsfcglv7zx43yaz
-mt1p9h8jqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyssuvddxvwqze4ve
-mt1p9h8jqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq5k5y2ye5nv8yf
+mt1p64chqq9qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky023sdu3a3jt9kk9kf
+mt1p64chqq9qqphgdqqqqqqqq0mllllupyqj6vqqqqqqqqzcqpfsw7ph2rt5w54kt768636clsuspvzvuar3fcw
+mt1p64chqq9qqzj8yqpnzw4vl2rwffqyqqqqqkqq282yyhc2vavd20hvk94pz39hts3u5s9a0qk4x2af8xrd8hm
+mt1p64chqq9qqrqfrnq3qzyp77h37cnxzvwutegzmzy5zrrrfvrpykdfsckvk03dcq6rcjtvlsj20mpprffz3kd
+mt1p64chqq9qqylgpzqmhcwhuupdvnrc82rncvzzdahpgjsdwgu52jd7vmxsve9x3w5ujeqyss872ftn0072q8k
+mt1p64chqq9qq9qdcc7h75twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcqqqqqq0ynq8mcm0lj0x
 ```
 
 ## uneven — 8 chunks of 36 B with a 32 B final chunk — exercises §1.1e's modal length check
 
 - **284 bytes** → 8 chunks of 36 B (last 32 B)
 - `txid`  `3b426e922a2cbf018fb6cd5650a39f60f3eb40fe85ca435cc049f6551b3462b9`
-- `wtxid` `483003987d29b5f489e0c44222027b0fb79336b00256c178b35afec7d0e036f6` — **differs from the txid**, which is what pins
-  §1.1's `TX` row: double-SHA-256 of the engraved bytes is the *wtxid*
-- `nLockTime` 98; set id `0x3b426`
-- invariant prefix `p8dpxqq8` (8 symbols, identical on every string)
+- `wtxid` `483003987d29b5f489e0c44222027b0fb79336b00256c178b35afec7d0e036f6`
+- `nLockTime` 98; set number `0x48300`, the first five digits of the wtxid
+- invariant prefix `pfqcqqq8` (8 symbols, identical on every string)
 - string lengths [85, 85, 85, 85, 85, 85, 85, 79]
 
 ```
-mt1p8dpxqq8qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky0gukj5httfg6h7u
-mt1p8dpxqq8qqp5wap5qqqqqqqpl0llllsgszzpuqqqqqqqqtqq9rdnsfazpda3cnggdxz0yfaj3pagq9d42j
-mt1p8dpxqq8qqz90aylmzacqeknyju4g5szqqqqqtqq98sgd0rn6x5tj577dkjzlzq0f5pzyckjju6fpmqh96
-mt1p8dpxqq8qqrf83ylqyyrcqqqqqqqqtqq9xur0xnerhulyyhqvdy24udptewpdatz47qcc0mvtxgxe3pcvn
-mt1p8dpxqq8qqy95qqqqqqqqtqq9rxttg3c8z9u53cphq2ddudk066c4mtkgszgucygq3qdsudzl26yqsqxcp
-mt1p8dpxqq8qq9ehdgpydwehxr77hcne7fycxrlx2hzpaqs8f8dz47au7e0j798ypzqur95cyr3vzslwgnlgm
-mt1p8dpxqq8qqx6x7jqlleq76ku4e0d98tkufltxahwluu73u2gjfq8nwu7kspyyphrr6l6srk58kpq022ayd
-mt1p8dpxqq8qq8twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcsqqqqqylatwa94hql0v
+mt1pfqcqqq8qqqqgqqqqqqqyqherdfykhhpey6z2cvafak8804qd7g0dl6v8ex9wr2cvky0gpan7hq8paj5kc
+mt1pfqcqqq8qqp5wap5qqqqqqqpl0llllsgszzpuqqqqqqqqtqq9rdnsfazpda3cnggdxz0y5knmpkygs9kzk
+mt1pfqcqqq8qqz90aylmzacqeknyju4g5szqqqqqtqq98sgd0rn6x5tj577dkjzlzq0f5pzy9ancu39fwg5d7
+mt1pfqcqqq8qqrf83ylqyyrcqqqqqqqqtqq9xur0xnerhulyyhqvdy24udptewpdatz47qccjsdpxr23yfmyh
+mt1pfqcqqq8qqy95qqqqqqqqtqq9rxttg3c8z9u53cphq2ddudk066c4mtkgszgucygq3qdspxr423gg9g9s9
+mt1pfqcqqq8qq9ehdgpydwehxr77hcne7fycxrlx2hzpaqs8f8dz47au7e0j798ypzqur95cegsxzmnxamuql
+mt1pfqcqqq8qqx6x7jqlleq76ku4e0d98tkufltxahwluu73u2gjfq8nwu7kspyyphrr6l6s7a4dk2v8lz7vf
+mt1pfqcqqq8qq8twfxyf340c4sgqzhfdq6xtgt7zhxngpwa049l0z59l6jqcsqqqqq9lakv265je6x7
+```
+
+## signed-by-1-and-2 — one transaction, signed by keys 1 and 2 of three
+
+- **629 bytes** → 16 chunks of 40 B (last 29 B)
+- `txid`  `df5392603c797650d6e0b9cbfdc6e57bc5f303034ea82028a11d80736a3f17d3`
+- `wtxid` `4df81839b8499844b2717ce52311f4b66358b819be53f27b9ab7672453feb467`
+- `nLockTime` 0; set number `0x4df81`, the first five digits of the wtxid
+- invariant prefix `pfhupqq0` (8 symbols, identical on every string)
+- string lengths [91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 74]
+
+```
+mt1pfhupqq0qqqqgqqqqqqqypwa2679yxd039na6jvg6h0udc4mmytx40045d3a30vqjdc5fl4awgqdt9q3ljlh3hsp
+mt1pfhupqq0qqpqqqqqq8allll7jzucs64hv2hg8arcvjp7c96tjd5mersqasxlurzcs45khrau80hy0fslq3ddrpsn
+mt1pfhupqq0qqzqqqqqqqqlhllllcpvpws54qzqqqqq9sqz363uahgrxged4z5jswyt5dn5v3lzsemtszdkznhsnzh0
+mt1pfhupqq0qqr6czqq3esgspzqfa6zrmfgpczt3fzah3m5pc2y6ky77jj5d703e5zt8tgu53whpqrp4s5lux0ejumv
+mt1pfhupqq0qqyqgs9wdj0y2l6f2206k2lpr3lr93hy2uetkpyth2jm60qkpczqzzt7egpgucygq3q7yvk7mm85apzp
+mt1pfhupqq0qq9d6dljqta4yn0klf433f3u2ukjgxadj7j76dpvvjmklmez3fhhv3sygzh2xeyzdcjf259l7xh68mc2
+mt1pfhupqq0qqxltfcstyav0y4cp6qyx3dhfg97cxdt89mcqqeatyctyqkj53pqfumuen7l8wthtz45gdmwka76lj5d
+mt1pfhupqq0qq85p3ftn58pvrs9xlumvkuu2xet8egzkcklqtesggzccz8l9zpa47k6vz9gphftsru84q0uyhmpdzd8
+mt1pfhupqq0qqgmpw80rjt3nhnefat4symjhrsnmjjzqhexz9qryjccvgyjdz0shuf653fk5cus3vrrmp9l5pzlxvmu
+mt1pfhupqq0qqfd7vmppsp7yfmecpkl9f6upqqgucygq3qdkkqweeuljrjzjdp7gyhzhkqksvc36n4n8fjj0y8jnjpe
+mt1pfhupqq0qq2msja374gztr43za35vsqygq3mcjgy97kdc9jntxms2fjvmmcu8l37gwjwxgum2vrn8w4a0e8l8k9c
+mt1pfhupqq0qqtwwpaq576mgq5wvzyqgsymp3hw4q46yd3uhc3df48tgmaacrzuhgghpuaxl0gd3u7kp5slk7cf307d
+mt1pfhupqq0qqvat69wsszyql3xpcynd9wysdushpcul9mjgjv0mh6rn77kf2catfl45xnrjr27qtfergllugca3t7s
+mt1pfhupqq0qqd2gssy7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucyypvvprlrk2taujltz0j8
+mt1pfhupqq0qqwj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaefpqtunpzspjfvvxyzfr8rwt3mwcwuch
+mt1pfhupqq0qq0x38ct7ya2g5m2vwggkpklxdsscqlzyauuqm0j5awqqqqqqq3h5gzewm755ah
+```
+
+## signed-by-1-and-3 — the same transaction, signed by keys 1 and 3 — same txid, another set number
+
+- **629 bytes** → 16 chunks of 40 B (last 29 B)
+- `txid`  `df5392603c797650d6e0b9cbfdc6e57bc5f303034ea82028a11d80736a3f17d3`
+- `wtxid` `49ecfc7c8ce12ef790d1c197484b05cfe67eb26b26d298d3c5ec8759231ff6c4`
+- `nLockTime` 0; set number `0x49ecf`, the first five digits of the wtxid
+- invariant prefix `pf8k0qq0` (8 symbols, identical on every string)
+- string lengths [91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 91, 74]
+
+```
+mt1pf8k0qq0qqqqgqqqqqqqypwa2679yxd039na6jvg6h0udc4mmytx40045d3a30vqjdc5fl4awgqmyfy6kc64sy4n
+mt1pf8k0qq0qqpqqqqqq8allll7jzucs64hv2hg8arcvjp7c96tjd5mersqasxlurzcs45khrau80hjq955fmg0zj4p
+mt1pf8k0qq0qqzqqqqqqqqlhllllcpvpws54qzqqqqq9sqz363uahgrxged4z5jswyt5dn5v3lzsemalwfatejjj3ja
+mt1pf8k0qq0qqr6czqq3esgspzqfa6zrmfgpczt3fzah3m5pc2y6ky77jj5d703e5zt8tgu53whpqrh6us54v2mn077
+mt1pf8k0qq0qqyqgs9wdj0y2l6f2206k2lpr3lr93hy2uetkpyth2jm60qkpczqzzt7egpgucygq3qgtqj4j3zkuj8n
+mt1pf8k0qq0qq9fyhw4046urpt6387mqfqtt3md6m3v3vqjcylwansu200jwqvyt0qygr0tmejtz6vm89udtzagqr64
+mt1pf8k0qq0qqxngtcdhssamvgtwmkh5s5ehn2d7a05vaxsgycqed9avqkj53pqfumuen7l8wthtz4uh8hwda66rdna
+mt1pf8k0qq0qq85p3ftn58pvrs9xlumvkuu2xet8egzkcklqtesggzccz8l9zpa47k6vz9gphftsru36vthda7rv3g4
+mt1pf8k0qq0qqgmpw80rjt3nhnefat4symjhrsnmjjzqhexz9qryjccvgyjdz0shuf653fk5cus3vr45dp5at8a8l7w
+mt1pf8k0qq0qqfd7vmppsp7yfmecpkl9f6upqqgucygq3qdkkqweeuljrjzjdp7gyhzhkqksvc36n49g9kexwzsjpyt
+mt1pf8k0qq0qq2msja374gztr43za35vsqygq3mcjgy97kdc9jntxms2fjvmmcu8l37gwjwxgum2vr9gz3kxnzax9q2
+mt1pf8k0qq0qqtwwpaq576mgq5wvzyqgsx83zfdgkccj4wl5xkqhgfnpgzwy8mrdlr2g3mhecxctu8zksk8jhzxpsru
+mt1pf8k0qq0qqvst7kkkgzyprpf82fs08qugudjty2sxsez4amfjcaaaphtn3xf97g7zjtuc0vvqtfxaq0pagvluh3t
+mt1pf8k0qq0qqd2gssy7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9ucyypvvprl4ex0k4c6fruh4
+mt1pf8k0qq0qqwj3q76ltdxpz5qm54cp7dshrh3e9cemeu5746czdet3cfaefpqtunpzspjfvvxyzf4g02qc3t600a9
+mt1pf8k0qq0qq0x38ct7ya2g5m2vwggkpklxdsscqlzyauuqm0j5awqqqqqqqypvcafr566dvn
+```
+
+## no-witness — a legacy transaction — the wtxid is the txid
+
+- **188 bytes** → 5 chunks of 38 B (last 36 B)
+- `txid`  `83455c4dea9ed55f977a7f687345376647b3424d6df773640f9c00d40a3892ed`
+- `wtxid` `83455c4dea9ed55f977a7f687345376647b3424d6df773640f9c00d40a3892ed` — the same as the txid: this transaction has no witness
+- `nLockTime` 150; set number `0x83455`, the first five digits of the wtxid
+- invariant prefix `psdz4qqy` (8 symbols, identical on every string)
+- string lengths [88, 88, 88, 88, 85]
+
+```
+mt1psdz4qqyqqqqgqqqqqpfpuxfa7lc3sfk6d4gk0gt8sgt4mknn8nwu9st7w26nzmkl7vdxyqqaet0z3rcxqpl2
+mt1psdz4qqyqqpqqqqq6j8xpzqygq9pusum7fvn94rsez58q692wd7h8jptu7snjw3mfyxzzrqvd4ddfjpzt0amt
+mt1psdz4qqyqqzvprusq3qrjy3dfqgvq6thpdj0dl4dnceun9na5mxa2s76mqwugcr2w9v40fqz6cngshklppmg8
+mt1psdz4qqyqqryypmvmm0chxtuvzamg6rczpquls4spuknvl3p04l3vwygr2qnz8paz8allll7lhgj3s4nmype5
+mt1psdz4qqyqqyq9cvn7szqqqqqqqkqq2v7znjrkrdsnrvx8lavykymg3vpjfutnfevqqqqqhdqas7krnu44k
 ```

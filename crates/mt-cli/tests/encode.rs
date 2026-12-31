@@ -46,7 +46,7 @@ fn reproduces_every_pinned_vector() {
         let label = v["label"].as_str().unwrap();
         let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
         let out = mt()
-            .args(["encode", "--in"])
+            .args(["encode", "--offline", "--in"])
             .arg(f.path())
             .output()
             .unwrap();
@@ -102,7 +102,7 @@ fn the_three_mandatory_blocks_are_printed() {
     let v = &corpus()["vectors"][0];
     let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
     let out = mt()
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -144,7 +144,7 @@ fn quiet_suppresses_the_report_but_never_the_warnings() {
     let v = &corpus()["vectors"][0];
     let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
     let out = mt()
-        .args(["encode", "--quiet", "--in"])
+        .args(["encode", "--offline", "--quiet", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -171,7 +171,7 @@ fn elide_prefix_drops_exactly_eleven_characters_after_the_first() {
     let v = &corpus()["vectors"][0];
     let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
     let out = mt()
-        .args(["encode", "--elide-prefix", "--in"])
+        .args(["encode", "--offline", "--elide-prefix", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -207,7 +207,7 @@ fn group_size_only_affects_stdout_rendering() {
     let v = &corpus()["vectors"][0];
     let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
     let out = mt()
-        .args(["encode", "--group-size", "8", "--in"])
+        .args(["encode", "--offline", "--group-size", "8", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -260,7 +260,7 @@ fn accepts_hex_in_every_plausible_shape() {
     ] {
         let f = tmp_with(body.as_bytes());
         let out = mt()
-            .args(["encode", "--in"])
+            .args(["encode", "--offline", "--in"])
             .arg(f.path())
             .output()
             .unwrap();
@@ -332,7 +332,7 @@ fn a_missing_bitcoin_cli_does_not_crash() {
     let f = tmp_with(v["raw_hex"].as_str().unwrap().as_bytes());
     let out = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--in"])
+        .args(["encode", "--offline", "--in"])
         .arg(f.path())
         .output()
         .unwrap();
@@ -348,7 +348,10 @@ fn a_missing_bitcoin_cli_does_not_crash() {
 /// the machine. `mt` uses it as given and says so on stderr.
 #[test]
 fn a_transaction_as_an_argument_is_used_and_warned() {
-    let out = mt().args(["encode", &raw_hex()]).output().unwrap();
+    let out = mt()
+        .args(["encode", &raw_hex(), "--offline"])
+        .output()
+        .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
@@ -380,13 +383,13 @@ fn a_bare_dash_means_stdin_and_changes_nothing() {
 
     let plain = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .write_stdin(raw)
         .output()
         .unwrap();
     let dashed = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "-"])
+        .args(["encode", "--offline", "-"])
         .write_stdin(raw)
         .output()
         .unwrap();
@@ -412,7 +415,7 @@ fn a_bare_dash_composes_with_qr() {
     let raw = v["raw_hex"].as_str().unwrap();
     let a = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--qr", "-"])
+        .args(["encode", "--offline", "--qr", "-"])
         .write_stdin(raw)
         .output()
         .unwrap();
@@ -594,7 +597,7 @@ fn out_tightens_a_pre_existing_world_readable_target_to_0600() {
     );
 
     let out = mt()
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -653,7 +656,7 @@ fn out_suppresses_the_world_readable_stdout_gate() {
     // `std::process::Command`, not `assert_cmd`: the gate under test is about
     // the MODE OF FD 1, so stdout has to be a real 0644 file.
     let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
-        .arg("encode")
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -695,7 +698,7 @@ fn out_writes_the_same_bytes_the_pipeline_gets() {
     let dest = dir.path().join("strings.txt");
 
     let piped = mt()
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -704,7 +707,7 @@ fn out_writes_the_same_bytes_the_pipeline_gets() {
     assert!(piped.status.success());
 
     let out = mt()
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -731,7 +734,7 @@ fn out_carries_the_qr_record_too() {
     let dest = dir.path().join("record.txt");
 
     let out = mt()
-        .args(["encode", "--qr"])
+        .args(["encode", "--offline", "--qr"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -765,7 +768,7 @@ fn out_names_the_file_it_wrote_and_the_mode_it_made_it() {
 
     let out = mt()
         .current_dir(dir.path())
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())
@@ -812,7 +815,7 @@ fn the_world_readable_remedy_offers_out_before_the_shells_workarounds() {
     std::fs::set_permissions(&sink, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     let o = std::process::Command::new(assert_cmd::cargo::cargo_bin("mt"))
-        .arg("encode")
+        .args(["encode", "--offline"])
         .env("PATH", "/nonexistent")
         .arg("--in")
         .arg(f.path())

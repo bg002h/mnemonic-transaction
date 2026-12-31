@@ -286,8 +286,8 @@ fn repair_r1_corrected_complete_set_prints_canonical_strings_at_16() {
     for want in [
         format!("mt repair: CORRECTED — 6 chunks, set {id}, transaction re-derives its id."),
         "  These strings are CORRECTED, not verified. BCH repaired 2 chunks. A string".into(),
-        "  damaged in more than 4 places can be \"repaired\" into a different valid string,".into(),
-        "  and the id check does not cover the witness (the signatures).".into(),
+        "  damaged in more than 4 places can be \"repaired\" into a different valid string:".into(),
+        "  the id check finds that, all but 1 time in a million.".into(),
         "  KEEP the damaged plates. Do not discard or re-use them until this transaction".into(),
         "  has confirmed: they are the only evidence if a correction was wrong.".into(),
         "  Running mt verify on plates re-cut from these strings proves only that the".into(),
@@ -439,14 +439,13 @@ fn repair_r2_clean_notice_names_what_was_handled() {
 fn repair_r3_content_id_failure_after_correction_is_2_not_18() {
     let v = vector("even");
     let raw = common::hex_to_bytes(v["raw_hex"].as_str().unwrap());
-    let txid = v["txid"].as_str().unwrap();
+    let wtxid = v["wtxid"].as_str().unwrap();
     // The same set id, one chunk's bytes changed: every checksum holds, and
     // the reassembled transaction is not the one the id names.
-    // Byte 1 is the version's second byte: in the txid preimage, never in
-    // the witness, so the txid moves while the bytes still parse.
+    // Byte 1 is the version's second byte: the bytes still parse.
     let mut forged = raw.clone();
     forged[1] ^= 0x01;
-    let other = mt_codec::encode(&forged, txid).unwrap();
+    let other = mt_codec::encode(&forged, wtxid).unwrap();
     let mut s = strings("even");
     assert_ne!(other[0], s[0]);
     s[0] = other[0].clone();
@@ -579,7 +578,7 @@ fn repair_r4_duplicates_in_a_partial_set() {
     assert_eq!(out, lines(&[clean[1].clone()]));
     assert!(err.contains("mt left out a damaged copy of"), "{err}");
     // valid copies that differ: 2, nothing printed
-    let txid = "2dcf200000000000000000000000000000000000000000000000000000000000";
+    let txid = "d571700000000000000000000000000000000000000000000000000000000000";
     let raw = common::hex_to_bytes(vector("even")["raw_hex"].as_str().unwrap());
     let mut other = raw.clone();
     other[40] ^= 0xff;
@@ -595,7 +594,7 @@ fn repair_r4_duplicates_in_a_partial_set() {
 #[test]
 fn repair_r5_differing_copies_in_a_complete_set_are_2() {
     let clean = strings("even");
-    let txid = "2dcf200000000000000000000000000000000000000000000000000000000000";
+    let txid = "d571700000000000000000000000000000000000000000000000000000000000";
     let raw = common::hex_to_bytes(vector("even")["raw_hex"].as_str().unwrap());
     let mut other = raw.clone();
     other[40] ^= 0xff;

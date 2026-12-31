@@ -44,7 +44,7 @@ fn hex(tx: &Transaction) -> String {
 
 fn strings(tx: &Transaction) -> String {
     let bytes = bitcoin::consensus::serialize(tx);
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string())
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string())
         .unwrap()
         .join("\n")
 }

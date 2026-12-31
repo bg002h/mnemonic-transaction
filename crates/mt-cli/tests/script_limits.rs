@@ -12,7 +12,7 @@ use bitcoin::hex::DisplayHex;
 use bitcoin::{ScriptBuf, Transaction};
 
 mod common;
-use common::exit::OK;
+use common::exit::{INVALID, OK};
 
 const CHECKSIG: u8 = 0xac;
 const DROP: u8 = 0x75;
@@ -124,7 +124,7 @@ fn every_verb_answers(tx: &Transaction, wanted: &str) {
     let dir = tempfile::tempdir().unwrap();
     let bytes = bitcoin::consensus::serialize(tx);
     let set =
-        mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string()).unwrap();
+        mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string()).unwrap();
     std::fs::write(dir.path().join("raw"), hex(tx)).unwrap();
     std::fs::write(dir.path().join("psbt"), psbt(tx)).unwrap();
     std::fs::write(dir.path().join("set"), set.join("\n")).unwrap();
@@ -143,7 +143,11 @@ fn every_verb_answers(tx: &Transaction, wanted: &str) {
     ];
     for (args, input) in ways {
         let (code, err) = limited(dir.path(), args, input);
-        assert_eq!(code, Some(OK), "{args:?} < {input}: {err}");
+        // `encode` refuses what the other verbs warn of (§8.6 c), without a full stop.
+        let fails = args[0] == "encode" && err.contains("its script fails");
+        let ends = if fails { INVALID } else { OK };
+        assert_eq!(code, Some(ends), "{args:?} < {input}: {err}");
+        let wanted = wanted.trim_end_matches('.');
         assert!(err.contains(wanted), "{args:?} < {input}: {err}");
     }
     let args = ["verify", "--transaction", psbt.to_str().unwrap()];

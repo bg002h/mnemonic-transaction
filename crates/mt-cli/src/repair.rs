@@ -208,6 +208,12 @@ pub fn run(mut req: RepairRequest, io: &mut RepairIo<'_>) -> RepairOutcome {
                 .strip_suffix(" repair")
                 .unwrap_or(req.self_name)
                 .to_string();
+            // A command to follow as printed is this program's own.
+            if req.self_name != MT_REPAIR {
+                refusal.verbatim = refusal
+                    .verbatim
+                    .map(|v| v.replace("| mt repair", &format!("| {} --mt1", req.self_name)));
+            }
             let _ = call.io.stderr.write_all(refusal.to_string().as_bytes());
             refusal.class
         }
@@ -286,6 +292,7 @@ fn repair(
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
         input_endpoint(input.as_deref(), material.is_some(), stdin_dash),
+        "--in",
     )?;
     // §8.2h where `encode` judges it (stdout redirected), but BEFORE reading,
     // so it is 8 alone.
@@ -381,13 +388,13 @@ fn repair(
     if !notices.is_empty() && !notices.ends_with(b"\n\n") {
         notices.push(b'\n');
     }
-    // The checksums and the txid pass a wrong correction in a signature. This number
-    // shows it, to one who has the plate's.
+    // The set number passes a wrong correction 1 time in a million, and a part of a
+    // set has no such check. This number shows it, to one who has the plate's.
     if let Some(n) = signed_copy {
         let _ = writeln!(
             notices,
-            "SIGNED COPY {n}\n  Compare it with that line on the plate, if there is one. If it differs, a\n  \
-             string is wrong, or it is of another signing of the same transaction.\n"
+            "SIGNED COPY {n}\n  Compare it with that line on the plate, if there is one. If it differs,\n  \
+             these strings are not from that plate, or a string is wrong.\n"
         );
     }
     // Each ends with its own newline; one more sets it off from what follows.
@@ -741,8 +748,8 @@ fn repair_notice(
         let _ = writeln!(
             out,
             "  These strings are CORRECTED, not verified. BCH repaired {k} chunk{}. A string\n  \
-             damaged in more than 4 places can be \"repaired\" into a different valid string,\n  \
-             and the id check does not cover the witness (the signatures).",
+             damaged in more than 4 places can be \"repaired\" into a different valid string:\n  \
+             the id check finds that, all but 1 time in a million.",
             if k == 1 { "" } else { "s" }
         );
     }
