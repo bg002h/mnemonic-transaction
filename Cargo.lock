@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "mt-codec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hex",
  "serde_json",

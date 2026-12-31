@@ -245,7 +245,7 @@ fn mt_argv_aw_03_verify_positional_set_used_and_warned() {
     assert!(r.err.starts_with(&h), "got:\n{}\nwant head:\n{h}", r.err);
     assert!(
         r.err
-            .contains("mt verify: OK — 6 chunks, set 0x2dcf2, transaction re-derives."),
+            .contains("mt verify: OK — 6 chunks, set 0xd5717, transaction re-derives."),
         "{}",
         r.err
     );
@@ -598,7 +598,11 @@ fn mt_argv_aw_20_no_spelling_of_a_bearer_argument_reaches_stderr() {
                 ("UPPERCASE", carrier.to_uppercase()),
             ] {
                 rows += 1;
-                let r = mt_run(&[verb, &arg], None, None);
+                let mut a = vec![verb, &arg];
+                if verb == "encode" {
+                    a.push("--offline");
+                }
+                let r = mt_run(&a, None, None);
                 let where_ = format!("{verb} / {class} / {spelling}");
                 let l = arg.chars().count();
                 assert!(
@@ -716,6 +720,9 @@ fn mt_argv_aw_22_reader_spellings_on_argv_warn_and_never_echo() {
                     a.push("--allow-argv-secret");
                 }
                 a.push(&sp.token);
+                if verb == "encode" {
+                    a.push("--offline");
+                }
                 let r = mt_run(&a, None, None);
                 let where_ = format!("{verb} / {} / override {allow}", sp.name);
                 let n = if allow { 3 } else { 2 };

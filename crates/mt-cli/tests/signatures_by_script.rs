@@ -121,7 +121,7 @@ fn hex(tx: &Transaction) -> String {
 
 fn strings(tx: &Transaction) -> String {
     let bytes = bitcoin::consensus::serialize(tx);
-    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_txid().to_string())
+    mt_codec::string_layer::pipeline::encode(&bytes, &tx.compute_wtxid().to_string())
         .unwrap()
         .join("\n")
 }
@@ -157,6 +157,19 @@ fn node(spent: &ScriptBuf) -> common::Stub {
     )
 }
 
+/// The same node, with this answer about the signatures.
+fn node_that_says(spent: &ScriptBuf, answer: &str) -> common::Stub {
+    let stub = node(spent);
+    let text = std::fs::read_to_string(stub.path()).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("signrawtransactionwithkey"))
+        .unwrap();
+    let says = format!("signrawtransactionwithkey) echo '{answer}' ;;");
+    std::fs::write(stub.path(), text.replace(line, &says)).unwrap();
+    stub
+}
+
 struct Run {
     out: String,
     err: String,
@@ -186,7 +199,10 @@ fn flat(s: &str) -> String {
 fn every_verb(tx: &Transaction) -> Vec<(&'static str, Run)> {
     let (raw, set) = (hex(tx), strings(tx));
     vec![
-        ("encode", run(&["encode"], None, raw.as_bytes())),
+        (
+            "encode",
+            run(&["encode", "--offline"], None, raw.as_bytes()),
+        ),
         ("verify", run(&["verify"], None, set.as_bytes())),
         ("decode", run(&["decode"], None, set.as_bytes())),
         (
@@ -210,11 +226,130 @@ fn every_verb(tx: &Transaction) -> Vec<(&'static str, Run)> {
 const HALF: &str = "input 0 is not fully signed, or its signatures do not fit: \
                     its script fails with the ";
 
-/// mt-half-signed-other-kinds-silent: a script that shows in the witness, other
-/// than the exact multisig template, and a signature too few. A warning in every
-/// verb, and no refusal.
+/// `<n> <lock opcode> OP_DROP <key> OP_CHECKSIG`, signed, in P2WSH and in a tapscript.
+fn locked(n: &[u8], op: u8, change: impl Fn(&mut Transaction)) -> [Transaction; 2] {
+    let script = |tap: bool| {
+        let mut s = push(n);
+        s.extend([op, 0x75]);
+        s.extend(checks(tap, &[CHECKSIG]));
+        s
+    };
+    [
+        vec![der(), script(false)],
+        vec![schnorr(), script(true), control()],
+    ]
+    .map(|items| {
+        let mut tx = witness(&items);
+        change(&mut tx);
+        tx
+    })
+}
+
+/// A lock that has not passed is fine; one that the transaction itself falls short of
+/// never passes. The rule was compared with Bitcoin Core 32.1 over 465 pairs.
 #[test]
-fn a_script_with_a_signature_too_few_is_warned_of_in_every_verb() {
+fn a_lock_that_can_never_pass_is_refused_or_warned_of() {
+    const CLTV: u8 = 0xb1;
+    const CSV: u8 = 0xb2;
+    const LATER: &str = "input 0: its script asks for a later lock than this transaction has";
+    let set = |lock: u32, sequence: u32, version: i32| {
+        move |tx: &mut Transaction| {
+            tx.lock_time = bitcoin::absolute::LockTime::from_consensus(lock);
+            tx.input[0].sequence = bitcoin::Sequence(sequence);
+            tx.version = bitcoin::transaction::Version(version);
+        }
+    };
+    let far = [0x00, 0x00, 0xe0, 0x07]; // 132,120,576: a height that is far away
+    for (name, txs, met) in [
+        (
+            "height, equal",
+            locked(&far, CLTV, set(132_120_576, 0, 2)),
+            true,
+        ),
+        (
+            "height, later",
+            locked(&far, CLTV, set(132_120_577, 0, 2)),
+            true,
+        ),
+        (
+            "height, earlier",
+            locked(&far, CLTV, set(132_120_575, 0, 2)),
+            false,
+        ),
+        (
+            "a time for a height",
+            locked(&far, CLTV, set(1_900_000_000, 0, 2)),
+            false,
+        ),
+        (
+            "lock switched off",
+            locked(&far, CLTV, set(132_120_576, u32::MAX, 2)),
+            false,
+        ),
+        ("blocks, equal", locked(&[0x20], CSV, set(0, 0x20, 2)), true),
+        (
+            "blocks, fewer",
+            locked(&[0x20], CSV, set(0, 0x1f, 2)),
+            false,
+        ),
+        (
+            "blocks, version 1",
+            locked(&[0x20], CSV, set(0, 0x20, 1)),
+            false,
+        ),
+        (
+            "seconds for blocks",
+            locked(&[0x20], CSV, set(0, 0x40_0020, 2)),
+            false,
+        ),
+    ] {
+        for tx in &txs {
+            for (verb, r) in every_verb(tx) {
+                let all = flat(&format!("{}{}", r.out, r.err));
+                assert_eq!(all.contains(LATER), !met, "{name}, {verb}: {all}");
+                let refused = !met && verb == "encode";
+                let code = if refused { Some(INVALID) } else { Some(OK) };
+                assert_eq!(r.code, code, "{name}, {verb}: {all}");
+                assert_eq!(
+                    r.out.is_empty(),
+                    refused || verb == "verify",
+                    "{name}, {verb}"
+                );
+            }
+        }
+    }
+}
+
+/// Bitcoin Core only says no. What `mt` sees is said before that.
+#[test]
+fn encode_names_the_lock_that_core_refuses() {
+    let far = [0x00, 0x00, 0xe0, 0x07];
+    let [tx, _] = locked(&far, 0xb1, |_| ());
+    let coin = tx.input[0].previous_output;
+    let no = format!(
+        r#"{{"hex": "{}", "complete": false, "errors": [{{"txid": "{}", "vout": {}}}]}}"#,
+        hex(&tx),
+        coin.txid,
+        coin.vout
+    );
+    let script = p2wsh(&tx.input[0].witness[1]);
+    let r = run(
+        &["encode"],
+        Some(&node_that_says(&script, &no)),
+        hex(&tx).as_bytes(),
+    );
+    let all = flat(&r.err);
+    assert_eq!((r.code, r.out.as_str()), (Some(NO), ""), "{all}");
+    let lock = all.find("its script asks for a later lock than this transaction has");
+    let core = all.find("Bitcoin Core does not accept the signing data of input 0");
+    assert!(lock.is_some() && lock < core, "{all}");
+}
+
+/// mt-half-signed-other-kinds-silent: a script that shows in the witness, other
+/// than the exact multisig template, and a signature too few. `encode` refuses it, and
+/// every other verb warns.
+#[test]
+fn a_script_with_a_signature_too_few_is_refused_or_warned_of() {
     let and_tap = checks(true, &[CHECKSIGVERIFY, CHECKSIG]);
     let and_v0 = checks(false, &[CHECKSIGVERIFY, CHECKSIG]);
     for (name, items, held) in [
@@ -241,7 +376,20 @@ fn a_script_with_a_signature_too_few_is_warned_of_in_every_verb() {
     ] {
         for (verb, r) in every_verb(&witness(&items)) {
             let all = flat(&format!("{}{}", r.out, r.err));
-            assert_eq!(r.code, Some(OK), "{name}, {verb}: {all}");
+            if verb == "encode" {
+                assert_eq!(r.code, Some(INVALID), "{name}: {all}");
+                assert!(r.out.is_empty(), "{name}: strings made");
+                assert!(!all.contains("raw hex"), "{name}: {all}");
+                let kept = tempfile::NamedTempFile::new().unwrap();
+                std::fs::write(kept.path(), "KEEP").unwrap();
+                let to = kept.path().to_str().unwrap();
+                let tx = hex(&witness(&items));
+                let r = run(&["encode", "--offline", "--out", to], None, tx.as_bytes());
+                assert_eq!(r.code, Some(INVALID), "{name}: {}", r.err);
+                assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "KEEP");
+            } else {
+                assert_eq!(r.code, Some(OK), "{name}, {verb}: {all}");
+            }
             assert_eq!(
                 all.matches(&format!("{HALF}{held}")).count(),
                 1,
@@ -330,11 +478,11 @@ fn a_pay_to_anchor_input_needs_no_signature() {
     let key = [&[2u8][..], &[3; 32]].concat();
     let tx = spend(&[(vec![], vec![der(), key.clone()]), (vec![], vec![])]);
     let file = psbt(&tx, &[p2wpkh(&key), anchor()]);
-    for verb in ["encode", "inspect"] {
-        let r = run(&[verb], None, &file);
-        assert_eq!(r.code, Some(OK), "{verb}: {}", r.err);
-        assert!(!r.err.contains("not finalized"), "{verb}: {}", r.err);
-        assert!(!r.err.contains("no signature"), "{verb}: {}", r.err);
+    for args in [&["encode", "--offline"][..], &["inspect"]] {
+        let r = run(args, None, &file);
+        assert_eq!(r.code, Some(OK), "{args:?}: {}", r.err);
+        assert!(!r.err.contains("not finalized"), "{args:?}: {}", r.err);
+        assert!(!r.err.contains("no signature"), "{args:?}: {}", r.err);
     }
 
     let lone = witness(&[]);
@@ -349,7 +497,7 @@ fn a_pay_to_anchor_input_needs_no_signature() {
     }
 
     // Raw and without a node: refused, and the refusal says what may be so.
-    let r = run(&["encode"], None, hex(&lone).as_bytes());
+    let r = run(&["encode", "--offline"], None, hex(&lone).as_bytes());
     assert_eq!(r.code, Some(INVALID), "{}", r.err);
     assert!(flat(&r.err).contains("pay-to-anchor"), "{}", r.err);
     for verb in ["verify", "decode", "inspect"] {
@@ -404,6 +552,8 @@ fn a_confirmed_pay_to_anchor_spend_is_encoded() {
             format!(
                 "#!/bin/sh\nread -r verb\nread -r arg\nwhile read -r _; do :; done\ncase \"$verb\" in\n  \
                  getblockcount) echo 200 ;;\n  \
+                 getnetworkinfo) echo '{{\"version\": 320100}}' ;;\n  \
+                 signrawtransactionwithkey) echo '{{\"hex\": \"'\"$arg\"'\", \"complete\": true}}' ;;\n  \
                  getblockchaininfo) echo '{{\"chain\": \"regtest\", \"mediantime\": 1}}' ;;\n  \
                  getindexinfo) echo '{{\"txindex\": {{\"synced\": true}}}}' ;;\n  \
                  gettxout) exit 0 ;;\n  \
@@ -451,6 +601,25 @@ fn a_false_claim_of_a_psbt_does_not_refuse_a_finished_spend() {
     // Without a node the claim is all there is.
     let r = run(&["encode"], None, &file);
     assert_eq!(r.code, Some(INVALID), "{}", r.err);
+    // The refusal says whose word it goes by, and that raw hex carries no such word.
+    let tx = witness(&[der(), checks(false, &[CHECKSIG])]);
+    let r = run(
+        &["encode", "--offline"],
+        None,
+        &psbt(&tx, &[p2wsh(&[0x51])]),
+    );
+    assert_eq!(r.code, Some(INVALID), "{}", r.err);
+    let all = flat(&r.err);
+    assert!(
+        all.contains("By the script that the PSBT names for this coin"),
+        "{all}"
+    );
+    assert!(
+        all.contains("pass the signed transaction as raw hex"),
+        "{all}"
+    );
+    let r = run(&["encode", "--offline"], None, hex(&tx).as_bytes());
+    assert_eq!(r.code, Some(OK), "{}", r.err);
 }
 
 /// The whole transaction that made the coin, in the PSBT, proves the coin's script by

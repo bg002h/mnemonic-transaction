@@ -7,7 +7,7 @@ const VECTORS: &str = include_str!("../../../testdata/version-rule.tsv");
 #[test]
 fn versioning_vector_file_is_the_pinned_one() {
     let digest = Sha256::digest(VECTORS.as_bytes());
-    let pinned = "0830e6a6f93930ac661bfc46ba0cff49c79c06d3f3ad9f937d83aa4ca3879fed";
+    let pinned = "ab877659162df91fbe45bff4b5eea9fbe99ceb47568d317cd6328190d2ca514c";
     let pinned: Vec<u8> = (0..pinned.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&pinned[i..i + 2], 16).unwrap())
@@ -16,7 +16,7 @@ fn versioning_vector_file_is_the_pinned_one() {
     for (format, rows) in [
         ("md1", 122),
         ("mr1", 114),
-        ("mk1", 109),
+        ("mk1", 120),
         ("mt1", 65),
         ("ms1", 57),
     ] {

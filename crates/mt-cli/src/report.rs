@@ -606,8 +606,8 @@ impl Report {
 }
 
 /// The check number of the whole signed transaction: the first 8 characters of its
-/// wtxid. The txid, and so the set number, does not cover the witness; without a
-/// witness the two ids are one.
+/// wtxid. Its first 5 are the set number of the strings; a QR plate has no other
+/// number that covers the signatures.
 pub fn signed_copy(tx: &Transaction) -> String {
     tx.compute_wtxid().to_string().chars().take(8).collect()
 }

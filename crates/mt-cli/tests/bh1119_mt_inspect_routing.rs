@@ -291,7 +291,7 @@ fn line<'a>(text: &'a str, head: &str) -> &'a str {
 fn p5_grouped(size: &str) -> Vec<u8> {
     let o = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode", "--group-size", size])
+        .args(["encode", "--offline", "--group-size", size])
         .write_stdin(p5_b64())
         .output()
         .unwrap();
@@ -363,9 +363,11 @@ fn bh1119_mt_i3_inspect_and_encode_agree_on_a_legacy_psbt() {
     let text = b64(&legacy_psbt(Legacy::Bound).serialize());
     let i = run("inspect", &[], text.as_bytes());
     accepted(&i);
+    // Its key is made up, so a node says that all is well (§8.6 c).
+    let node = common::node_stub("", &[]);
     let o = mt()
-        .env("PATH", "/nonexistent")
-        .args(["encode"])
+        .args(["encode", "--bitcoin-cli"])
+        .arg(node.path())
         .write_stdin(text)
         .output()
         .unwrap();

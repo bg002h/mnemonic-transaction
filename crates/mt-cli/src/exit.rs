@@ -44,9 +44,10 @@ output); 16 a correction was applied; 32 a file, device or helper failed.";
 /// the legend, which stays last and word for word (R11).
 pub fn root_help_tail() -> String {
     format!(
-        "Of the reasons for 8 below, mt has one: unsafe output, a file that others can read or \
-         that is also the input. It has no network check, and it takes a transaction given on \
-         the command line, with a warning.\n\n{LEGEND}"
+        "Of the reasons for 8 below, mt has unsafe output: a file that others can read or that \
+         is also the input. encode gives 8 also where no Bitcoin Core could check the \
+         signatures and --offline was not given. mt has no network check, and it takes a \
+         transaction given on the command line, with a warning.\n\n{LEGEND}"
     )
 }
 

@@ -71,7 +71,7 @@ fn encode_with(extra: &[&str]) -> (Option<i32>, String, String) {
     let tx = file_with(&raw_hex());
     let out = mt()
         .env("PATH", "/nonexistent")
-        .args(["encode"])
+        .args(["encode", "--offline"])
         .args(extra)
         .arg("--in")
         .arg(tx.path())
@@ -514,7 +514,7 @@ fn verb_help_lists_only_supported_shared_options() {
         ("encode", "quiet bitcoin-cli offline"),
         ("decode", "quiet json bitcoin-cli offline"),
         ("inspect", "json bitcoin-cli offline"),
-        ("verify", "transaction"),
+        ("verify", "transaction bitcoin-cli offline"),
         ("repair", ""),
     ] {
         let out = Command::cargo_bin("mt")

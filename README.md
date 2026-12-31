@@ -7,7 +7,11 @@
 > and may not read what an earlier one made. Nor is it guaranteed that the
 > software and its downloads stay available.
 
-`mt` turns an **already-signed** Bitcoin transaction into `mt1` codex32 strings
+> **You found a plate that says `mt1`?** [`design/FORMAT_mt1_v1.md`](design/FORMAT_mt1_v1.md) is all you
+> need to read it, by hand if you must. This address, `github.com/bg002h/mnemonic-transaction`, is on
+> the plates, so this repository is never renamed, moved or made private.
+
+`mt` turns an **already-signed** Bitcoin transaction into `mt1` strings
 that a human engraves on steel, and reads them back years later. It builds
 nothing, signs nothing, and broadcasts nothing.
 
@@ -25,9 +29,9 @@ nothing, signs nothing, and broadcasts nothing.
 ## The four verbs
 
 ```
-mt encode  < tx.psbt      # signed transaction  -> mt1 strings on stdout
+mt encode  < tx.psbt      # signed transaction  -> mt1 strings on stdout, if a node finds it good
 mt decode  < typed.txt    # mt1 strings         -> broadcastable hex on stdout
-mt verify  < typed.txt    # structural check, offline, never asks a node
+mt verify  < typed.txt    # are the strings whole, and the signatures right if a node is there
 mt inspect < typed.txt    # what is IN a set, consulting a node if one is there
 ```
 
@@ -70,24 +74,38 @@ channel and how to take the command out of the shell's history.
 
 ```sh
 cargo build
-PATH=/nonexistent ./target/debug/mt encode --in tx.hex
+PATH=/nonexistent ./target/debug/mt encode --offline --in tx.hex
 ```
 
 With `--offline`, or with no `bitcoin-cli` to be found (no `--bitcoin-cli`,
 none on `PATH`), `mt` takes the **offline** path, which is the constellation's normal posture, and
-exits 0 with a warning. With a real `bitcoin-cli` on `PATH`, `mt` consults it
+exits 0 with a warning. Only `mt encode` stops there (8) unless you type `--offline`: a plate with a
+wrong signature is scrap, and only Bitcoin Core can tell. With a real `bitcoin-cli` on `PATH`, `mt` consults it
 automatically and asks the operator for nothing — `bitcoin-cli` already holds
 the RPC URL, the cookie, the network and the wallet. A `--bitcoin-cli PATH`
 you name is a helper you asked for: if it is missing, fails or gives no usable
 answer, `mt` still prints its output, says so on one stderr line
-(`mt: --bitcoin-cli <path>: …`) and adds 32 to the exit status. Naming it, even
+(`mt: --bitcoin-cli <path>: …`) and adds 32 to the exit status. Here too `mt encode`
+makes no strings where the signatures could not be checked (exit 40: 8 and 32). Naming it, even
 as `--bitcoin-cli bitcoin-cli`, is how to make the node required. A
-`bitcoin-cli` found on `PATH` without the flag that fails is a warning only.
+`bitcoin-cli` found on `PATH` without the flag that fails is a warning only, but `mt encode`
+stops there too (8).
 `--offline` keeps `mt` from running any `bitcoin-cli`, even one on `PATH` (one
 that may talk to a remote node): the run says no node was asked and exits as
 with no node. `--offline` with `--bitcoin-cli` is refused (64).
-`verify` never asks a node and refuses `--bitcoin-cli` and `--offline` (64).
-`mt` supports Bitcoin Core 0.21 or newer, with -txindex for full node checks.
+`encode` and `verify` let the node check the signatures. They say
+`signatures checked`, refuse (1) a transaction whose signatures Bitcoin Core does
+not accept, or say `signatures not checked` and why; `encode` then makes no
+strings (8). With `--offline`, `encode` makes them all the same. Where a coin does
+not exist yet, because the transaction that makes it has not been sent, name that
+transaction's file with `encode --parent`: its bytes prove the coin, and the node can
+check the signatures. A payment that spends a pay-to-anchor output needs that too,
+unless the node knows the coin. Keep the parent as well: a payment is worth nothing
+without it. The
+node sees the whole transaction; it does not broadcast or keep it. If the node is
+not yours, give `--offline`.
+`mt` supports Bitcoin Core 0.21 or newer, with -txindex for full node checks,
+and Bitcoin Core 22.0 or newer for the signatures.
 
 ## Verifying the tool, not just running it
 
@@ -138,16 +156,17 @@ anything.
 - **No QR images.** `mt encode --qr` does not draw a QR code: it prints the
   `tx:` record (the final transaction as lowercase hex) that `me sysw pack`
   takes for the SeedHammer II, which engraves it as QR plates.
-- **No script evaluation.** There is no consensus engine, so `mt` recognises
-  signatures **by shape** and says so. It cannot detect a bad signature; that is
-  an accepted, recorded hazard.
+- **No script evaluation of its own.** Without a node `mt` recognises signatures
+  **by shape**, refuses to encode a script that fails with them, and says `signatures
+  not checked`. Only a Bitcoin Core that has the
+  coins can tell a bad signature.
 - **No transaction construction**, and no redundancy coding — the mitigation for
   a lost plate is cutting a second copy, which `mt` supports on the reading side.
 - **Releases.** `mt-cli` ships signed binaries per `mt-cli-v*` tag (the
   release workflow signs `SHA256SUMS.portable` with the constellation minisign
   key). Linux gets both glibc archives and static musl ones
-  (`*-linux-musl.tar.gz`, for Alpine and minimal or air-gapped boxes). **`mt-codec` is not on crates.io**: it has no tag scheme, and
-  `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public: `design/FORMAT_mt1_v1.md` holds all of
+  (`*-linux-musl.tar.gz`, for Alpine and minimal or air-gapped boxes). **`mt-codec` is not on crates.io**: its tags are
+  `mt-codec-v*` and carry no binaries, and `mnemonic-engrave`'s `me` takes it by git rev. The **format** is public: `design/FORMAT_mt1_v1.md` holds all of
   it on one page, `SPEC_mt_v0_1.md` its reasons, and the vectors its proof.
 
 ## Licence

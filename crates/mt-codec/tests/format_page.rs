@@ -1,5 +1,5 @@
 //! `design/FORMAT_mt1_v1.md` must be enough by itself. This test reads its numbers
-//! out of the page, makes both published vectors with nothing else, and reads them
+//! out of the page, makes every published vector with nothing else, and reads them
 //! back. No function of the crate is used, so a number that is wrong or missing in
 //! the page cannot be hidden by the program.
 
@@ -68,10 +68,10 @@ impl Format {
         r
     }
 
-    fn strings(&self, tx: &[u8], txid: &str) -> Vec<String> {
+    fn strings(&self, tx: &[u8], wtxid: &str) -> Vec<String> {
         let n = tx.len().div_ceil(self.ceiling);
         let size = tx.len().div_ceil(n);
-        let set = u64::from_str_radix(&txid[..5], 16).unwrap();
+        let set = u64::from_str_radix(&wtxid[..5], 16).unwrap();
         tx.chunks(size)
             .enumerate()
             .map(|(i, bytes)| {
@@ -106,7 +106,7 @@ impl Format {
 }
 
 #[test]
-fn the_published_page_alone_makes_both_vectors() {
+fn the_published_page_alone_makes_every_vector() {
     let format = Format::read();
     let v: serde_json::Value = serde_json::from_str(mt_codec::VECTORS_V1_JSON).unwrap();
     for vector in v["vectors"].as_array().unwrap() {
@@ -122,7 +122,7 @@ fn the_published_page_alone_makes_both_vectors() {
             .map(|s| s.as_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            format.strings(&tx, vector["txid"].as_str().unwrap()),
+            format.strings(&tx, vector["wtxid"].as_str().unwrap()),
             want,
             "{}",
             vector["label"]

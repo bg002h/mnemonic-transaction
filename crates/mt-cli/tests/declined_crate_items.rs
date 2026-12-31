@@ -98,7 +98,7 @@ fn mt_paints_the_strings_across_a_real_terminal_and_exits_0() {
     let st = Command::new(script)
         .arg("-qec")
         .arg(format!(
-            "env PATH={NO_NODE_PATH} {} encode --in {}",
+            "env PATH={NO_NODE_PATH} {} encode --offline --in {}",
             mt.display(),
             input.display()
         ))

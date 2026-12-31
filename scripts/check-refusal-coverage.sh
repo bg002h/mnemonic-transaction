@@ -265,8 +265,9 @@ for e in entries:
 # rows live in tests/argv_accept_warn.rs.
 REQUIRED = [
     "§8.1", "§8.2b", "§8.2d", "§8.2e", "§8.3",
-    "§8.5", "§8.6a", "§8.6b", "§8.7b", "§8.9",
+    "§8.5", "§8.6a", "§8.6b", "§8.6c", "§8.7b", "§8.9",
     "§6a",   # normative, and OUTSIDE §8's numbering -- see the header.
+    "§6b",   # Bitcoin Core's answer on the signatures: normative, outside §8 as §6a is.
     # FOUND BY WIDENING THIS GATE TO EVERY SUITE. The seeded list came from the
     # plan's §8 table, so it could only ever contain §8 refusals plus the one
     # §6a entry someone remembered. These two are refusals mt actually emits,

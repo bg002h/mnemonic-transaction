@@ -111,8 +111,8 @@ chmod 600 "$WORK"/*.txt "$WORK"/tx.psbt
 
 # ── A — encode ───────────────────────────────────────────────────────────────
 say "JOURNEY A — the operator pastes a finalized PSBT and cuts"
-step "\$ mt encode < tx.psbt"
-"${OFFLINE[@]}" "$MT" encode --in "$WORK/tx.psbt" >"$WORK/a.out" 2>"$WORK/a.err"
+step "\$ mt encode --offline < tx.psbt"
+"${OFFLINE[@]}" "$MT" encode --offline --in "$WORK/tx.psbt" >"$WORK/a.out" 2>"$WORK/a.err"
 sed 's/^/    | /' "$WORK/a.err"
 step "stdout (the artifact):"
 sed 's/^/    | /' "$WORK/a.out"

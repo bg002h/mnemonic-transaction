@@ -23,10 +23,12 @@ use std::io::{Read, Write};
 
 use crate::exit::Exit;
 use crate::refusal::Refusal;
-use crate::{blocks, exit, input, locktime, node, out, read_strings, refusal, report, validate};
+use crate::{
+    blocks, exit, input, locktime, node, out, parents, read_strings, refusal, report, validate,
+};
 use mt_codec::string_layer::pipeline;
 
-/// Engravable codex32 backups of signed Bitcoin transactions.
+/// Engravable backups of signed Bitcoin transactions.
 #[derive(Parser)]
 #[command(name = "mt", version, about, long_about = None, after_help = exit::root_help_tail())]
 struct Cli {
@@ -46,7 +48,7 @@ enum Command {
     /// Read `mt1` strings back and emit BROADCASTABLE HEX on stdout.
     #[command(after_help = HELP_BITS_DECODE)]
     Decode(ReadArgs),
-    /// Check a set of `mt1` strings — structurally, and never asking a node.
+    /// Check a set of `mt1` strings, and its signatures if a local node is reachable.
     #[command(after_help = HELP_BITS_VERIFY)]
     Verify(ReadArgs),
     /// Report what is IN a set, a PSBT or a raw transaction. Queries a local node AUTOMATICALLY if one is reachable.
@@ -74,15 +76,16 @@ enum Command {
 // R11: each verb's help states only the bits that verb can set. The root help
 // carries the whole legend.
 const HELP_BITS_ENCODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
-an input spent or contradicts a value; 2 the input is invalid; 8 refused; 32 a file, device or \
+an input spent, contradicts a value or does not accept the signatures; 2 the input is invalid; 8 refused; 32 a file, device or \
 helper failed.";
 const HELP_BITS_DECODE: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
 an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
 needs re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_VERIFY: &str = "Exit status: 0, 64 or 101, or the sum of: 1 --transaction \
-names another transaction, or the same one with other signing data; 2 the input is invalid, or the \
+names another transaction, or the same one with other signing data, or the node does not accept \
+the signatures; 2 the input is invalid, or the \
 transaction given is not signed; 8 refused; 16 a correction was applied or a damaged copy needs \
-re-cutting; 32 a file or device failed.";
+re-cutting; 32 a file, device or helper failed.";
 const HELP_BITS_INSPECT: &str = "Exit status: 0, 64 or 101, or the sum of: 1 the node proves \
 an input spent; 2 the input is invalid; 8 refused; 16 a correction was applied or a damaged copy \
 needs re-cutting; 32 a file, device or helper failed.";
@@ -145,8 +148,7 @@ struct ReadArgs {
     #[arg(long)]
     json: bool,
 
-    /// Path to `bitcoin-cli`, for a binary not on `PATH` (`decode` and
-    /// `inspect`; `verify` never asks a node and refuses it, 64).
+    /// Path to `bitcoin-cli`, for a binary not on `PATH`.
     ///
     /// Naming it, even as `--bitcoin-cli bitcoin-cli`, makes the node
     /// required: a path you name that is missing, fails or does not answer
@@ -156,11 +158,12 @@ struct ReadArgs {
     #[arg(long, value_name = "PATH", default_value = "bitcoin-cli")]
     bitcoin_cli: std::path::PathBuf,
 
-    /// Never ask a node: no `bitcoin-cli` is run, not even one on `PATH`
-    /// (`decode` and `inspect`; `verify` never asks a node and refuses it, 64).
+    /// Never ask a node: no `bitcoin-cli` is run, not even one on `PATH`.
     ///
-    /// The run says the chain was not checked and exits as it would with no
-    /// node (0 when nothing else failed). Refused with `--bitcoin-cli` (64).
+    /// The run says what was not checked and exits as it would with no node
+    /// (0 when nothing else failed). Without it, `verify` gives the node the
+    /// whole signed transaction to check the signatures; the node does not
+    /// broadcast it. Refused with `--bitcoin-cli` (64).
     #[arg(long)]
     offline: bool,
 }
@@ -222,6 +225,16 @@ struct EncodeArgs {
     /// input — deleted from the spec as a defect.
     #[arg(long, value_name = "INDEX:AMOUNT")]
     input_value: Vec<String>,
+
+    /// The transaction that made a coin this payment spends: a file with its raw hex.
+    /// Repeatable.
+    ///
+    /// Its bytes hash to the id that the input names, so it proves the script and the
+    /// amount of the coin without a node. Needed where the parent has not been sent
+    /// yet: for a payment that spends a pay-to-anchor output, whose input is empty and
+    /// needs no signature, and so that Bitcoin Core can check the other signatures.
+    #[arg(long, value_name = "PATH")]
+    parent: Vec<std::path::PathBuf>,
 
     /// Group the output every N characters, for hand engraving.
     ///
@@ -315,16 +328,21 @@ struct EncodeArgs {
     ///
     /// Naming it, even as `--bitcoin-cli bitcoin-cli`, makes the node
     /// required: a path you name that is missing, fails or does not answer
-    /// adds 32 to the exit status (the strings still print). Without this
-    /// flag a `bitcoin-cli` on `PATH` is used if it answers, and is a warning
-    /// if not. To run offline, pass `--offline`.
+    /// adds 32 to the exit status. Without this flag a `bitcoin-cli` on `PATH`
+    /// is used. Where the node cannot check the signatures, no strings are
+    /// made (8). To run offline, pass `--offline`.
     #[arg(long, value_name = "PATH", default_value = "bitcoin-cli")]
     bitcoin_cli: std::path::PathBuf,
 
     /// Never ask a node: no `bitcoin-cli` is run, not even one on `PATH`.
     ///
-    /// The run says the chain was not checked and exits as it would with no
-    /// node (0 when nothing else failed). Refused with `--bitcoin-cli` (64).
+    /// Makes the strings though nobody checks the signatures, says so, and
+    /// exits 0 when nothing else failed. You need it where no node has the
+    /// coins. If they do not exist yet, because an earlier transaction has not
+    /// been sent, name that transaction's file with `--parent` instead, and the
+    /// node can check the signatures. Without `--offline`, the node is given
+    /// the whole signed transaction to check the signatures; it does not
+    /// broadcast it. Refused with `--bitcoin-cli` (64).
     #[arg(long)]
     offline: bool,
 }
@@ -629,8 +647,6 @@ fn command() -> clap::Command {
         .mut_subcommand("verify", |c| {
             c.mut_arg("quiet", |a| a.hide(true))
                 .mut_arg("json", |a| a.hide(true))
-                .mut_arg("bitcoin_cli", |a| a.hide(true))
-                .mut_arg("offline", |a| a.hide(true))
         })
 }
 
@@ -1041,6 +1057,7 @@ fn encode(
     ] {
         one_line_guard(flag, value.as_deref(), "encode")?;
     }
+    parents::takes_a_file_guard(&args.parent)?;
     in_with_dash_guard(
         in_names_path(&args.r#in),
         !args.stdin_dash.is_empty(),
@@ -1097,7 +1114,19 @@ fn encode(
             None => mnemonic_io_lib::write::Endpoint::Stdout,
         },
         input,
+        "--in",
     )?;
+    for parent in &args.parent {
+        validate::same_file_guard(
+            "encode",
+            match args.out.as_deref() {
+                Some(p) => mnemonic_io_lib::write::Endpoint::Path(p),
+                None => mnemonic_io_lib::write::Endpoint::Stdout,
+            },
+            Some(mnemonic_io_lib::write::Endpoint::Path(parent)),
+            "--parent",
+        )?;
+    }
 
     let raw = match (&args.r#in, argv_material) {
         // Material beside `--in` was refused above (§10.10): one input only.
@@ -1265,6 +1294,27 @@ fn encode(
 
     input_index_range_guard(&asserted, tx.input.len())?;
 
+    // A parent's bytes hash to the id that the input names, so what it says of the coin
+    // goes before every other word, the node's included.
+    let parents::Parents {
+        coins: parent_coins,
+        warnings,
+    } = parents::of(&args.parent, &tx)?;
+    for w in warnings {
+        let _ = writeln!(stderr, "{w}");
+    }
+    spent_scripts.resize(tx.input.len(), None);
+    for (n, coin) in parent_coins.iter().enumerate() {
+        let Some(coin) = coin else { continue };
+        let made = coin.out.value.to_sat();
+        if let Some((claimed, _)) = values[n] {
+            parents::amount_guard(n, claimed, made)?;
+        }
+        values[n] = Some((made, report::Provenance::TxidBound));
+        spent_scripts[n] = Some(coin.out.script_pubkey.clone());
+        claimed_scripts.remove(&n);
+    }
+
     // §6a: the node is consulted AUTOMATICALLY. It is where an unbound value
     // becomes a bound one, so it runs BEFORE §8.2b's arithmetic.
     node::say_when_waiting();
@@ -1299,8 +1349,7 @@ fn encode(
 
     // The node's word on each spent script goes before a PSBT's `witness_utxo`, which
     // is only the wallet's; raw hex names none. A script that the coin's txid proves
-    // (`non_witness_utxo`) stays.
-    spent_scripts.resize(tx.input.len(), None);
+    // (`non_witness_utxo`, `--parent`) stays.
     if let (Some(nd), false) = (readings.as_mut(), node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
@@ -1320,6 +1369,9 @@ fn encode(
     // outputs is redirectable by any holder, and the legend's TO line is a lie.
     validate::satisfaction_guard(&tx, &spent_scripts)?;
 
+    // Amounts of coins that are not in a block yet. Their transaction's id proves them;
+    // they count in the sum of §8.2b and are not in the report.
+    let mut waiting: Vec<Option<u64>> = vec![None; tx.input.len()];
     if let (Some(nd), false, false) = (readings.as_mut(), already_confirmed, node_unanswered) {
         for (n, inp) in tx.input.iter().enumerate() {
             let op = inp.previous_output;
@@ -1347,6 +1399,7 @@ fn encode(
                     if parent == node::ParentState::Unanswered {
                         node_unanswered = true;
                     }
+                    waiting[n] = nd.parent_value(&op.txid.to_string(), op.vout);
                     if parent == node::ParentState::Confirmed && !txindex {
                         index_not_synced = true;
                     }
@@ -1370,6 +1423,54 @@ fn encode(
                             }
                         }
                     }
+                    // Without a synced index: the parent, or this payment, is in a block
+                    // when the node says so of the parent, or has an output of either.
+                    if let (Some(made), false) = (&parent_coins[n], txindex) {
+                        let gone = parent == node::ParentState::Confirmed
+                            || parent != node::ParentState::InMempool
+                                && (nd.has_a_coin_of(&op.txid.to_string(), made.outputs)
+                                    || nd.has_a_coin_of(&txid_of(&tx), tx.output.len()));
+                        // Asked again: the parent may have got into a block just now.
+                        let gone = gone
+                            && nd.node.coin(&op.txid.to_string(), op.vout).0 == node::Utxo::Null;
+                        parents::coin_gone_guard(n, &op.to_string(), gone)?;
+                        // Or a coin that the parent spends is gone. Asked again, and the
+                        // coin of the parent last: if the parent itself got into a block
+                        // just now, its coin is there.
+                        let own = (parent == node::ParentState::NotFound)
+                            .then(|| nd.gone_from_a_block(&made.spends))
+                            .flatten()
+                            .filter(|c| {
+                                nd.node.coin(&c.txid.to_string(), c.vout).0 == node::Utxo::Null
+                                    && nd.node.coin(&op.txid.to_string(), op.vout).0
+                                        == node::Utxo::Null
+                            });
+                        parents::own_coin_gone_guard(n, &op.to_string(), own)?;
+                    }
+                    // With it: a parent that is nowhere, and whose own coin was spent in
+                    // a block by another transaction, will never come.
+                    if let (Some(made), true, node::ParentState::NotFound) =
+                        (&parent_coins[n], txindex, parent)
+                    {
+                        let dead = made.spends.iter().copied().find(|c| {
+                            nd.coin(&c.txid.to_string(), c.vout).0 == node::Utxo::Null
+                                && nd.is_confirmed(&c.txid.to_string())
+                                    == node::ParentState::Confirmed
+                        });
+                        // Both asked again: either may have got into a block just now.
+                        let dead = dead.filter(|c| {
+                            nd.node.coin(&c.txid.to_string(), c.vout).0 == node::Utxo::Null
+                                && nd.recheck_own(&op.txid.to_string())
+                                    == node::ParentState::NotFound
+                        });
+                        parents::parent_dead_guard(n, &op.to_string(), dead)?;
+                    }
+                    // After §8.5: a coin that is gone is the graver fault, and a payment
+                    // that is in a block is not judged.
+                    if let (Some((claimed, _)), Some(made)) = (values[n], waiting[n]) {
+                        validate::value_mismatch_guard(n, claimed, made)?;
+                        values[n] = Some((made, report::Provenance::ChainFetched));
+                    }
                 }
             }
         }
@@ -1390,22 +1491,60 @@ fn encode(
     if !already_confirmed {
         validate::multisig_complete_guard(&tx, &spent_scripts)?;
         validate::bare_signatures_complete_guard(&tx, &spent_scripts)?;
-        say_findings(
-            &validate::signature_doubts(&tx, &spent_scripts),
-            |_| false,
-            &mut stderr,
-        );
+    }
+
+    // §6b: only Bitcoin Core can tell a right signature from a wrong one.
+    let mut not_seen = Vec::new();
+    let signatures = match &node {
+        None => node::Signatures::NotChecked(node::NotChecked::NoNode),
+        // Only the signing data that is in the block has been judged there.
+        Some(_)
+            if already_confirmed
+                && readings.as_mut().and_then(|r| r.wtxid(&txid_of(&tx)))
+                    == Some(tx.compute_wtxid().to_string()) =>
+        {
+            node::Signatures::NotChecked(node::NotChecked::Confirmed)
+        }
+        Some(_) if node_unanswered => node::Signatures::NotChecked(node::NotChecked::NoAnswer),
+        Some(n) => {
+            let (said, from_parent) = n.signatures(&tx, &parent_coins);
+            not_seen = from_parent;
+            said
+        }
+    };
+    if let node::Signatures::Wrong(_) = &signatures {
+        // Core does not say what is wrong. Where mt sees it, that goes first.
+        use validate::FindingKind::{Locked, NotSigned};
+        let mut seen = validate::signature_doubts(&tx, &spent_scripts);
+        seen.retain(|f| matches!(f.kind, Locked | NotSigned));
+        say_findings(&seen, |_| false, &mut stderr);
+    }
+    signatures_guard(&signatures, "encode")?;
+    if !already_confirmed {
+        let mut doubts = validate::signature_doubts(&tx, &spent_scripts);
+        if signatures == node::Signatures::Right {
+            // Core has answered what mt could not tell, from the coins themselves.
+            doubts.retain(|f| f.kind != validate::FindingKind::Doubt);
+            claimed_scripts.clear();
+        }
+        let holds = script_holds_guard(&signatures, &claimed_scripts, &mut doubts);
+        say_findings(&doubts, |_| false, &mut stderr);
         for &n in &claimed_scripts {
             let _ = writeln!(stderr, "{}", validate::claimed_script_warning(n));
         }
+        holds?;
     }
 
     // §8.2b — the value checks rust-bitcoin's verify_transaction never made.
-    let sats: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
+    let sats: Vec<Option<u64>> = values
+        .iter()
+        .zip(&waiting)
+        .map(|(v, w)| v.map(|(s, _)| s).or(*w))
+        .collect();
     validate::value_guard(&tx, &sats, node.is_some())?;
 
     let txid = tx.compute_txid().to_string();
-    let strings = pipeline::encode(&tx_bytes, &txid).map_err(|e| {
+    let strings = pipeline::encode(&tx_bytes, &tx.compute_wtxid().to_string()).map_err(|e| {
         Refusal::new(
             Exit::INTERNAL,
             "encode",
@@ -1472,13 +1611,14 @@ fn encode(
     }
 
     // §8.2b again, in its WARNING half: no minimum fee, but say the rate.
-    if let Some(w) = validate::low_fee_warning(&tx, &sats) {
+    let shown: Vec<Option<u64>> = values.iter().map(|v| v.map(|(s, _)| s)).collect();
+    if let Some(w) = validate::low_fee_warning(&tx, &shown) {
         let _ = writeln!(stderr, "{w}");
     }
     // A fee that is most often a mistake, and a size that no node passes on: of no
     // use to someone whose transaction is in a block.
     if !already_confirmed {
-        for w in validate::high_fee_warning(&tx, &sats)
+        for w in validate::high_fee_warning(&tx, &shown)
             .into_iter()
             .chain(validate::size_warning(&tx))
         {
@@ -1505,7 +1645,7 @@ fn encode(
     // §6a at ENCODE time. The recovery-time warning names a block explorer,
     // which is useless to someone standing at an uncut plate: their decision is
     // cut-now-or-check-first, and it is still open.
-    if node.is_none() {
+    if node::is_offline() {
         let _ = writeln!(
             stderr,
             "{}",
@@ -1524,8 +1664,27 @@ fn encode(
             )
         );
     }
+    if signatures == node::Signatures::Right && !not_seen.is_empty() {
+        let _ = writeln!(stderr, "{}", parents::coins_not_seen_warning(&not_seen));
+    }
+    if node::is_offline() {
+        if let Some(w) = parents::depends_on_a_parent_warning(&parent_coins) {
+            let _ = writeln!(stderr, "{w}");
+        }
+    }
     if index_not_synced {
         let _ = writeln!(stderr, "{}", blocks::encode_index_not_synced_warning());
+    }
+    // The last refusal: whatever else there is to say of the input is said first,
+    // above all "do not build a replacement transaction".
+    signatures_checked_guard(&signatures)?;
+    if let node::Signatures::NotChecked(why) = &signatures {
+        let mined = *why == node::NotChecked::Confirmed;
+        let _ = writeln!(
+            stderr,
+            "{}",
+            blocks::signatures_not_checked_warning(&signatures.line(), mined)
+        );
     }
 
     if from_raw_hex {
@@ -1539,21 +1698,21 @@ fn encode(
         // computed. `--input-value` also produces a fee, and this branch then
         // said "mt fetched each input's value, so the fee above is real" in the
         // same run that printed OPERATOR-ASSERTED twice.
-        let all_from_chain = !values.is_empty()
+        let all_proven = !values.is_empty()
             && values
                 .iter()
-                .all(|v| v.is_some_and(|(_, p)| p == report::Provenance::ChainFetched));
+                .all(|v| v.is_some_and(|(_, p)| p.is_verified()));
         // N11: a node that answered cannot be asked again; point at the PSBT.
         let remedy = if node.is_some() {
             "encode the signed PSBT instead if it carries them."
         } else {
             "re-run with a node reachable so mt can fetch them."
         };
-        let body: String = if all_from_chain {
+        let body: String = if all_proven {
             "A raw transaction carries its inputs' OUTPOINTS but not their VALUES, \
              so mt cannot compute the fee from it alone.\n\
              \n\
-             mt fetched each input's value instead, so the fee above is real. What \
+             mt took each input's value from the node or from --parent instead, so the fee above is real. What \
              is still missing is everything a PSBT carries ABOUT the signing: \
              derivation paths, and the wallet's own record of what it meant to \
              spend. (§8.2e)"
@@ -1635,13 +1794,16 @@ fn encode(
             .collect();
         let r = report::Report::build_with_readings(&tx, &txid, readings.as_mut(), &claimed);
         let _ = write!(stderr, "{}", r.render());
+        if signatures == node::Signatures::Right {
+            let _ = writeln!(stderr, "{}", signatures.line());
+        }
 
         // ...and APPENDS its two rows below STATUS. Anything encode needed to
         // CHANGE about a row would be a defect in the row, fixable in one place.
         //
         // CUT and PREFIX describe the SET OF STRINGS. On the raw form there is
         // no set: one record goes to one QR job, and "all 6 strings begin
-        // mt1p9h8jqq9" beside it names an artifact the operator does not have.
+        // mt1p64chqq9" beside it names an artifact the operator does not have.
         if form == blocks::Form::Strings {
             let prefix = pipeline::invariant_prefix(&strings[0]).unwrap_or_default();
             let total: usize = lengths.iter().sum();
@@ -1655,12 +1817,6 @@ fn encode(
                 "PREFIX    all {} strings begin mt1{prefix}",
                 strings.len()
             );
-            if has_witness(&tx_bytes) {
-                let _ = writeln!(
-                    stderr,
-                    "          Two signings of one transaction share it too: never mix\n          their plates."
-                );
-            }
         } else {
             // What was produced, in the same column as CUT. Its LENGTH and
             // nothing more: whether a record fits an NFC tag is a separate
@@ -1977,14 +2133,18 @@ pub fn render(
 /// segwit transaction. The txid hashes the same transaction with marker, flag
 /// and witnesses stripped, which `bitcoin`'s `compute_txid` does.
 fn txid_display(bytes: &[u8], verb: &str, subject: Subject) -> Result<String, Refusal> {
-    let (txid, used) = txid_partial(bytes, verb, subject)?;
+    let (tx, used) = tx_partial(bytes, verb, subject)?;
     end_guard(subject, bytes.len(), used, verb)?;
-    Ok(txid)
+    Ok(tx.compute_txid().to_string())
 }
 
-/// The txid of the transaction at the FRONT of `bytes`, and the bytes it used.
+/// The transaction at the FRONT of `bytes`, and the bytes it used.
 /// No end check: the caller decides when bytes left over are refused.
-fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, usize), Refusal> {
+fn tx_partial(
+    bytes: &[u8],
+    verb: &str,
+    subject: Subject,
+) -> Result<(bitcoin::Transaction, usize), Refusal> {
     let (tx, used) = bitcoin::consensus::encode::deserialize_partial::<bitcoin::Transaction>(bytes)
         .map_err(|e| {
             // The file given to `verify --transaction`. The strings have already
@@ -2027,7 +2187,7 @@ fn txid_partial(bytes: &[u8], verb: &str, subject: Subject) -> Result<(String, u
              every plate carries the same 8 characters after `mt1`."
             })
         })?;
-    Ok((tx.compute_txid().to_string(), used))
+    Ok((tx, used))
 }
 
 /// A PSBT input's value from its own UTXO records, with the provenance its
@@ -2286,10 +2446,8 @@ pub fn read_input_bytes_from(
 /// Exit-code spec R6 (decision 5): a verb that USED a BCH-corrected chunk
 /// says so in its code (REPAIRED, 16), not only on stderr: the plate is
 /// damaged. The set's content id (`content_id_guard`) re-derives from the
-/// corrected transaction's txid, so a successful verb has confirmed the
-/// transaction's identity (its inputs, outputs and locktime). The id does not
-/// cover witness data, so a miscorrected signature is not caught by it; it
-/// could only fail to broadcast. A refusal after this point
+/// corrected transaction's wtxid, so a successful verb has confirmed every
+/// byte, the signatures included, but for a chance of 1 in a million. A refusal after this point
 /// keeps the bit (R1), because the margin report still names the corrections.
 /// REPAIRED (16) when a chunk mt used was corrected (decision 5), and also
 /// when mt left out a damaged copy of a chunk it holds clean: `set_notices`
@@ -2503,9 +2661,8 @@ pub fn margin_report(
                  FIRST read every string marked NO MARGIN LEFT from the steel again,\n  \
                  every character, and run this once more. When 5 or more characters are\n  \
                  wrong, the correction can end at a WRONG string (about 1 time in 7,500).\n  \
-                 In the signatures only the plate's SIGNED COPY line shows that: mt verify\n  \
-                 prints the number to compare. If the steel itself is wrong there:\n  \
-                 Re-cut it.\n  \
+                 A complete set with such a string is refused, all but 1 time in a\n  \
+                 million. If the steel itself is wrong there: Re-cut it.\n  \
                  KEEP the old plate until this transaction has confirmed.",
                     worst.header.index + 1
                 );
@@ -2745,6 +2902,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             argv_material.is_some(),
             !args.stdin_dash.is_empty(),
         ),
+        "--in",
     )?;
     let text = read_input(
         &args.r#in,
@@ -2898,8 +3056,7 @@ fn decode(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
 fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refusal> {
     quiet_unsupported_guard(args.quiet, "verify")?;
     json_unsupported_guard(args.json, "verify")?;
-    bitcoin_cli_unsupported_guard(node::is_named(), "verify")?;
-    offline_unsupported_guard(args.offline, "verify")?;
+    offline_with_bitcoin_cli_guard(args.offline, node::is_named(), "verify")?;
     in_with_dash_guard(
         in_names_path(&args.r#in),
         !args.stdin_dash.is_empty(),
@@ -2939,9 +3096,6 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     // The inputs the comparison below warns of as unsigned.
     let mut said_unsigned: Vec<usize> = Vec::new();
 
-    // §1.1: verify NEVER asks a node. A predicate whose answer changes between
-    // runs is not a predicate, and keeping it offline is what lets it run on an
-    // air-gapped machine.
     let compared: Result<bool, Refusal> = (|| {
         if let Some(path) = &args.transaction {
             // §6j J1 / FIX_in_dash_stdin D3: `--transaction -` is stdin, read
@@ -3100,8 +3254,27 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
         }
         Ok(false)
     })();
+    // The strings come first: what they say of the steel needs no node. Then one
+    // question, and only of a set that passed: are its signatures right?
+    let mut signatures = None;
+    let compared = compared.and_then(|matched| {
+        node::say_when_waiting();
+        let tx = decode_tx(&set.bytes, "verify", Subject::Set)?;
+        let said = node::Node::find(&args.bitcoin_cli).map_or(
+            node::Signatures::NotChecked(node::NotChecked::NoNode),
+            |n| n.signatures(&tx, &[]).0,
+        );
+        signatures_guard(&said, "verify")?;
+        signatures = Some(said);
+        Ok(matched)
+    });
     // Said last, and they change no exit code.
-    let findings = signature_findings(bytes, &known_spent);
+    let mut findings = signature_findings(bytes, &known_spent);
+    if signatures == Some(node::Signatures::Right) {
+        // Core has answered what mt could not tell, from the coins themselves.
+        findings.retain(|f| f.kind != validate::FindingKind::Doubt);
+        claimed_scripts.clear();
+    }
     mode_warnings.extend(
         bitcoin::consensus::deserialize(bytes)
             .map(|tx| validate::money_warnings(&tx))
@@ -3144,29 +3317,22 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
             if let Ok(tx) = decode_tx(&set.bytes, "verify", Subject::Set) {
                 let _ = writeln!(stderr, "  SIGNED COPY {}", report::signed_copy(&tx));
             }
-            // The txid does not cover the witness: a string of another signing of
-            // the same transaction, or a wrong correction there, passes this check.
-            // The number above shows either, to one who has the plate's.
-            let signatures_block = !matched && has_witness(&set.bytes);
-            if signatures_block {
-                let _ = writeln!(
-                    stderr,
-                    "\n  NOT CHECKED: the signatures. The transaction id does not cover them.\n  \
-                     Compare the SIGNED COPY number above with that line on the plate. If it\n  \
-                     differs, a string is wrong, or it is of another signing of the same\n  \
-                     transaction. If the plate has no such line, run this with the PSBT or hex\n  \
-                     file you engraved from in place of tx.psbt:\n\n    \
-                     mt verify --transaction tx.psbt < typed-from-steel.txt\n"
-                );
+            if let Some(said) = &signatures {
+                let _ = writeln!(stderr, "  {}", said.line());
             }
-            // The block above ends with an empty line of its own.
+            // Where the node lacks a coin, the coins are the first thing to doubt.
+            let coins =
+                if signatures == Some(node::Signatures::NotChecked(node::NotChecked::NoCoin)) {
+                    "A coin may be spent already: the node does not have every one (line above)."
+                } else {
+                    "NOT CHECKED: whether the coins are still unspent."
+                };
             let _ = writeln!(
                 stderr,
-                "{}  NOT CHECKED: whether the coins are still unspent.\n  \
+                "\n  {coins}\n  \
                  A plate is worthless once one of its coins is spent in another transaction.\n  \
                  Run mt inspect on the same strings: it asks your node, or lists the coins to\n  \
-                 look up.\n",
-                if signatures_block { "" } else { "\n" }
+                 look up.\n"
             );
             transliteration_notices(&read, &mut stderr);
             set_notices(
@@ -3193,10 +3359,121 @@ fn verify(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Refu
     Ok(())
 }
 
-/// Has any input a witness, which the txid (and so the set id) does not cover?
-fn has_witness(bytes: &[u8]) -> bool {
-    bitcoin::consensus::deserialize::<bitcoin::Transaction>(bytes)
-        .is_ok_and(|tx| tx.input.iter().any(|i| !i.witness.is_empty()))
+/// §8.6 c: where no Bitcoin Core has judged the signatures, a script that fails with
+/// what its input holds is refused, not warned of: no node will ever pass the
+/// transaction on. `mt`'s walk is certain of this one thing (`satisfy`), if the script
+/// is the coin's; Core outranks it. The finding is taken out of `doubts`, whose rest is
+/// still said.
+fn script_holds_guard(
+    said: &node::Signatures,
+    claimed: &std::collections::BTreeSet<usize>,
+    doubts: &mut Vec<validate::SignatureFinding>,
+) -> Result<(), Refusal> {
+    let at = doubts.iter().position(|f| {
+        use validate::FindingKind::{Locked, NotSigned};
+        matches!(f.kind, NotSigned | Locked)
+    });
+    let Some(at) = at.filter(|_| *said != node::Signatures::Right) else {
+        return Ok(());
+    };
+    let found = doubts.remove(at);
+    let mend = if found.kind == validate::FindingKind::Locked {
+        "Set the lock in the wallet to the one that the script asks for, sign again, then \
+         encode the finalized PSBT."
+    } else {
+        "Finish signing in the wallet, or check the transaction there, then encode the \
+         finalized PSBT."
+    };
+    // A PSBT that names a wrong script makes a good transaction look like a bad one.
+    let (body, more) = if claimed.contains(&found.input) {
+        (
+            "By the script that the PSBT names for this coin, no node will accept this \
+             transaction, even if each signature is good.",
+            " If the PSBT names a wrong script, pass the signed transaction as raw hex.",
+        )
+    } else {
+        (
+            "No node will accept this transaction, even if each signature is good.",
+            "",
+        )
+    };
+    Err(Refusal::new(
+        Exit::INVALID,
+        "encode",
+        "§8.6",
+        found.warning.headline.trim_end_matches('.'),
+        body,
+    )
+    .with_remedy(format!(
+        "{mend} If the wallet calls it finished, run mt without --offline, where \
+         bitcoin-cli reaches a node that has the coins: then Bitcoin Core judges it.{more}"
+    )))
+}
+
+/// §6b: no strings for a plate whose signatures nobody has judged (ruling
+/// 2026-12-27: what is engraved is valid, but for a time lock). `--offline` makes
+/// them all the same, on purpose. A transaction in a block has been judged.
+fn signatures_checked_guard(said: &node::Signatures) -> Result<(), Refusal> {
+    let node::Signatures::NotChecked(why) = said else {
+        return Ok(());
+    };
+    if *why == node::NotChecked::Confirmed || node::is_offline() {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Exit::REFUSED,
+        "encode",
+        "§6b",
+        format!("signatures not checked: {}", why.reason()),
+        "mt sees that signatures are there. Only Bitcoin Core can tell a right one \
+         from a wrong one, and a transaction with a wrong one can never be \
+         broadcast. So mt made no strings.",
+    )
+    .with_remedy(
+        "Run mt where bitcoin-cli reaches a node that has the coins: Bitcoin Core \
+         22.0 or newer (28.0 for a pay-to-anchor input), on this transaction's \
+         network. If an earlier transaction that makes one of the coins has not been \
+         sent yet, name its file with --parent. To make the strings without this \
+         check, add --offline.",
+    ))
+}
+
+/// §6b: Bitcoin Core has every coin and does not accept the signing data.
+fn signatures_guard(said: &node::Signatures, verb: &str) -> Result<(), Refusal> {
+    let node::Signatures::Wrong(inputs) = said else {
+        return Ok(());
+    };
+    let verdict = format!(
+        "Bitcoin Core does not accept the signing data of {}",
+        if inputs.is_empty() {
+            "at least one input".to_string()
+        } else {
+            inputs_named(inputs)
+        }
+    );
+    let (body, remedy) = if verb == "encode" {
+        (
+            "The node knows every coin this transaction spends, and a signature or another \
+             part of the signing data is wrong. The node would not pass the transaction \
+             on, now or after its lock has passed, so the plate would most likely be \
+             scrap. Bitcoin Core judges by its rules for passing transactions on: a miner \
+             could still take a rare kind of spend that it refuses.",
+            "Sign the payment again in the wallet and encode the new file.",
+        )
+    } else {
+        (
+            "The strings agree with each other and with their set number, so the steel \
+             very likely holds what was engraved, and the transaction was wrong before \
+             that. The node knows every coin it spends and would not pass it on, now or \
+             after its lock has passed. Bitcoin Core judges by its rules for passing \
+             transactions on: a miner could still take a rare kind of spend that it \
+             refuses.",
+            "Do not rely on this plate, and do not destroy it. Sign the payment again \
+             in the wallet and engrave the new transaction: mt encode checks its \
+             signatures before you cut, if it can reach a node.",
+        )
+    };
+    Err(Refusal::new(Exit::NO, verb, "§6b", verdict, body).with_remedy(remedy))
 }
 
 /// [`validate::signature_findings`] of the transaction the strings hold, for
@@ -3511,7 +3788,7 @@ fn inspect_transaction(
     // THE LIMIT, STATED. `inspect` over scanned bytes sees the bytes and
     // nothing else: it cannot know they came off the plate they were meant to,
     // and a txid identifies a transaction without proving every byte -- it is
-    // blind to the entire witness region, where the signatures live.
+    // blind to the entire witness region. `SIGNED COPY` covers that.
     warnings.push(
         "this is the transaction the bytes you supplied describe. It says nothing about \
          which PLATE they came from, and the txid identifies a transaction without \
@@ -3603,6 +3880,7 @@ fn inspect(mut args: ReadArgs, argv_material: Option<Vec<u8>>) -> Result<(), Ref
             argv_material.is_some(),
             !args.stdin_dash.is_empty(),
         ),
+        "--in",
     )?;
     // `inspect` reads BYTES and routes on what they ARE (I5, I6), in order:
     // empty input stays on the strings path ("no strings found in the input"
@@ -4039,27 +4317,27 @@ fn set_failure(verb: &str, e: &mt_codec::Error, stack_hint: &str) -> Refusal {
 /// recoverer can disregard headers entirely and search orderings, *with the
 /// content id validating the result*.
 ///
-/// **What it does NOT prove, stated because the honest limit matters here.** The
-/// txid identifies the transaction; it does not cover the witness data, which is
-/// most of the payload. Damage inside a signature does not change the txid, so
-/// this can pass on bytes that will not broadcast. Per-string correction is
-/// BCH's job.
+/// **It covers every byte.** The set number is taken from the wtxid, so damage
+/// inside a signature changes it too. Two limits stay: a wrong set passes about
+/// once in a million (20 bits), and a right set says nothing about whether the
+/// signatures were good when they were engraved (`Node::signatures` does).
 pub fn content_id_guard(
     bytes: &[u8],
     chunks: &[mt_codec::DecodedChunk],
     verb: &str,
 ) -> Result<(), Refusal> {
     let expected = chunks[0].header.chunk_set_id;
-    let (txid, used) = txid_partial(bytes, verb, Subject::Set)?;
-    let derived = pipeline::content_id_from_txid_display(&txid).map_err(|e| {
-        Refusal::new(
-            Exit::INTERNAL,
-            verb,
-            "§1.1",
-            "cannot derive the content id",
-            format!("{e}"),
-        )
-    })?;
+    let (tx, used) = tx_partial(bytes, verb, Subject::Set)?;
+    let derived = pipeline::content_id_from_wtxid_display(&tx.compute_wtxid().to_string())
+        .map_err(|e| {
+            Refusal::new(
+                Exit::INTERNAL,
+                verb,
+                "§1.1",
+                "cannot derive the content id",
+                format!("{e}"),
+            )
+        })?;
     if derived == expected {
         // Content id first (a mismatch is the louder fault); bytes left after
         // the transaction are refused only once the id has matched (bh-mt-I1).
@@ -4100,19 +4378,16 @@ pub fn content_id_guard(
         }
     }
 
-    let mechanism = "These chunks do not add up to the transaction they name. The likeliest \
-         cause is MIS-CORRECTION: a chunk took more than 4 damaged symbols, and \
-         BCH repaired it into a valid string that is not what you engraved. A \
-         chunk cannot detect this about itself.\n\
+    let mechanism = "These strings do not add up to the transaction they name. The set \
+         number in each string covers every byte, signatures included. The likeliest \
+         cause is MIS-CORRECTION: a string had more than 4 wrong characters, and mt \
+         repaired it into a whole string that is not what you engraved. A string \
+         cannot show this about itself.\n\
          \n\
-         The rarer cause is a chunk carried in from a DIFFERENT transaction whose \
-         20-bit id collides with this one. mt cannot tell the two apart, and your \
-         action is the same either way.\n\
-         \n\
-         NOTE: this check identifies the TRANSACTION. It does NOT prove every \
-         byte. Damage inside the witness data — the signatures, most of the \
-         payload — does not change the txid, so mt can pass this check on bytes \
-         that will not broadcast.";
+         The rarer cause is a string from another transaction, or from another \
+         signing of this one, whose set number happens to be the same (about 1 in \
+         a million). mt cannot tell the two apart, and your action is the same \
+         either way.";
 
     let ranked_block = if ranked.is_empty() {
         None
@@ -4122,9 +4397,10 @@ pub fn content_id_guard(
     let remedy = if ranked.is_empty() {
         // No chunk was corrected, so miscorrection is not the explanation and
         // there is no ranking to offer. Saying so beats an empty list.
-        "No chunk needed any correction, so this is not miscorrection — the set \
-         is most likely mixing chunks from two different transactions. Check \
-         that every plate came from the same engraving."
+        "No string needed a correction this time. A string may have been put right \
+         into a wrong one before it was cut or typed, or the strings are from mt \
+         0.6.0 or older. Read every string from the first plates again, and check \
+         that they are of one engraving."
             .to_string()
     } else {
         "Most likely first — re-type these from the steel, in this order:".to_string()
@@ -4254,33 +4530,6 @@ fn transaction_unsupported_guard(
     ))
 }
 
-/// §10.10: `verify` never asks a node (§1.1), so a `--bitcoin-cli` named on
-/// its command line would be accepted and never run: a caller would take the
-/// set as checked against the chain when nothing asked. Usage (64), like
-/// `--transaction` on `decode` (review 2026-11-26 M2).
-fn bitcoin_cli_unsupported_guard(named: bool, verb: &str) -> Result<(), Refusal> {
-    if !named {
-        return Ok(());
-    }
-    Err(Refusal::new(
-        Exit::USAGE,
-        verb,
-        "§10.10",
-        format!("--bitcoin-cli has no meaning for `{verb}`"),
-        format!(
-            "`{verb}` checks the strings themselves and never asks a node, so it would \
-             accept the flag and never run the helper: a caller would take the set as \
-             checked against the chain when nothing asked it.\n\
-             \n\
-             mt refuses rather than accepting the flag and ignoring it."
-        ),
-    )
-    .with_remedy(
-        "Run `mt inspect --bitcoin-cli <path>` to ask the node about the set, or drop \
-         `--bitcoin-cli`.",
-    ))
-}
-
 /// §10.10: `--offline` says never ask a node and a named `--bitcoin-cli`
 /// says the node is required (R9). Both on one command line contradict each
 /// other, judged without reading anything: usage (64).
@@ -4300,28 +4549,6 @@ fn offline_with_bitcoin_cli_guard(offline: bool, named: bool, verb: &str) -> Res
         "Drop `--bitcoin-cli` to run without a node, or drop `--offline` to ask the \
          node you named.",
     ))
-}
-
-/// §10.10: `verify` never asks a node (§1.1), so `--offline` there is a flag
-/// accepted and ignored. Refused as usage (64), the same as `verify
-/// --bitcoin-cli`.
-fn offline_unsupported_guard(offline: bool, verb: &str) -> Result<(), Refusal> {
-    if !offline {
-        return Ok(());
-    }
-    Err(Refusal::new(
-        Exit::USAGE,
-        verb,
-        "§10.10",
-        format!("--offline has no meaning for `{verb}`"),
-        format!(
-            "`{verb}` checks the strings themselves and never asks a node, so it is \
-             always offline and the flag would change nothing.\n\
-             \n\
-             mt refuses rather than accepting the flag and ignoring it."
-        ),
-    )
-    .with_remedy(format!("Drop `--offline`: `mt {verb}` never asks a node.")))
 }
 
 /// FIX_stdio_contract D3: `--in` names a path, meaning it is present and not
