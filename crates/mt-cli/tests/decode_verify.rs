@@ -2302,3 +2302,47 @@ fn decode_has_no_out_flag() {
         "clap must not know it: {err}"
     );
 }
+
+// ── `verify` does not look at the coins, and says so ────────────────────────
+
+const COINS_NOT_CHECKED: &str = "  NOT CHECKED: whether the coins are still unspent.\n  \
+     A plate is worthless once one of its coins is spent in another transaction.\n  \
+     Run mt inspect on the same strings: it asks your node, or lists the coins to\n  \
+     look up.\n";
+
+#[test]
+fn verify_says_that_the_coins_were_not_checked() {
+    let set = tmp_with(&strings_of("even").join("\n"));
+    let right = tmp_with(&raw_of("even"));
+    let run = |transaction: Option<&std::path::Path>| {
+        let mut c = mt();
+        c.args(["verify", "--in"]).arg(set.path());
+        if let Some(t) = transaction {
+            c.arg("--transaction").arg(t);
+        }
+        let o = c.output().unwrap();
+        (o.status.code(), String::from_utf8(o.stderr).unwrap())
+    };
+
+    // After the block about the signatures, which ends with its own empty line.
+    let (code, err) = run(None);
+    assert_eq!(code, Some(OK), "{err}");
+    assert_eq!(err.matches(COINS_NOT_CHECKED).count(), 1, "{err}");
+    let between = format!("< typed-from-steel.txt\n\n{COINS_NOT_CHECKED}\n");
+    assert!(err.contains(&between), "{err}");
+    assert!(!err.contains("\n\n\n"), "{err}");
+
+    // With the file there is no signature block, and the match line stays last.
+    let (code, err) = run(Some(right.path()));
+    assert_eq!(code, Some(OK), "{err}");
+    assert_eq!(err.matches(COINS_NOT_CHECKED).count(), 1, "{err}");
+    let want = format!("\n\n{COINS_NOT_CHECKED}\n  --transaction matches, on the full txid.\n");
+    assert!(err.ends_with(&want), "{err}");
+    assert!(!err.contains("\n\n\n"), "{err}");
+
+    // A refused run does not print it.
+    let other = tmp_with(&raw_of("uneven"));
+    let (code, err) = run(Some(other.path()));
+    assert_ne!(code, Some(OK), "{err}");
+    assert!(!err.contains("still unspent"), "{err}");
+}

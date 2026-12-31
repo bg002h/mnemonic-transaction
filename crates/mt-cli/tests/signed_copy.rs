@@ -201,7 +201,7 @@ fn verify_says_to_compare_the_number_with_the_plate() {
     );
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(times(&err, &line(&tx)), 1, "{err}");
-    assert!(!err.contains("NOT CHECKED"), "{err}");
+    assert!(!err.contains("NOT CHECKED: the signatures"), "{err}");
 }
 
 /// Two signings of one payment that Bitcoin Core made, mixed plate by plate: `verify`

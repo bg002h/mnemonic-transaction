@@ -1146,8 +1146,10 @@ pub fn warning_block(
         out.push_str(&format!("        {c}\n"));
     }
     out.push('\n');
-    out.push_str(&crate::refusal::purge_block(&purge_surface(argv)));
-    out.push_str("\n\n");
+    for l in crate::refusal::purge_block(&purge_surface(argv)).lines() {
+        out.push_str(&format!("  {l}\n"));
+    }
+    out.push('\n');
     out
 }
 

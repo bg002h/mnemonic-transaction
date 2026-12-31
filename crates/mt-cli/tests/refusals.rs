@@ -1128,7 +1128,15 @@ fn a1mt1_new_separator_refusals_keep_the_purge_advice() {
         let out = mt().arg("repair").args(args).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(USAGE), "{err}");
-        assert!(err.contains("TO PURGE"), "{args:?}: {err}");
+        assert!(
+            err.contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND"),
+            "{args:?}: {err}"
+        );
+        let folded = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            folded.contains("it may now be in your shell history: take it out as below"),
+            "{args:?}: {err}"
+        );
         assert!(!err.contains(&MS1[3..11]), "{err}");
     }
 }
@@ -2811,8 +2819,8 @@ fn unclassified_bearer_spellings_reach_clap_and_are_never_echoed() {
                     "{where_}: the argument is named by position and length\n{err}"
                 );
                 assert!(
-                    err.contains("TO PURGE WHAT ALREADY LEAKED"),
-                    "{where_}: a long argument carries the purge recipe\n{err}"
+                    err.contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND"),
+                    "{where_}: a long argument carries the history steps\n{err}"
                 );
                 assert!(out.stdout.is_empty(), "{where_}: printed on stdout");
             }
@@ -2845,7 +2853,7 @@ fn clap_never_prints_an_argv_value() {
         "{err}"
     );
     assert!(
-        !err.contains("TO PURGE"),
+        !err.contains("YOUR SHELL MAY HAVE KEPT"),
         "a short value carries no recipe: {err}"
     );
     let (code, _, err) = run(&["encode", "--group-size=zzzzzz"]);
@@ -2861,8 +2869,17 @@ fn clap_never_prints_an_argv_value() {
     assert!(
         err.starts_with("error: argument 3 (40 characters) is not a value mt accepts for '[-]...'")
             && !err.contains("xyzzo")
-            && err.contains("TO PURGE WHAT ALREADY LEAKED")
+            && err.contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND")
             && err.contains("mt verify"),
+        "{err}"
+    );
+    // The lines that lead to the history steps, in full.
+    assert!(
+        err.contains(
+            "\n  mt does not print the argument back. If it held a transaction or an\n  \
+             mt1 string, it may now be in your shell history: take it out as below,\n  \
+             and re-run with the material in a file or on stdin.\n\n"
+        ),
         "{err}"
     );
     // A subcommand that is not one: by position, unless it is a short word.

@@ -82,6 +82,34 @@ pub fn bearer_warning() -> Warning {
     )
 }
 
+/// **The plate dies with its coins**: it is good only while every coin that
+/// `tx` spends stays unspent. Names each coin, and says how to keep them and how
+/// to look later.
+pub fn coins_warning(tx: &bitcoin::Transaction) -> Warning {
+    let coins = tx
+        .input
+        .iter()
+        .map(|i| format!("{}:{}", i.previous_output.txid, i.previous_output.vout))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Warning::new(
+        "the plate is good only while every coin it spends stays unspent.",
+        format!(
+            "If one of them is spent in another transaction, the plate is worthless, and nothing on it shows that. A wallet picks its coins by itself, so an ordinary payment can do it. The coins:\n\
+             \n\
+             {coins}\n\
+             \n\
+             Freeze them in every wallet program that can spend them. A freeze is kept in that program only: it is gone when the wallet is restored, or opened in another one. If one of them is spent all the same, sign a new transaction and cut new plates. Money that arrives later is not on this plate either.\n\
+             \n\
+             Look now and then whether they are still there. With a node of your own, ask for each coin, with its txid and the number after the colon:\n\
+             \n\
+             bitcoin-cli gettxout <txid> <number>\n\
+             \n\
+             It prints the coin while it is unspent. If it prints nothing, the coin is spent (perhaps by this very payment), or the transaction that makes the coin has not been sent yet, or the node has not caught up, or it is on another network. Find out which before you cut new plates."
+        ),
+    )
+}
+
 /// **What correction does and does not cover** — printed ALWAYS, before cutting.
 ///
 /// Nothing else in `mt`'s output contradicts the impression that "error

@@ -440,7 +440,10 @@ fn secmn_mt_u1_after_command_line_guard_purge_recipe() {
     let warned = err.find("looks like a bearer string").unwrap();
     let utf8 = err.find("is not valid UTF-8").expect("U1 refusal missing");
     assert!(warned < utf8, "U1 ran before the warning:\n{err}");
-    assert!(flat(&err).contains("history"), "no purge recipe:\n{err}");
+    assert!(
+        flat(&err).contains("YOUR SHELL MAY HAVE KEPT THIS COMMAND"),
+        "no history steps:\n{err}"
+    );
     assert!(!err.contains(&raw[..16]), "material echoed:\n{err}");
 }
 
