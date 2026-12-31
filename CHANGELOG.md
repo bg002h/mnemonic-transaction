@@ -12,13 +12,15 @@ axis.
 Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 `mt-cli-v0.1.1`); this file starts at 0.2.0.
 
-## mt-codec [0.6.0] — <DATE OF THE MERGE>
+## mt-cli [0.7.0] — RELEASE-DATE
 
-### Changed
+**What changes for you**
 
-- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made before are refused as a set that does not re-derive its id; nothing was released to users with the old number. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
+- **`mt1` strings that `mt` 0.6.0 or an earlier release made are not read any more**, unless their transaction has no witness data. The number of a set was taken from the txid; it is now taken from the wtxid, so it covers the signatures. Make such a set again: run `mt encode` on the signed transaction, and cut new plates.
+- **`me` 0.19.0 and `mnemonic-toolkit` 0.118.0 read the new strings.** Earlier releases of the two refuse them.
+- **`mt encode` makes no strings where nobody checked the signatures.** On a machine without a Bitcoin Core node, give `--offline`.
 
-## mt-cli [Unreleased]
+`mt-codec` is now 0.6.0 (below).
 
 ### Added
 
@@ -74,6 +76,12 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 - `encode > file` that is refused no longer says that the strings left.
 - `inspect` reads a numbered list of strings. A UTF-8 byte order mark is read; UTF-16 is refused by name, with the command that converts it.
 - `--out` claims mode 0600 only where `mt` sets it.
+
+## mt-codec [0.6.0] — <DATE OF THE MERGE>
+
+### Changed
+
+- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made before are refused as a set that does not re-derive its id; nothing was released to users with the old number. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
 
 ## mt-cli [0.6.0] — 2026-12-24
 
