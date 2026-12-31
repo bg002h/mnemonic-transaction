@@ -16,7 +16,7 @@ Releases 0.1.0 and 0.1.1 are described by their tags (`mt-cli-v0.1.0`,
 
 ### Changed
 
-- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made before are refused as a set that does not re-derive its id; nothing was released to users with the old number. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
+- **The set number is taken from the wtxid, not the txid**, so it covers the signatures. Strings made by an earlier release are refused as a set that does not re-derive its id, unless the transaction has no witness data. `pipeline::content_id_from_txid_display` is now `content_id_from_wtxid_display`, `encode` takes the wtxid, and `Error::InvalidTxid` is `Error::InvalidWtxid`. The version character stays `p`.
 
 ## mt-cli [Unreleased]
 
