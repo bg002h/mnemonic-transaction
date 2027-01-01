@@ -1,0 +1,227 @@
+name: Full Linux gate
+on:
+  workflow_dispatch:
+
+# This manual gate does not cover the macOS stream-alias job in ordinary CI.
+# Dispatch once on a fresh branch. Use Re-run failed jobs on this run to retry.
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: gate-${{ github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  eligible:
+    name: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check branch and run history
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I ci/hosted-gate.py eligible
+
+  part-1:
+    name: tests 1/4
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: &tests
+      - *checkout
+      - &rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.85.0
+          components: rustfmt, clippy
+      - &nextest
+        name: Install cargo-nextest
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2.87.20
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - &shells
+        name: Install shells
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fish zsh
+      - &previous
+        name: Read previous results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I ci/hosted-gate.py begin
+          cat > "$RUNNER_TEMP/once.sh" <<'SH'
+          evidence=ci/hosted-gate.py
+          skip=$(python3 -I "$evidence" skip "$GITHUB_JOB")
+          if [[ "$skip" == yes ]]; then
+            echo "Already passed in this run, skipping $GITHUB_JOB"
+            exit 0
+          fi
+          SH
+      - name: Run selected tests
+        run: |
+          source "$RUNNER_TEMP/once.sh"
+          printf '[profile.default]\nretries = 0\n[profile.default.junit]\npath = "results.xml"\n' > "$RUNNER_TEMP/nextest.toml"
+          cargo nextest list --locked --partition "hash:${GITHUB_JOB#part-}/4" --message-format json > "$RUNNER_TEMP/list.json"
+          python3 -I "$evidence" select
+          filters=()
+          while IFS= read -r expr; do filters+=(-E "$expr"); done < "$RUNNER_TEMP/filters"
+          set +e
+          case "$GITHUB_JOB" in
+            part-1)
+              cargo nextest run --locked --no-fail-fast --partition hash:1/4 --config-file "$RUNNER_TEMP/nextest.toml" "${filters[@]}"
+              ;;
+            part-2)
+              cargo nextest run --locked --no-fail-fast --partition hash:2/4 --config-file "$RUNNER_TEMP/nextest.toml" "${filters[@]}"
+              ;;
+            part-3)
+              cargo nextest run --locked --no-fail-fast --partition hash:3/4 --config-file "$RUNNER_TEMP/nextest.toml" "${filters[@]}"
+              ;;
+            part-4)
+              cargo nextest run --locked --no-fail-fast --partition hash:4/4 --config-file "$RUNNER_TEMP/nextest.toml" "${filters[@]}"
+              ;;
+            *) exit 1 ;;
+          esac
+          rc=$?
+          set -e
+          python3 -I "$evidence" finish "$rc"
+      - &save
+        name: Save command and test names
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  part-2:
+    name: tests 2/4
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: *tests
+
+  part-3:
+    name: tests 3/4
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: *tests
+
+  part-4:
+    name: tests 4/4
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: *tests
+
+  compile:
+    name: compile
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *rust
+      - *previous
+      - name: Check, build and run journeys
+        run: |
+          source "$RUNNER_TEMP/once.sh"
+          for command in clippy build journeys; do
+            skip=$(python3 -I "$evidence" skip "$command")
+            if [[ "$skip" == yes ]]; then
+              echo "Already passed in this run, skipping $command"
+              continue
+            fi
+            echo "Running $command"
+            case "$command" in
+              clippy)
+                cargo clippy --all-targets --locked -- -D warnings
+                ;;
+              build)
+                cargo build --locked
+                ;;
+              journeys)
+                # On a fresh runner retrying journeys, restore just the executable.
+                if [[ ! -x target/debug/mt ]]; then cargo build --locked --bin mt; fi
+                ./scripts/journeys.sh
+                ;;
+              *) exit 1 ;;
+            esac
+            python3 -I "$evidence" pass "$command"
+          done
+      - *save
+
+  fmt:
+    name: fmt
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *rust
+      - *previous
+      - run: |
+          source "$RUNNER_TEMP/once.sh"
+          cargo fmt --check
+          python3 -I "$evidence" pass "$GITHUB_JOB"
+      - *save
+
+  shells:
+    name: shells
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *shells
+      - *previous
+      - run: |
+          source "$RUNNER_TEMP/once.sh"
+          for b in /usr/bin/zsh /usr/bin/fish /usr/bin/script /usr/bin/timeout; do test -x "$b" || { echo "MISSING: $b"; exit 1; }; done
+          python3 -I "$evidence" pass "$GITHUB_JOB"
+      - *save
+
+  refusal-coverage:
+    name: refusal-coverage
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *previous
+      - run: |
+          source "$RUNNER_TEMP/once.sh"
+          ./scripts/check-refusal-coverage.sh
+          python3 -I "$evidence" pass "$GITHUB_JOB"
+      - *save
+
+  refusal-mutation:
+    name: refusal-mutation
+    needs: eligible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - *checkout
+      - *rust
+      - *nextest
+      - *shells
+      - *previous
+      - name: Refusal mutations (baseline and all mutations retry as one command)
+        run: |
+          source "$RUNNER_TEMP/once.sh"
+          ./scripts/mutate-refusals.sh
+          python3 -I "$evidence" pass "$GITHUB_JOB"
+      - *save
