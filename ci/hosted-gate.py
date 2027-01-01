@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from xml.etree import ElementTree
 import zipfile
 
@@ -30,17 +31,23 @@ def eligible():
     if (env["GITHUB_REF_TYPE"] != "branch" or not env["DEFAULT_BRANCH"]
             or branch in {"", env["DEFAULT_BRANCH"], "main", "master"} or branch.startswith("ci/")):
         raise SystemExit("Use a fresh, non-default branch outside ci/")
-    seen = False
-    for item in records(f"runs?head_sha={sha}&per_page=100", "workflow_runs"):
-        if item["head_sha"] != sha:
-            raise SystemExit("Unexpected run history")
-        if item["id"] == int(run):
-            seen = True
-        elif item["path"].split("@")[0] in {
-            ".github/workflows/gate.yml", ".github/workflows/ci.yml", ".github/workflows/release.yml"
-        }:
-            raise SystemExit("This commit already has a run. Re-run failed jobs there.")
-    if not seen:
+    # The SHA-filtered list can lag a new dispatch. Check every row on each poll.
+    for poll in range(6):
+        if poll:
+            time.sleep(2)
+        seen = False
+        for item in records(f"runs?head_sha={sha}&per_page=100", "workflow_runs"):
+            if item["head_sha"] != sha:
+                raise SystemExit("Unexpected run history")
+            if item["id"] == int(run):
+                seen = True
+            elif item["path"].split("@")[0] in {
+                ".github/workflows/gate.yml", ".github/workflows/ci.yml", ".github/workflows/release.yml"
+            }:
+                raise SystemExit("This commit already has a run. Re-run failed jobs there.")
+        if seen:
+            break
+    else:
         raise SystemExit("This run is missing from its history")
     for n in range(1, attempt):
         jobs = records(f"runs/{run}/attempts/{n}/jobs?per_page=100", "jobs")
