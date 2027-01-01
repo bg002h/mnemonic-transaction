@@ -3356,9 +3356,9 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// io-lib 0.1.5 writes a stream alias through the descriptor, but compares
-/// it by path. On macOS fdesc paths need not identify the underlying file.
-/// Use the writer's alias rules and compare the open regular file instead.
+/// io-lib writes a stream alias through the descriptor. On macOS fdesc paths
+/// need not identify the underlying file: use the writer's alias rules and
+/// compare the open regular file.
 #[cfg(unix)]
 fn stream_output_matches(fd: i32, input: mnemonic_io_lib::write::Endpoint<'_>) -> bool {
     use mnemonic_io_lib::write::Endpoint;

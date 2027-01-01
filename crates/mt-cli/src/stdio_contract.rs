@@ -5,7 +5,7 @@
 //! - the D1 stdin places and ordinals (J2);
 //! - `shell_word`, how the replace notice names a path (D12, section 6h);
 //! - `stdio_alias_of`, the standard-stream path test, copied from
-//!   mnemonic-io-lib 0.1.5 `src/write.rs` (`spelled_alias`, `stdio_alias_of`,
+//!   mnemonic-io-lib `src/write.rs` (`spelled_alias`, `stdio_alias_of`,
 //!   `alias_fd`), which keeps them private;
 //! - `stdin_hint`, the D5 terminal line. The terminal is not touched, so what
 //!   is typed stays visible (Brian, 2026-12-09).
@@ -141,8 +141,7 @@ pub fn stdio_alias_of(path: &Path) -> Option<i32> {
     }
 }
 
-/// Copied from mnemonic-io-lib 0.1.5 `src/write.rs` (lines 160-237), where
-/// the helpers are private.
+/// Copied from mnemonic-io-lib `src/write.rs`, where the helpers are private.
 #[cfg(unix)]
 mod alias {
     use std::fs;

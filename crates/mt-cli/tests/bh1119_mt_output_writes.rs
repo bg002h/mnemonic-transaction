@@ -951,3 +951,25 @@ fn stream_alias_input_to_a_distinct_output_still_writes() {
     assert!(o.status.success(), "{}", err(&o));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), even_strings());
 }
+
+/// A name that ends in `/` or `/.` names a directory: the open fails, and no file is made under the
+/// name without that end.
+#[test]
+fn an_out_name_ending_in_a_slash_writes_no_file() {
+    for name in ["new/", "new/."] {
+        let (d, _tx) = even_hex_file();
+        let o = run(mt().current_dir(d.path()).args([
+            "encode",
+            "--offline",
+            "--in",
+            "tx.hex",
+            "--out",
+            name,
+        ]));
+        assert_eq!(o.status.code(), Some(IO), "{name}: {}", err(&o));
+        assert!(err(&o).contains(WRITE_LINE_PREFIX), "{name}: {}", err(&o));
+        assert!(o.stdout.is_empty(), "{name}");
+        // Only the input is there.
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "{name}");
+    }
+}
