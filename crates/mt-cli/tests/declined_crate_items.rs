@@ -12,7 +12,7 @@
 //! | crate item | mt |
 //! | --- | --- |
 //! | `fd::stdout_mode`, `fd::mode_of` | ADOPTED, row 9 |
-//! | `remedy::history_purge_block`, `remedy::history_purge_recipes` | **DECLINED**: `mt` prints its own copy of the history text |
+//! | `remedy::history_purge_block`, `remedy::history_purge_block_on` | **DECLINED**: `mt` prints its own copy of the history text |
 //! | `channel::destination` | ADOPTED, row 10 |
 //! | `write::write_private` | ADOPTED, row 10 |
 //! | `exit::write_block`, `exit::WriteBlock` | **DECLINED** |
