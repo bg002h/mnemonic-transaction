@@ -20,8 +20,8 @@ jobs:
   test:
     name: test (rust)
     runs-on: ubuntu-latest
-    # The refusal-mutation step is serial and takes 14 to 33 s per refusal,
-    # by runner: 119 refusals do not always fit in 60 minutes.
+    # With 140 refusals the old two-build loop took 117 minutes on a hosted
+    # runner. There is now one baseline run, then one rebuild per refusal.
     timeout-minutes: 120
     permissions:
       contents: read
