@@ -52,6 +52,7 @@ fn stderr(args: &[&str]) -> String {
 /// The block follows the channel line, then the new-transaction line, and none of the old words
 /// is printed up to there. (A call without a verb goes on to clap's help, which is not this text.)
 fn holds(e: &str, words: &str) {
+    assert_eq!(e.matches("If your zsh history file").count(), 1);
     let want = format!(
         "(or mt decode < FILE)\n\n{}  {NEW_TRANSACTION}\n",
         printed(words)
