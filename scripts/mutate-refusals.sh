@@ -2,7 +2,7 @@
 # Prove every refusal test can FAIL.
 #
 # For each entry in crates/mt-cli/tests/refusals.toml this neuters the named
-# `check` -- inserting `return Ok(());` at the top of its body -- runs ONLY that
+# `check` -- returning a neutral value at the top of its body -- runs ONLY that
 # refusal's test, and asserts it goes RED. Then it restores the source.
 #
 # WHY THIS EXISTS. "Each refusal must be shown to fail when the refusal is
@@ -13,9 +13,9 @@
 # IT FAILS LOUDLY IF A MUTATION DOES NOT APPLY. A sed that matches nothing
 # leaves the code intact, the test passes, and the run reports success -- a
 # VACUOUS control, which has already happened twice in this cycle alone. Each
-# mutation asserts the file changed before the test runs, and asserts the test
-# was GREEN before it was mutated, because "red after" proves nothing about a
-# test that was red already.
+# mutation asserts the file changed before the test runs. One baseline run
+# requires every named test to pass exactly once on the unmodified tree.
+# Between mutations the entire source must match that baseline byte for byte.
 #
 # WHAT IT DOES NOT COVER, stated because a gate that hides its blind spot is
 # worse than no gate:
@@ -68,6 +68,10 @@ cp -a "$CRATE/src" "$BACKUP/src"
 restore() {
   rm -rf "$CRATE/src"
   cp -a "$BACKUP/src" "$CRATE/src"
+  diff -qr "$BACKUP/src" "$CRATE/src" || {
+    echo "FAIL — source differs from the backup after restore" >&2
+    exit 1
+  }
   find "$CRATE/src" -name '*.rs' -exec touch {} +
 }
 # REBUILD ON THE WAY OUT. Restoring the SOURCE is not the same as restoring the
@@ -92,19 +96,55 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mapfile -t ENTRIES < <(
-  python3 - "$TOML" <<'PY'
+# Write the ledger first. A parser error in process substitution would otherwise
+# look like a successful mapfile with only some of the rows.
+python3 - "$TOML" >"$BACKUP/entries" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 blocks = text.split("[[refusal]]")[1:]
+if not blocks:
+    sys.exit("FAIL — no refusals in the ledger")
 for b in blocks:
     f = dict(re.findall(r'^\s*(spec|test|check)\s*=\s*"([^"]+)"', b, re.M))
+    if not re.fullmatch(r'[a-zA-Z0-9_]+', f.get("test", "")) or not (f.get("spec") and f.get("check")):
+        sys.exit(f"FAIL — incomplete or invalid refusal: {f.get('test', '<missing test>')}")
     print(f"{f['spec']}\t{f['test']}\t{f['check']}")
 PY
-)
-
+mapfile -t ENTRIES <"$BACKUP/entries"
 echo "mutate-refusals: ${#ENTRIES[@]} refusals to check"
 echo
+
+# Ask for one uncoloured status line per test, with no retries or final recap.
+# A successful command alone cannot establish which names ran. A nonzero
+# status alone cannot distinguish a test failure from a broken build, either.
+run_tests() {
+  STATUS=0
+  cargo nextest run --locked --color never --status-level pass --final-status-level none \
+    --success-output never --failure-output never --retries 0 --no-fail-fast \
+    --no-tests fail -E "$1" >"$BACKUP/results" 2>&1 || STATUS=$?
+}
+
+# The name filter is exact across ALL test binaries. Count every matching
+# result, including a second test of the same name in a different binary.
+cut -f2 "$BACKUP/entries" | LC_ALL=C sort -u >"$BACKUP/names"
+run_tests "test(/^($(paste -sd '|' "$BACKUP/names"))$/)"
+python3 - "$BACKUP/names" "$BACKUP/results" "$STATUS" <<'PY'
+import collections, re, sys
+names = set(open(sys.argv[1]).read().splitlines())
+seen = collections.defaultdict(list)
+for line in open(sys.argv[2], errors="replace"):
+    m = re.fullmatch(r'\s*(PASS|FAIL)\s+\[[^]]+\]\s+\(\s*\d+/\d+\)\s+\S+\s+(\S+)\s*', line)
+    if m:
+        seen[m[2]].append(m[1])
+failed = False
+for name in sorted(names | seen.keys()):
+    if name not in names or seen[name] != ["PASS"]:
+        print(f"FAIL — {name} before any mutation: expected one PASS, got {seen[name]}")
+        failed = True
+if int(sys.argv[3]) != 0 or failed:
+    sys.exit(f"FAIL — baseline failed (nextest exit {sys.argv[3]})")
+print(f"mutate-refusals: {len(names)} distinct tests passed once before any mutation")
+PY
 
 FAILED=0
 for e in "${ENTRIES[@]}"; do
@@ -115,11 +155,6 @@ for e in "${ENTRIES[@]}"; do
 
   if [ ! -f "$FILE" ]; then
     echo "FAIL — no such file: $FILE"; FAILED=1; continue
-  fi
-
-  # 1. The test must be GREEN before it is mutated.
-  if ! cargo nextest run --locked -E "test(=$TEST)" >/dev/null 2>&1; then
-    echo "FAIL — the test is RED before any mutation"; FAILED=1; continue
   fi
 
   # 2. Neuter the named check, and ASSERT THE FILE CHANGED.
@@ -137,11 +172,16 @@ if start is None:
     sys.exit(f"no `fn {fn}(` in {path}")
 # THE NEUTRAL RETURN, chosen by the signature. A guard is neutered by making it
 # NOT FIRE, and what that looks like depends on how it reports: a refusing guard
-# returns `Ok(Default::default())`, an advisory one returns `None`. One mutation
-# CONCEPT, two spellings -- so a genuine refusal is never kept out of the ledger
-# because of the shape of its return type.
+# returns success, an advisory one returns `None`. The two parent readers
+# return types without Default. Give the caller one unknown coin per input
+# or a dummy transaction, respectively, so that the test can actually run.
 sig = "\n".join(lines[start:start + 12])
 neutral = "None" if "-> Option<" in sig else "Ok(Default::default())"
+if path.endswith("/src/parents.rs") and fn == "of":
+    neutral = "Ok(Parents { coins: tx.input.iter().map(|_| None).collect(), warnings: vec![] })"
+elif path.endswith("/src/parents.rs") and fn == "read":
+    neutral = ("Ok(Transaction { version: bitcoin::transaction::Version::TWO, "
+               "lock_time: bitcoin::absolute::LockTime::ZERO, input: vec![], output: vec![] })")
 # The body opens at the first following line ending in `{`.
 for j in range(start, min(start + 25, len(lines))):
     if lines[j].rstrip().endswith("{"):
@@ -158,12 +198,21 @@ PY
     echo "FAIL — mutation reported success but the file is unchanged"; FAILED=1; restore; continue
   fi
 
-  # 3. The test must now be RED.
-  if cargo nextest run --locked -E "test(=$TEST)" >/dev/null 2>&1; then
+  # 3. Require nextest's test-failure status AND the named test's failure.
+  # A build error, missing test, timeout or other runner error is not evidence.
+  run_tests "test(=$TEST)"
+  if [ "$STATUS" -eq 0 ]; then
     echo "FAIL — VACUOUS: the test still passes with the check removed"
     FAILED=1
-  else
+  elif [ "$STATUS" -eq 100 ] && awk -v test_name="$TEST" '
+    $1 == "FAIL" && $NF == test_name { failures++ }
+    $1 == "PASS" || $1 == "FAIL" { total++ }
+    END { exit !(total == 1 && failures == 1) }
+  ' "$BACKUP/results"; then
     echo "ok — red without the check"
+  else
+    echo "FAIL — expected one failing test $TEST (nextest exit $STATUS)"
+    FAILED=1
   fi
   restore
 done
